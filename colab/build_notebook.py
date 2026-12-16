@@ -163,13 +163,18 @@ threading.Thread(target=_loop, daemon=True).start()
 !{PY} core.py train --model-name {shlex.quote(model_name)} --save-every-epoch 25 --save-only-latest --total-epoch {total_epoch} --sample-rate {sample_rate} --batch-size 8 --gpu 0 --vocoder HiFi-GAN
 """, title=True),
     code("""
-# @title 4. 폰용 파일 만들기 → 드라이브 voice-tts/model
+# @title 4. 폰용 파일 만들기 → 드라이브 voice-tts/model (Colab을 새로 열었다면 1, 2번 다음 바로 이 칸)
 import glob
 try:
     _sync()  # 마지막 학습 상태도 드라이브에 저장
 except NameError:
     pass
+import shlex
+model_name = globals().get("model_name", "my_voice")
+PY = "/content/Applio/.venv/bin/python"
 weights = sorted(glob.glob(f"/content/Applio/logs/{model_name}/{model_name}_*e_*s.pth"), key=os.path.getmtime)
+if not weights:  # Colab을 새로 열었으면 드라이브에 저장해 둔 학습 결과를 씁니다
+    weights = sorted(glob.glob(str(ROOT / "train_backup" / model_name / f"{model_name}_*e_*s.pth")), key=os.path.getmtime)
 if not weights:
     raise SystemExit("학습된 모델을 찾지 못했습니다. 3번 칸이 끝까지 돌았는지 확인하세요.")
 print("사용할 모델:", weights[-1])
