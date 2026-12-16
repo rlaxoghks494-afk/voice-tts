@@ -1,6 +1,5 @@
 // 내 목소리 모델 파일(Colab에서 만든 4개)을 앱 폴더로 가져오고 불러옵니다.
 import { Directory, File, Paths } from 'expo-file-system';
-import type { InferenceSession } from 'onnxruntime-react-native';
 
 import { VoiceEngine, VoiceMeta } from './engine';
 import { matchModelFile, MODEL_FILES } from './match';
@@ -60,8 +59,8 @@ export async function loadEngine(): Promise<VoiceEngine> {
     m.write(stage);
   };
   // 네이티브 모듈은 필요할 때 불러옵니다. 불러오다 꺼져도 알 수 있게 먼저 적어 둡니다.
-  mark('onnxruntime 준비');
-  const { InferenceSession: Session, Tensor } = require('onnxruntime-react-native') as typeof import('onnxruntime-react-native');
+  mark('모델 계산 모듈 준비');
+  const { Session, Tensor } = require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
   let meta = DEFAULT_META;
   const json = new File(dir, 'voice.json');
   if (json.exists) {
@@ -70,7 +69,6 @@ export async function loadEngine(): Promise<VoiceEngine> {
       if (m.sr) meta = { ...DEFAULT_META, ...m };
     } catch { /* 기본값 사용 */ }
   }
-  const opts: InferenceSession.SessionOptions = { executionProviders: ['cpu'], graphOptimizationLevel: 'all' };
   const swiftPath = async () => {
     const own = new File(dir, 'swift.onnx');
     if (own.exists) return own.uri;
@@ -81,7 +79,7 @@ export async function loadEngine(): Promise<VoiceEngine> {
   };
   const open = async (name: string, uri?: string) => {
     mark(name);
-    return Session.create(toPath(uri ?? new File(dir, name).uri), opts);
+    return Session.create(toPath(uri ?? new File(dir, name).uri));
   };
   // 하나씩 열어서 메모리를 한꺼번에 쓰지 않게 하고, 어느 파일에서 문제인지 알 수 있게 합니다.
   const vec = await open('contentvec.onnx');

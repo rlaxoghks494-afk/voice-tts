@@ -1,4 +1,4 @@
-// 폰 안에서 내 목소리로 바꾸는 엔진. onnxruntime-react-native(폰)와 onnxruntime-node(테스트)에서 똑같이 돕니다.
+// 폰 안에서 내 목소리로 바꾸는 엔진. modules/ort-lite(폰)와 onnxruntime-node(테스트)에서 똑같이 돕니다.
 import { alignF0, f0ToCoarse, F0_MAX, F0_MIN, FRAME_HOP, repeatFrames, SWIFT_HOP } from './dsp';
 
 export type VoiceMeta = { name: string; sr: number; version?: string; embedder?: string; epoch?: number; format?: number };

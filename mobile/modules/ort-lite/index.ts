@@ -1,0 +1,53 @@
+// 직접 만든 ONNX 실행 모듈 (onnxruntime-android 자바 API 사용).
+// VoiceEngine이 쓰는 모양(SessionLike, Tensor)에 맞춰 감쌉니다.
+import { requireNativeModule } from 'expo-modules-core';
+
+type Native = {
+  open(path: string, threads: number): Promise<number>;
+  inputNames(id: number): string[];
+  setInput(id: number, name: string, type: string, dims: number[], data: Float32Array | BigInt64Array): void;
+  run(id: number): Promise<string[]>;
+  outputDims(id: number): number[];
+  outputDims(id: number, name: string): number[];
+  outputData(id: number, name: string): Uint8Array;
+  close(id: number): void;
+};
+
+let native: Native | null = null;
+const getNative = () => (native ??= requireNativeModule<Native>('OrtLite'));
+
+export class Tensor {
+  constructor(readonly type: 'float32' | 'int64', readonly data: Float32Array | BigInt64Array, readonly dims: readonly number[]) {}
+}
+
+export class Session {
+  private queue: Promise<unknown> = Promise.resolve();
+  private constructor(private id: number) {}
+
+  static async create(path: string, threads = 4): Promise<Session> {
+    return new Session(await getNative().open(path, threads));
+  }
+
+  /** 한 세션은 한 번에 하나씩만 계산합니다 (입력/출력 버퍼를 같이 쓰므로). */
+  run(feeds: Record<string, Tensor>): Promise<Record<string, { data: Float32Array; dims: number[] }>> {
+    const job = this.queue.then(() => this.runNow(feeds));
+    this.queue = job.catch(() => {});
+    return job;
+  }
+
+  private async runNow(feeds: Record<string, Tensor>) {
+    const n = getNative();
+    for (const [name, t] of Object.entries(feeds)) n.setInput(this.id, name, t.type, [...t.dims], t.data);
+    const names = await n.run(this.id);
+    const out: Record<string, { data: Float32Array; dims: number[] }> = {};
+    for (const name of names) {
+      const bytes = n.outputData(this.id, name);
+      const data = new Float32Array(bytes.byteLength / 4);
+      new Uint8Array(data.buffer).set(bytes);
+      out[name] = { data, dims: n.outputDims(this.id, name) };
+    }
+    return out;
+  }
+
+  close() { getNative().close(this.id); }
+}
