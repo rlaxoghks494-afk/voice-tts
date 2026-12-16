@@ -33,24 +33,48 @@ cells = [
 
 **시작 전에**
 1. 위 메뉴 **런타임 → 런타임 유형 변경 → T4 GPU** 를 고르세요.
-2. 구글 드라이브에 `voice-tts/dataset` 폴더를 만들고 내 목소리 녹음을 넣으세요.
+2. 구글 드라이브 `voice-tts/dataset` 폴더에 내 목소리 녹음을 넣거나, 1번 칸에서 폰 파일을 바로 고르세요.
    - 조용한 곳에서 평소처럼 말한 녹음, **합쳐서 5~10분**이 좋습니다 (최소 1~2분).
-   - 음악·다른 사람 목소리·잡음이 없을수록 좋습니다. wav, mp3, m4a 모두 됩니다.
+   - 음악·다른 사람 목소리·잡음이 없을수록 좋습니다. 폰 녹음(m4a 등) 그대로 넣어도 됩니다.
 3. 아래 칸을 위에서부터 차례로 ▶ 눌러 실행하세요. (폰 브라우저에서도 됩니다)
 """),
     code("""
-# @title 1. 구글 드라이브 연결
-from google.colab import drive
+# @title 1. 구글 드라이브 연결 + 녹음 준비
+# @markdown 드라이브 `voice-tts/dataset` 폴더(하위 폴더 포함)의 녹음을 씁니다. 비어 있으면 폰에서 파일을 바로 고를 수 있어요.
+from google.colab import drive, files as colab_files
 from pathlib import Path
+import subprocess, shutil
 drive.mount("/content/drive")
 ROOT = Path("/content/drive/MyDrive/voice-tts")
 DATASET = ROOT / "dataset"
 MODEL_OUT = ROOT / "model"
 DATASET.mkdir(parents=True, exist_ok=True)
-files = [p for p in DATASET.iterdir() if p.suffix.lower() in (".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aac")]
-print(f"녹음 파일 {len(files)}개:", *[p.name for p in files][:20], sep="\\n  ")
-if not files:
-    print("\\n⚠️ 드라이브의 voice-tts/dataset 폴더에 녹음을 넣고 이 칸을 다시 실행하세요.")
+AUDIO_EXT = {".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aac", ".3gp", ".amr", ".opus", ".webm", ".mp4"}
+find = lambda: sorted(p for p in DATASET.rglob("*") if p.is_file() and p.suffix.lower() in AUDIO_EXT)
+if not find():
+    print("드라이브 voice-tts/dataset 폴더가 비어 있어요. 아래 [파일 선택]으로 녹음을 골라 주세요 (여러 개 가능).")
+    for name, data in colab_files.upload().items():
+        (DATASET / Path(name).name).write_bytes(data)
+src_files = find()
+if not src_files:
+    raise SystemExit("녹음 파일이 없어요. 드라이브 voice-tts/dataset 에 넣거나 파일을 골라 주세요.")
+# 어떤 형식이든 학습 도구가 읽을 수 있는 wav로 바꿉니다
+WAV_DIR = Path("/content/dataset_wav")
+shutil.rmtree(WAV_DIR, ignore_errors=True); WAV_DIR.mkdir()
+total = 0.0
+for i, p in enumerate(src_files):
+    out = WAV_DIR / f"{i:03d}.wav"
+    r = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(p), "-ac", "1", "-ar", "44100", str(out)])
+    if r.returncode == 0:
+        sec = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout or 0)
+        total += sec
+        print(f"  ✓ {p.name} ({sec:.0f}초)")
+    else:
+        print(f"  ✗ {p.name} (읽을 수 없어 건너뜀)")
+files = sorted(WAV_DIR.glob("*.wav"))
+print(f"\\n녹음 {len(files)}개, 합계 {total/60:.1f}분")
+if total < 60:
+    print("⚠️ 1분보다 짧아요. 2분 이상(가능하면 5~10분) 넣으면 훨씬 비슷해져요.")
 """, title=True),
     code(f"""
 # @title 2. 학습 도구 설치 (5~10분)
@@ -75,9 +99,11 @@ model_name = "my_voice"  # @param {type:"string"}
 total_epoch = 300  # @param {type:"integer"}
 sample_rate = "40000"
 import shlex, multiprocessing
+if not files:
+    raise SystemExit("먼저 1번 칸에서 녹음을 준비해 주세요.")
 cores = str(multiprocessing.cpu_count())
 %cd /content/Applio
-!{PY} core.py preprocess --model-name {shlex.quote(model_name)} --dataset-path {shlex.quote(str(DATASET))} --sample-rate {sample_rate} --cpu-cores {cores} --cut-preprocess Automatic
+!{PY} core.py preprocess --model-name {shlex.quote(model_name)} --dataset-path {shlex.quote(str(WAV_DIR))} --sample-rate {sample_rate} --cpu-cores {cores} --cut-preprocess Automatic
 !{PY} core.py extract --model-name {shlex.quote(model_name)} --f0-method rmvpe --sample-rate {sample_rate} --cpu-cores {cores} --gpu 0 --embedder-model contentvec
 !{PY} core.py train --model-name {shlex.quote(model_name)} --save-every-epoch 25 --save-only-latest --total-epoch {total_epoch} --sample-rate {sample_rate} --batch-size 8 --gpu 0 --vocoder HiFi-GAN
 """, title=True),
