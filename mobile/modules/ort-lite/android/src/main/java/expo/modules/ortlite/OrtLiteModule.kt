@@ -87,10 +87,11 @@ class OrtLiteModule : Module() {
     Function("outputData") { id: Int, name: String ->
       val t = outputs[id]?.get(name)?.orElse(null) as? OnnxTensor
         ?: throw CodedException("ERR_NO_OUTPUT", "출력이 없습니다: $name", null)
-      val fb = t.floatBuffer
-      val bytes = ByteBuffer.allocate(fb.remaining() * 4).order(ByteOrder.LITTLE_ENDIAN)
-      bytes.asFloatBuffer().put(fb)
-      bytes.array()
+      // 결과는 모두 float32 입니다. 네이티브 메모리를 바이트로 그대로 복사합니다 (안드로이드는 리틀 엔디언).
+      val src = t.byteBuffer ?: throw CodedException("ERR_OUTPUT", "출력을 읽지 못했습니다: $name", null)
+      val out = ByteArray(src.remaining())
+      src.get(out)
+      out
     }
 
     Function("close") { id: Int ->
