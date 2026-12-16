@@ -1,6 +1,9 @@
 // 자동 테스트(가상 폰)용: EXPO_PUBLIC_SELFTEST=1 로 빌드하면 테스트 모델을 깔고
 // 평소처럼 앱이 모델을 열게 한 뒤, 변환까지 한 번 돌려서 결과를 기록(logcat)에 남깁니다.
-import { File } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
+
+import { load16k } from './voice/load';
+import { encodeWav } from './voice/wav';
 
 import type { VoiceEngine } from './voice/engine';
 import { modelDir } from './voice/model';
@@ -27,10 +30,24 @@ export async function installSelftestModels() {
 
 export async function runSelftest(engine: VoiceEngine) {
   try {
-    const x = new Float32Array(16000 * 3).map((_, i) => 0.3 * Math.sin((2 * Math.PI * 200 * i) / 16000));
+    // 파일로 저장했다가 다시 읽기 (녹음·TTS 결과를 읽는 것과 같은 길)
+    const wav = new File(Paths.cache, 'selftest.wav');
+    wav.create({ overwrite: true });
+    wav.write(encodeWav(new Float32Array(16000 * 3).map((_, i) => 0.3 * Math.sin((2 * Math.PI * 200 * i) / 16000)), 16000));
+    const x = await load16k(wav.uri);
+    const x2 = await load16k(wav.uri.replace(/^file:\/\//, ''));
+    console.log(`SELFTEST decoded ${x.length} / ${x2.length} samples`);
     const t0 = Date.now();
     const y = await convertLong((w, t) => engine.convert(w, { semitones: 0, tailFrames: t }), engine.outHop, x, () => {});
     console.log(`SELFTEST OK convert ${y.length} samples in ${Date.now() - t0} ms`);
+    try {
+      const { synthesizeToFile } = require('../modules/phone-tts') as typeof import('../modules/phone-tts');
+      const tts = await synthesizeToFile('안녕하세요', { language: 'ko-KR' });
+      const t = await load16k(tts);
+      console.log(`SELFTEST tts ok ${tts} ${t.length} samples`);
+    } catch (e: any) {
+      console.log(`SELFTEST tts skipped ${e?.message ?? e}`);
+    }
   } catch (e: any) {
     console.log(`SELFTEST FAIL convert ${e?.message ?? e}`);
   }

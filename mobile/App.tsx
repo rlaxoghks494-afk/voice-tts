@@ -13,6 +13,7 @@ import type { VoiceEngine } from './src/voice/engine';
 import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, MODEL_FILES } from './src/voice/model';
 import { convertLong } from './src/voice/stream';
 import { useRealtime } from './src/voice/useRealtime';
+import { load16k } from './src/voice/load';
 import { encodeWav } from './src/voice/wav';
 
 async function pickAudio(): Promise<AudioFile | null> {
@@ -20,15 +21,6 @@ async function pickAudio(): Promise<AudioFile | null> {
   return res.canceled ? null : { uri: res.assets[0].uri, name: res.assets[0].name, mimeType: res.assets[0].mimeType };
 }
 
-/** 아무 음성 파일이나 16kHz 모노로 읽기 */
-async function load16k(uri: string): Promise<Float32Array> {
-  const { decodeAudioData } = require('react-native-audio-api') as typeof import('react-native-audio-api');
-  const buf = await decodeAudioData(uri.replace(/^file:\/\//, ''), SR_16K);
-  if (buf.numberOfChannels === 1) return Float32Array.from(buf.getChannelData(0));
-  const a = buf.getChannelData(0);
-  const b = buf.getChannelData(1);
-  return Float32Array.from(a, (v, i) => (v + b[i]) / 2);
-}
 
 function saveWav(x: Float32Array, sr: number, prefix: string): string {
   const file = new File(Paths.document, `${prefix}-${Date.now()}.wav`);
