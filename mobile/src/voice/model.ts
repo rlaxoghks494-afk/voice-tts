@@ -1,6 +1,6 @@
 // 내 목소리 모델 파일(Colab에서 만든 4개)을 앱 폴더로 가져오고 불러옵니다.
 import { Directory, File, Paths } from 'expo-file-system';
-import { InferenceSession, Tensor } from 'onnxruntime-react-native';
+import type { InferenceSession } from 'onnxruntime-react-native';
 
 import { VoiceEngine, VoiceMeta } from './engine';
 
@@ -29,12 +29,14 @@ export function hasModel(): boolean {
 }
 
 export async function loadEngine(): Promise<VoiceEngine> {
+  // 네이티브 모듈은 필요할 때 불러옵니다 (앱 시작이 이 모듈 때문에 멈추지 않도록)
+  const { InferenceSession: Session, Tensor } = require('onnxruntime-react-native') as typeof import('onnxruntime-react-native');
   const dir = modelDir();
   const meta = JSON.parse(await new File(dir, 'voice.json').text()) as VoiceMeta;
   if (!meta.sr) throw new Error('voice.json 내용이 올바르지 않습니다.');
   // 폴드8 같은 최신 폰은 XNNPACK(최적화된 CPU 계산)이 가장 안정적입니다.
   const opts: InferenceSession.SessionOptions = { executionProviders: ['xnnpack', 'cpu'], graphOptimizationLevel: 'all' };
-  const open = (name: string) => InferenceSession.create(toPath(new File(dir, name).uri), opts);
+  const open = (name: string) => Session.create(toPath(new File(dir, name).uri), opts);
   const [vec, f0, voice] = await Promise.all([open('contentvec.onnx'), open('swift.onnx'), open('voice.onnx')]);
   return new VoiceEngine(Tensor, vec, f0, voice, meta);
 }

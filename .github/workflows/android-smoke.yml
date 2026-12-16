@@ -11,6 +11,8 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write
     defaults: { run: { working-directory: mobile } }
     steps:
       - uses: actions/checkout@v4
@@ -29,6 +31,8 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Launch app on emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          GH_TOKEN: ${{ github.token }}
         with:
           api-level: 34
           arch: x86_64

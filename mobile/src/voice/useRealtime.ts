@@ -1,7 +1,6 @@
 // 실시간 변환: 마이크(16kHz) → 폰 안에서 내 목소리로 변환 → 이어폰
 import { useCallback, useRef, useState } from 'react';
-import { AudioContext, AudioManager, AudioRecorder } from 'react-native-audio-api';
-import type { AudioBufferQueueSourceNode } from 'react-native-audio-api';
+import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 'react-native-audio-api';
 
 import { resample, SR_16K } from './dsp';
 import type { VoiceEngine } from './engine';
@@ -27,6 +26,7 @@ export function useRealtime() {
   const start = useCallback(async (engine: VoiceEngine, semitones: number) => {
     setError(null);
     setStatus('starting');
+    const { AudioContext, AudioManager, AudioRecorder } = require('react-native-audio-api') as typeof import('react-native-audio-api');
     if ((await AudioManager.requestRecordingPermissions()) !== 'Granted') {
       setError('마이크 권한이 필요합니다.');
       setStatus('error');

@@ -4,9 +4,7 @@ import { File, Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
-import { decodeAudioData } from 'react-native-audio-api';
 
-import { synthesizeToFile } from './modules/phone-tts';
 import { AudioFile, RecordButton } from './src/Recorder';
 import { Button, Card, colors, styles } from './src/ui';
 import { normalize, SR_16K } from './src/voice/dsp';
@@ -23,6 +21,7 @@ async function pickAudio(): Promise<AudioFile | null> {
 
 /** 아무 음성 파일이나 16kHz 모노로 읽기 */
 async function load16k(uri: string): Promise<Float32Array> {
+  const { decodeAudioData } = require('react-native-audio-api') as typeof import('react-native-audio-api');
   const buf = await decodeAudioData(uri.replace(/^file:\/\//, ''), SR_16K);
   if (buf.numberOfChannels === 1) return Float32Array.from(buf.getChannelData(0));
   const a = buf.getChannelData(0);
@@ -111,6 +110,7 @@ export default function App() {
           <TextInput style={[styles.input, { minHeight: 90, textAlignVertical: 'top' }]} multiline value={text} onChangeText={setText} />
           <Button title="내 목소리로 읽기" disabled={!ready || !text.trim() || Platform.OS !== 'android'} busy={busy === 'tts'}
             onPress={() => run('tts', async () => {
+              const { synthesizeToFile } = require('./modules/phone-tts') as typeof import('./modules/phone-tts');
               const wavUri = await synthesizeToFile(text.trim());
               await convertAndSave(await load16k(wavUri), 'tts');
             })} />
