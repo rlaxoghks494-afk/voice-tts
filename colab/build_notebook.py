@@ -88,7 +88,9 @@ if not Path("/content/Applio").exists():
 %cd /content/Applio
 !git -c advice.detachedHead=false checkout -q {APPLIO_COMMIT}
 !curl -LsSf https://astral.sh/uv/install.sh | sh
-!uv venv .venv --python 3.12 --seed -q
+# 이미 설치된 Colab에서 다시 실행하면 uv가 "덮어쓸까요?"를 묻고 멈춥니다. 그래서 있으면 건너뜁니다
+if not Path("/content/Applio/.venv/bin/python").exists():
+    !uv venv .venv --python 3.12 --seed -q
 !uv pip install -q -r requirements.txt onnxslim --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match --python /content/Applio/.venv/bin/python
 !/content/Applio/.venv/bin/python core.py prerequisites --models --pretraineds-hifigan --exe
 !cp -n assets/config_template.json assets/config.json
@@ -196,7 +198,7 @@ display(Audio("/content/preview.wav"))
 """, title=True),
     code("""
 # @title 6. (소리가 이상할 때) 원인 찾기 — Colab을 새로 열었다면 1, 2번 다음 바로 이 칸
-# @markdown 같은 녹음을 4가지 방식으로 바꿔 들려줍니다. 어느 것이 깨끗하고 어느 것부터 지지직거리는지 알려 주세요. (1~2분)
+# @markdown 같은 녹음을 4가지 방식으로 바꿔 들려줍니다. 어느 것이 깨끗하고 어느 것부터 지지직거리는지 알려 주세요. (3~5분)
 import glob, subprocess
 from IPython.display import Audio, display
 model_name = globals().get("model_name", "my_voice")
@@ -206,6 +208,7 @@ if not weights:  # Colab을 새로 열었으면 드라이브에 저장해 둔 �
 if not weights:
     raise SystemExit("학습 결과를 찾지 못했어요. 드라이브 voice-tts/train_backup 폴더를 확인해 주세요.")
 print("사용할 학습 결과:", weights[-1])
+PY = "/content/Applio/.venv/bin/python"
 %cd /content/Applio
 subprocess.run([PY, "/content/diagnose.py", "--src", str(files[0]), "--pth", weights[-1],
                 "--model", str(MODEL_OUT), "--out", "/content/diag", "--semitones", str(globals().get("semitones", 0))], check=True)
