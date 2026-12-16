@@ -37,3 +37,20 @@ def test_repair_subharmonics_fixes_octave_drop():
     rp, rc = repair_subharmonics(p, c)
     assert np.allclose(rp[10:16], 200.0) and (rc[10:16] >= 0.5).all()
     assert np.allclose(rp[:10], 200.0)
+
+
+def test_index_onnx_matches_applio_formula(tmp_path):
+    import onnxruntime as ort
+    from onnx import load, numpy_helper
+    from colab.export_mobile import export_index
+    rng = np.random.default_rng(1)
+    p = export_index(tmp_path, rng.normal(size=(300, 32)).astype(np.float32))
+    x = rng.normal(size=(1, 20, 32)).astype(np.float32)
+    y = ort.InferenceSession(str(p)).run(None, {"feats": x, "rate": np.array([0.75], np.float32)})[0]
+    cs = [numpy_helper.to_array(t) for t in load(str(p)).graph.initializer if numpy_helper.to_array(t).ndim == 2][0]
+    d = ((x[0][:, None] - cs[None]) ** 2).sum(-1)
+    ix = np.argsort(d, 1)[:, :8]
+    w = (1 / np.take_along_axis(d, ix, 1)) ** 2
+    w /= w.sum(1, keepdims=True)
+    ref = (cs[ix] * w[..., None]).sum(1) * 0.75 + x[0] * 0.25
+    assert np.abs(y[0] - ref).max() < 1e-4

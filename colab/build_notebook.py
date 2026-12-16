@@ -29,7 +29,7 @@ cells = [
 # 🎙 내 목소리 모델 만들기 (폰 앱용)
 
 이 노트북은 **딱 한 번** 실행하면 됩니다. 끝나면 구글 드라이브의 `voice-tts/model` 폴더에
-폰 앱에서 쓸 파일 4개(`voice.onnx`, `contentvec.onnx`, `swift.onnx`, `voice.json`)가 생깁니다.
+폰 앱에서 쓸 파일(`voice.onnx`, `contentvec.onnx`, `index.onnx`, `swift.onnx`, `voice.json`)이 생깁니다. 앱에는 voice, contentvec, index 세 개만 넣으면 됩니다.
 
 **시작 전에**
 1. 위 메뉴 **런타임 → 런타임 유형 변경 → T4 GPU** 를 고르세요.
@@ -179,7 +179,8 @@ if not weights:
     raise SystemExit("학습된 모델을 찾지 못했습니다. 3번 칸이 끝까지 돌았는지 확인하세요.")
 print("사용할 모델:", weights[-1])
 %cd /content/Applio
-!{PY} /content/export_mobile.py --pth {shlex.quote(weights[-1])} --out {shlex.quote(str(MODEL_OUT))}
+_ext = f"/content/Applio/logs/{model_name}/extracted"
+!{PY} /content/export_mobile.py --pth {shlex.quote(weights[-1])} --out {shlex.quote(str(MODEL_OUT))} --extracted {shlex.quote(_ext)} --wav-dir {shlex.quote(str(WAV_DIR))}
 """, title=True),
     code("""
 # @title 5. 폰과 같은 방식으로 미리 들어보기
@@ -221,14 +222,16 @@ _src, _pth = str(files[0]), weights[-1]
 for name, label in [("0_original", "원래 녹음"), ("A_applio", "A: 학습 도구 원래 방식"),
                     ("B_onnx_fp32vec_rmvpe", "B: 폰용 목소리 모델"),
                     ("C_onnx_int8vec_rmvpe", "C: + 폰용 말 분석"),
-                    ("D_phone", "D: 폰과 똑같은 방식")]:
-    print(label)
-    display(Audio(f"/content/diag/{name}.wav"))
+                    ("D_phone", "D: 폰과 똑같은 방식 (인덱스 없이)"),
+                    ("E_phone_index", "E: 폰 + 인덱스 50% (새 앱과 같은 방식)")]:
+    if os.path.exists(f"/content/diag/{name}.wav"):
+        print(label)
+        display(Audio(f"/content/diag/{name}.wav"))
 """, title=True),
     md("""
 ## 다 됐어요 🎉
-1. 폰에서 **구글 드라이브 앱 → voice-tts/model** 폴더의 파일 4개를 **오프라인 사용 설정**하거나 다운로드하세요.
-2. 앱의 **"내 목소리 모델 불러오기"** 를 눌러 4개 파일을 한꺼번에 고르면 끝입니다.
+1. 폰에서 **구글 드라이브 앱 → voice-tts/model** 폴더의 **voice.onnx, contentvec.onnx, index.onnx** 를 다운로드하세요.
+2. 앱의 **"모델 파일 불러오기"** 로 세 파일을 고르고 **"모델 열기"** 를 누르면 끝입니다.
 """),
 ]
 

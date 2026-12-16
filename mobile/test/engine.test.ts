@@ -45,3 +45,14 @@ test('실시간 처리기와 함께: 길이 보존', async () => {
   const n = out.reduce((s, b) => s + b.length, 0);
   assert.equal(n, 3 * 40000);
 });
+
+test('index.onnx가 있으면 섞어서 변환합니다 (길이는 같음)', async () => {
+  const open = (f: string) => InferenceSession.create(path.join(dir, f));
+  const base = await engine();
+  const withIdx = new VoiceEngine(Tensor as any, await open('contentvec.onnx'), await open('swift.onnx'), await open('voice.onnx'), { name: 't', sr: 40000 }, await open('index.onnx'));
+  assert.ok(withIdx.hasIndex && !base.hasIndex);
+  const x = tone(16000);
+  const a = await base.convert(x);
+  const b = await withIdx.convert(x, { indexRate: 0.75 });
+  assert.equal(a.length, b.length);
+});

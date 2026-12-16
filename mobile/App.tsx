@@ -8,7 +8,7 @@ import { AudioFile, RecordButton } from './src/Recorder';
 import { installSelftestModels, runSelftest, SELFTEST } from './src/selftest';
 import { Button, Card, colors, styles } from './src/ui';
 import { SR_16K } from './src/voice/dsp';
-import type { VoiceEngine } from './src/voice/engine';
+import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, MODEL_FILES } from './src/voice/model';
 import { convertToFile } from './src/voice/pipeline';
 import { useRealtime } from './src/voice/useRealtime';
@@ -26,6 +26,7 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [semitones, setSemitones] = useState(0);
+  const [indexRate, setIndexRate] = useState(DEFAULT_INDEX_RATE);
 
   const [source, setSource] = useState<AudioFile | null>(null);
   const [text, setText] = useState('안녕하세요, 제 목소리로 읽어 주는 TTS입니다.');
@@ -71,10 +72,10 @@ export default function App() {
   const convertAndSave = useCallback(async (wav16k: Float32Array, prefix: string) => {
     if (!engine) return;
     const t0 = Date.now();
-    const r = await convertToFile(engine, wav16k, semitones, prefix, setProgress);
+    const r = await convertToFile(engine, wav16k, semitones, prefix, setProgress, indexRate);
     setResultUri(r.uri);
     console.log(`변환 ${(wav16k.length / SR_16K).toFixed(1)}초 → ${((Date.now() - t0) / 1000).toFixed(1)}초 걸림`);
-  }, [engine, semitones]);
+  }, [engine, semitones, indexRate]);
 
   const ready = modelState === 'ready' && !!engine;
 
@@ -86,7 +87,7 @@ export default function App() {
         <Text style={styles.small}>모든 변환은 인터넷 없이 이 폰 안에서 처리됩니다.</Text>
 
         <Card title="내 목소리 모델"
-          hint={'드라이브 voice-tts/model 에서 voice.onnx 와 contentvec.onnx 를 골라 주세요. 나머지는 없어도 돼요. 여러 번 나눠 골라도 합쳐집니다.'}>
+          hint={'드라이브 voice-tts/model 에서 voice.onnx, contentvec.onnx, index.onnx 를 골라 주세요. 나머지는 없어도 돼요. 여러 번 나눠 골라도 합쳐집니다.'}>
           <Text style={styles.small}>
             {modelState === 'ready' ? `● 준비됨: ${engine?.meta.name} (${engine!.sr / 1000}kHz)` : modelState === 'loading' ? '불러오는 중…' : modelState === 'error' ? '○ 불러오기 실패' : modelState === 'loaded-not-open' ? '✓ 모델 파일이 들어 있어요. 아래 "모델 열기"를 눌러 주세요.' : '○ 아직 모델이 없습니다'}
           </Text>
@@ -116,6 +117,15 @@ export default function App() {
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setSemitones((s) => Math.max(-12, s - 1))} /></View>
             <View style={{ width: 56 }}><Button title="+" kind="secondary" onPress={() => setSemitones((s) => Math.min(12, s + 1))} /></View>
           </View>
+          {ready && (engine!.hasIndex ? (
+            <View style={[styles.row, { alignItems: 'center' }]}>
+              <Text style={[styles.small, { flex: 1 }]}>닮은 정도(인덱스): {Math.round(indexRate * 100)}%{'\n'}(높일수록 내 녹음에 가깝게, 너무 높으면 발음이 뭉개질 수 있어요)</Text>
+              <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setIndexRate((r) => Math.max(0, Math.round((r - 0.1) * 10) / 10))} /></View>
+              <View style={{ width: 56 }}><Button title="+" kind="secondary" onPress={() => setIndexRate((r) => Math.min(1, Math.round((r + 0.1) * 10) / 10))} /></View>
+            </View>
+          ) : (
+            <Text style={styles.small}>index.onnx가 없어요. Colab 4번으로 만든 index.onnx를 넣으면 목소리가 더 닮아요.</Text>
+          ))}
         </Card>
 
         <Card title="1. 글자를 내 목소리로 (TTS)" hint="폰에 들어 있는 한국어 TTS로 먼저 읽은 뒤, 그 소리를 내 목소리로 바꿉니다.">
@@ -155,7 +165,7 @@ export default function App() {
           </Text>
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
-            : <Button title="실시간 변환 시작" disabled={!ready} onPress={() => realtime.start(engine!, semitones)} />}
+            : <Button title="실시간 변환 시작" disabled={!ready} onPress={() => realtime.start(engine!, semitones, indexRate)} />}
         </Card>
       </ScrollView>
     </SafeAreaView>

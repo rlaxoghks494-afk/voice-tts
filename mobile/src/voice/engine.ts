@@ -10,10 +10,14 @@ export interface SessionLike {
 }
 export type TensorCtor = new (type: any, data: any, dims: readonly number[]) => any;
 
+export const DEFAULT_INDEX_RATE = 0.5;
+
 export type ConvertOptions = {
   semitones?: number;
   /** 뒤쪽 이 개수의 프레임(10ms)만 만들어 계산을 줄입니다 (실시간용) */
   tailFrames?: number;
+  /** 0~1: 내 녹음에서 찾은 소리 조각을 얼마나 섞을지 (index.onnx가 있을 때) */
+  indexRate?: number;
 };
 
 export class VoiceEngine {
@@ -26,11 +30,14 @@ export class VoiceEngine {
     private f0: SessionLike,
     private voice: SessionLike,
     readonly meta: VoiceMeta,
+    private index: SessionLike | null = null,
   ) {
     this.outHop = meta.sr / 100;
   }
 
   get sr() { return this.meta.sr; }
+
+  get hasIndex() { return !!this.index; }
 
   async pitch(wav16k: Float32Array, nFrames: number, semitones = 0): Promise<Float32Array> {
     const T = this.Tensor;
@@ -63,7 +70,17 @@ export class VoiceEngine {
     if (wav16k.length < FRAME_HOP * 4) return new Float32Array(0);
     const vecOut = (await this.vec.run({ audio: new T('float32', wav16k, [1, wav16k.length]) })).feats;
     const [, t50, c] = vecOut.dims;
-    const feats = repeatFrames(vecOut.data as Float32Array, t50, c);
+    let feats50 = vecOut.data as Float32Array;
+    const indexRate = opts.indexRate ?? DEFAULT_INDEX_RATE;
+    if (this.index && indexRate > 0) {
+      // 내 녹음에서 가장 가까운 소리 조각을 섞어 더 닮게 (Applio index_rate와 같음)
+      const mixed = await this.index.run({
+        feats: new T('float32', feats50, [1, t50, c]),
+        rate: new T('float32', new Float32Array([indexRate]), [1]),
+      });
+      feats50 = mixed.mixed.data as Float32Array;
+    }
+    const feats = repeatFrames(feats50, t50, c);
     const t = t50 * 2;
     const f0 = await this.pitch(wav16k, t, opts.semitones ?? 0);
     const tail = Math.min(t, opts.tailFrames ?? t);

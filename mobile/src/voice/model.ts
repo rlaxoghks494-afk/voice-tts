@@ -72,7 +72,7 @@ export async function loadEngine(): Promise<VoiceEngine> {
   };
   // 네이티브 모듈은 필요할 때 불러옵니다. 불러오다 꺼져도 알 수 있게 먼저 적어 둡니다.
   mark('모델 계산 모듈 준비');
-  const { Session, Tensor } = require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
+  const { Session, Tensor, fileSize } = require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
   let meta = DEFAULT_META;
   const json = new File(dir, 'voice.json');
   if (json.exists) {
@@ -97,6 +97,9 @@ export async function loadEngine(): Promise<VoiceEngine> {
   const vec = await open('contentvec.onnx');
   const f0 = await open('swift.onnx', await swiftPath());
   const voice = await open('voice.onnx');
+  // index.onnx는 없어도 됩니다 (있으면 더 닮게)
+  const idxFile = new File(dir, 'index.onnx');
+  const index = idxFile.exists && fileSize(idxFile.uri) > 0 ? await open('index.onnx') : null;
   clearCrashMarker();
-  return new VoiceEngine(Tensor, vec, f0, voice, meta);
+  return new VoiceEngine(Tensor, vec, f0, voice, meta, index);
 }

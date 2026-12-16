@@ -108,6 +108,8 @@ class OnnxVoice:
         self.vec = ort.InferenceSession(str(d / "contentvec.onnx"), opts, providers=list(providers))
         self.f0 = ort.InferenceSession(str(d / "swift.onnx"), opts, providers=list(providers))
         self.voice = ort.InferenceSession(str(d / "voice.onnx"), opts, providers=list(providers))
+        idx = d / "index.onnx"
+        self.index = ort.InferenceSession(str(idx), opts, providers=list(providers)) if idx.exists() else None
 
     def pitch(self, wav16k: np.ndarray, n_frames: int, semitones: float = 0.0) -> np.ndarray:
         pitch, conf = self.f0.run(["pitch", "confidence"], {
@@ -123,10 +125,15 @@ class OnnxVoice:
         pitch, conf = repair_subharmonics(pitch, conf)
         return align_f0(pitch, conf, n_frames) * np.float32(2 ** (semitones / 12))
 
-    def convert(self, wav16k: np.ndarray, semitones: float = 0.0, tail_rate: float = 1.0) -> np.ndarray:
+    def convert(self, wav16k: np.ndarray, semitones: float = 0.0, tail_rate: float = 1.0,
+                index_rate: float = 0.5) -> np.ndarray:
         """16kHz 모노 float32 -> 내 목소리 (self.sr). tail_rate<1이면 뒤쪽 그 비율만 만듭니다."""
         wav16k = np.asarray(wav16k, np.float32)
         feats = self.vec.run(None, {"audio": wav16k[None, :]})[0]
+        if self.index is not None and index_rate > 0:
+            # 내 녹음에서 가장 가까운 소리 조각을 섞어 더 닮게 (Applio index_rate와 같음)
+            feats = self.index.run(None, {"feats": feats.astype(np.float32),
+                                          "rate": np.array([index_rate], np.float32)})[0]
         feats = repeat_frames(feats).astype(np.float32)
         t = feats.shape[1]
         f0 = self.pitch(wav16k, t, semitones)

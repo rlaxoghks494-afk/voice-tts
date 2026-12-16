@@ -20,10 +20,10 @@ export function sanitize(x: Float32Array): Float32Array {
 
 export async function convertToFile(
   engine: VoiceEngine, wav16k: Float32Array, semitones: number, prefix: string,
-  onProgress: (p: number) => void = () => {},
+  onProgress: (p: number) => void = () => {}, indexRate?: number,
 ): Promise<{ uri: string; rms: number; samples: number }> {
   if (rms(wav16k) < 1e-4) throw new Error('입력 소리가 비어 있어요 (무음).');
-  const y = sanitize(await convertLong((w, t) => engine.convert(w, { semitones, tailFrames: t }), engine.outHop, wav16k, onProgress));
+  const y = sanitize(await convertLong((w, t) => engine.convert(w, { semitones, indexRate, tailFrames: t }), engine.outHop, wav16k, onProgress));
   const level = rms(y);
   if (level < 1e-4) throw new Error('변환 결과가 무음으로 나왔어요. 모델 파일을 다시 확인해 주세요.');
   const file = new File(Paths.document, `${prefix}-${Date.now()}.wav`);

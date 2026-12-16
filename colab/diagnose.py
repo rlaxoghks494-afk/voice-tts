@@ -92,7 +92,9 @@ def main() -> None:
     print("4/4 B, C, D 변환 중…", flush=True)
     sf.write(out / "B_onnx_fp32vec_rmvpe.wav", run_voice(feats_fp, f0_rmvpe), v.sr)
     sf.write(out / "C_onnx_int8vec_rmvpe.wav", run_voice(feats_q, f0_rmvpe), v.sr)
-    sf.write(out / "D_phone.wav", v.convert(wav, semitones=a.semitones), v.sr)
+    sf.write(out / "D_phone.wav", v.convert(wav, semitones=a.semitones, index_rate=0), v.sr)
+    if v.index is not None:
+        sf.write(out / "E_phone_index.wav", v.convert(wav, semitones=a.semitones, index_rate=0.5), v.sr)
 
     t = feats_q.shape[1] * 2
     f0_sw = v.pitch(wav, t, a.semitones)

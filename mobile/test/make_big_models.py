@@ -53,3 +53,10 @@ g.node.extend([
 onnx.save(m, str(out / "voice.onnx"))
 for p in sorted(out.iterdir()):
     print(p.name, round(p.stat().st_size / 1e6, 1), "MB")
+
+# index: Colab의 export_index와 같은 코드로, 실제와 같은 크기(묶음 1만 개 × 768)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "colab"))
+from export_mobile import export_index  # noqa: E402
+
+export_index(out, np.random.default_rng(1).standard_normal((10000, 768)).astype(np.float32))
+print("index.onnx", (out / "index.onnx").stat().st_size)

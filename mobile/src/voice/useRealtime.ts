@@ -23,7 +23,7 @@ export function useRealtime() {
     setStatus((s) => (s === 'error' ? s : 'idle'));
   }, []);
 
-  const start = useCallback(async (engine: VoiceEngine, semitones: number) => {
+  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number) => {
     setError(null);
     setStatus('starting');
     const { AudioContext, AudioManager, AudioRecorder } = require('react-native-audio-api') as typeof import('react-native-audio-api');
@@ -39,7 +39,7 @@ export function useRealtime() {
     queue.connect(ctx.destination);
     queue.start();
 
-    const proc = new StreamProcessor((w, t) => engine.convert(w, { semitones, tailFrames: t }), engine.outHop, {
+    const proc = new StreamProcessor((w, t) => engine.convert(w, { semitones, indexRate, tailFrames: t }), engine.outHop, {
       blockFrames: 40, // 0.4초씩
       contextFrames: 80,
     });

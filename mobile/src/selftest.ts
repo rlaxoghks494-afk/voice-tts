@@ -18,6 +18,7 @@ export async function installSelftestModels() {
   const mods: Record<string, number> = {
     'voice.onnx': require('../test/fixtures/voice.onnx'),
     'contentvec.onnx': require('../test/fixtures/contentvec.onnx'),
+    'index.onnx': require('../test/fixtures/index.onnx'),
   };
   for (const [name, mod] of Object.entries(mods)) {
     const [a] = await Asset.loadAsync(mod);
@@ -60,8 +61,9 @@ export async function runSelftest(engine: VoiceEngine) {
     console.log(`SELFTEST pitch voiced ${(p.voiced * 100).toFixed(0)}% median ${p.median.toFixed(1)} Hz`);
     if (p.voiced < 0.8 || Math.abs(p.median - 200) > 20) fail(`pitch wrong: voiced ${p.voiced}, median ${p.median}`);
 
+    if (!engine.hasIndex) fail('index.onnx was not opened');
     const t0 = Date.now();
-    const r = await convertToFile(engine, x, 0, 'selftest');
+    const r = await convertToFile(engine, x, 0, 'selftest', () => {}, 0.75);
     // 테스트용 목소리 모델은 음높이/1000을 소리로 내보냅니다: 200Hz면 약 0.2
     console.log(`SELFTEST convert ${r.samples} samples in ${Date.now() - t0} ms, rms ${r.rms.toFixed(3)}`);
     if (Math.abs(r.rms - 0.2) > 0.05) fail(`convert output wrong: rms ${r.rms}`);
@@ -76,7 +78,7 @@ export async function runSelftest(engine: VoiceEngine) {
     const tp = pitchStats(await engine.pitch(tx, Math.floor(tx.length / 160)));
     console.log(`SELFTEST tts ${tx.length} samples, rms ${rms(tx).toFixed(3)}, voiced ${(tp.voiced * 100).toFixed(0)}% median ${tp.median.toFixed(0)} Hz`);
     if (tp.voiced < 0.2 || tp.median < 70 || tp.median > 500) fail('tts pitch wrong');
-    const tr = await convertToFile(engine, tx, 0, 'selftest-tts');
+    const tr = await convertToFile(engine, tx, 0, 'selftest-tts', () => {}, 0.75);
     console.log(`SELFTEST tts convert rms ${tr.rms.toFixed(3)}`);
     if (tr.rms < 0.01) fail('tts convert silent');
     console.log('SELFTEST OK all');
