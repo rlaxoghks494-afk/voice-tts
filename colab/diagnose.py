@@ -46,7 +46,7 @@ def main() -> None:
     clip = out / "0_original.wav"
     sf.write(clip, wav, 16000)
 
-    # A: Applio 원래 방식
+    print("1/4 A: 학습 도구 원래 방식으로 변환 중…", flush=True)
     subprocess.run([
         sys.executable, "core.py", "infer", "--input-path", str(clip),
         "--output-path", str(out / "A_applio.wav"), "--pth-path", a.pth,
@@ -54,6 +54,7 @@ def main() -> None:
         "--pitch", str(int(a.semitones)), "--export-format", "WAV",
     ], check=True)
 
+    print("2/4 폰용 모델 불러오는 중…", flush=True)
     v = OnnxVoice(a.model, providers=("CUDAExecutionProvider", "CPUExecutionProvider"))
     dev = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -66,6 +67,7 @@ def main() -> None:
     diff = np.abs(feats_fp - feats_q[:, : feats_fp.shape[1]]).mean() / (np.abs(feats_fp).mean() + 1e-9)
     print(f"contentvec 8비트 오차: {diff * 100:.1f}%")
 
+    print("3/4 음높이 분석 중…", flush=True)
     # RMVPE 음높이 (Applio처럼 크기를 맞춘 뒤)
     from rvc.lib.predictors.f0 import RMVPE
     x = wav.copy()
@@ -87,6 +89,7 @@ def main() -> None:
         })[0]
         return np.asarray(y, np.float32).reshape(-1)
 
+    print("4/4 B, C, D 변환 중…", flush=True)
     sf.write(out / "B_onnx_fp32vec_rmvpe.wav", run_voice(feats_fp, f0_rmvpe), v.sr)
     sf.write(out / "C_onnx_int8vec_rmvpe.wav", run_voice(feats_q, f0_rmvpe), v.sr)
     sf.write(out / "D_phone.wav", v.convert(wav, semitones=a.semitones), v.sr)

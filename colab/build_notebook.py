@@ -210,8 +210,9 @@ if not weights:
 print("사용할 학습 결과:", weights[-1])
 PY = "/content/Applio/.venv/bin/python"
 %cd /content/Applio
-subprocess.run([PY, "/content/diagnose.py", "--src", str(files[0]), "--pth", weights[-1],
-                "--model", str(MODEL_OUT), "--out", "/content/diag", "--semitones", str(globals().get("semitones", 0))], check=True)
+# 진행 상황이 화면에 바로 보이도록 ! 로 실행합니다
+_src, _pth = str(files[0]), weights[-1]
+!{PY} -u /content/diagnose.py --src "{_src}" --pth "{_pth}" --model "{MODEL_OUT}" --out /content/diag --semitones 0
 for name, label in [("0_original", "원래 녹음"), ("A_applio", "A: 학습 도구 원래 방식"),
                     ("B_onnx_fp32vec_rmvpe", "B: 폰용 목소리 모델"),
                     ("C_onnx_int8vec_rmvpe", "C: + 폰용 말 분석(8비트)"),
