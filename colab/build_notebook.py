@@ -97,14 +97,61 @@ print("✓ 설치 완료")
     code("""
 # @title 3. 내 목소리 학습 (30분~1시간 30분)
 # @markdown 녹음이 5분 이상이면 300, 2분 정도면 500을 권장합니다.
+# @markdown 학습 상태는 25 에포크마다 드라이브 `voice-tts/train_backup`에 저장돼요. Colab을 닫았다가 다시 와도 1→2→3번을 실행하면 이어서 학습합니다.
 model_name = "my_voice"  # @param {type:"string"}
 total_epoch = 300  # @param {type:"integer"}
 sample_rate = "40000"
-import shlex, multiprocessing, os
+import shlex, multiprocessing, os, threading, time
 os.environ["MPLBACKEND"] = "Agg"
 if not files:
     raise SystemExit("먼저 1번 칸에서 녹음을 준비해 주세요.")
 cores = str(multiprocessing.cpu_count())
+LOG_DIR = Path("/content/Applio/logs") / model_name
+BACKUP = ROOT / "train_backup" / model_name
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+BACKUP.mkdir(parents=True, exist_ok=True)
+backup_glob = ("G_*.pth", "D_*.pth", f"{model_name}_*e_*s.pth")
+
+def _newest(d, pat):
+    c = sorted(d.glob(pat), key=lambda p: p.stat().st_mtime)
+    return c[-1] if c else None
+
+# 드라이브에 저장된 학습 상태가 있으면 가져와서 이어서 학습
+for pat in backup_glob:
+    src = _newest(BACKUP, pat)
+    if src and not (LOG_DIR / src.name).exists():
+        shutil.copy2(src, LOG_DIR / src.name)
+        print("이어서 학습:", src.name)
+
+# 학습하는 동안 새로 저장된 상태를 드라이브로 복사
+def _sync():
+    for pat in backup_glob:
+        src = _newest(LOG_DIR, pat)
+        if not src:
+            continue
+        dst = BACKUP / src.name
+        if dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime:
+            continue
+        if time.time() - src.stat().st_mtime < 20:  # 아직 쓰는 중
+            continue
+        for old in BACKUP.glob(pat):
+            if old.name != src.name:
+                old.unlink()
+        shutil.copy2(src, BACKUP / (src.name + ".tmp"))
+        os.replace(BACKUP / (src.name + ".tmp"), dst)
+        print(f"\\n[드라이브에 저장] {src.name}", flush=True)
+
+_stop = threading.Event()
+def _loop():
+    while not _stop.wait(60):
+        try:
+            _sync()
+        except Exception as e:
+            print("[백업 실패]", e, flush=True)
+if "_backup_stop" in globals():
+    _backup_stop.set()
+_backup_stop = _stop
+threading.Thread(target=_loop, daemon=True).start()
 %cd /content/Applio
 !{PY} core.py preprocess --model-name {shlex.quote(model_name)} --dataset-path {shlex.quote(str(WAV_DIR))} --sample-rate {sample_rate} --cpu-cores {cores} --cut-preprocess Automatic
 !{PY} core.py extract --model-name {shlex.quote(model_name)} --f0-method rmvpe --sample-rate {sample_rate} --cpu-cores {cores} --gpu 0 --embedder-model contentvec
@@ -115,6 +162,10 @@ cores = str(multiprocessing.cpu_count())
     code("""
 # @title 4. 폰용 파일 만들기 → 드라이브 voice-tts/model
 import glob
+try:
+    _sync()  # 마지막 학습 상태도 드라이브에 저장
+except NameError:
+    pass
 weights = sorted(glob.glob(f"/content/Applio/logs/{model_name}/{model_name}_*e_*s.pth"), key=os.path.getmtime)
 if not weights:
     raise SystemExit("학습된 모델을 찾지 못했습니다. 3번 칸이 끝까지 돌았는지 확인하세요.")
