@@ -195,11 +195,17 @@ display(Audio("/content/preview.wav"))
 """, title=True),
     writefile("diagnose.py"),
     code("""
-# @title 6. (소리가 이상할 때) 원인 찾기
+# @title 6. (소리가 이상할 때) 원인 찾기 — Colab을 새로 열었다면 1, 2번 다음 바로 이 칸
 # @markdown 같은 녹음을 4가지 방식으로 바꿔 들려줍니다. 어느 것이 깨끗하고 어느 것부터 지지직거리는지 알려 주세요. (1~2분)
 import glob, subprocess
 from IPython.display import Audio, display
+model_name = globals().get("model_name", "my_voice")
 weights = sorted(glob.glob(f"/content/Applio/logs/{model_name}/{model_name}_*e_*s.pth"), key=os.path.getmtime)
+if not weights:  # Colab을 새로 열었으면 드라이브에 저장해 둔 학습 결과를 씁니다
+    weights = sorted(glob.glob(str(ROOT / "train_backup" / model_name / f"{model_name}_*e_*s.pth")), key=os.path.getmtime)
+if not weights:
+    raise SystemExit("학습 결과를 찾지 못했어요. 드라이브 voice-tts/train_backup 폴더를 확인해 주세요.")
+print("사용할 학습 결과:", weights[-1])
 %cd /content/Applio
 subprocess.run([PY, "/content/diagnose.py", "--src", str(files[0]), "--pth", weights[-1],
                 "--model", str(MODEL_OUT), "--out", "/content/diag", "--semitones", str(globals().get("semitones", 0))], check=True)
