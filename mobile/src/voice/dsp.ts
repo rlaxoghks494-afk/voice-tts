@@ -45,6 +45,50 @@ export function interp(x: number, xs: ArrayLike<number>, ys: ArrayLike<number>, 
 }
 
 /** 16ms 간격 SWIFT 음높이를 10ms 간격 nFrames개로 맞춥니다. 무성음은 0. */
+const cents = (x: number) => Math.abs(1200 * Math.log2(x));
+
+/** SWIFT가 가끔 한 옥타브(또는 1/3) 낮게 잡는 구간을 바로잡습니다. Applio Swift.py, colab/rvc_onnx.py와 같은 규칙. */
+export function repairSubharmonics(pitchIn: ArrayLike<number>, confIn: ArrayLike<number>, framePeriod = SWIFT_HOP / SR_16K): { pitch: Float64Array; confidence: Float64Array } {
+  const n = pitchIn.length;
+  const pitch = Float64Array.from(pitchIn as ArrayLike<number>);
+  const confidence = Float64Array.from(confIn as ArrayLike<number>);
+  const corrected = Float64Array.from(pitch);
+  const repaired = new Uint8Array(n);
+  const ok = (v: number) => Number.isFinite(v) && v > 0;
+  let i = 1;
+  while (i < n - 1) {
+    const a = pitch[i - 1], b = pitch[i];
+    if (!ok(a) || !ok(b) || confidence[i - 1] < 0.5 || !(confidence[i] >= 0.3 && confidence[i] < 0.95)) { i++; continue; }
+    const ratio = a / b;
+    const factor = Math.abs(Math.log2(ratio / 2)) <= Math.abs(Math.log2(ratio / 3)) ? 2 : 3;
+    if (cents(ratio / factor) > 100) { i++; continue; }
+    let j = i;
+    while (j < n && (j - i) * framePeriod < 1.0) {
+      if (!ok(pitch[j]) || !(confidence[j] >= 0.3 && confidence[j] < 0.95)) break;
+      const prev = j === i ? pitch[i - 1] : pitch[j - 1] * factor;
+      if (cents((pitch[j] * factor) / prev) > 100) break;
+      j++;
+    }
+    if (j > i && j < n && ok(pitch[j]) && confidence[j] >= 0.5) {
+      const ret = cents(pitch[j] / (pitch[j - 1] * factor));
+      const anc = cents(pitch[j] / pitch[i - 1]);
+      if (ret <= 100 && anc <= 150) {
+        for (let k = i; k < j; k++) { corrected[k] *= factor; repaired[k] = 1; }
+        i = j + 1;
+        continue;
+      }
+    }
+    i++;
+  }
+  for (let k = 0; k < n; k++) {
+    if (repaired[k] && corrected[k] >= F0_MIN && corrected[k] <= F0_MAX) {
+      pitch[k] = corrected[k];
+      confidence[k] = Math.max(confidence[k], VOICED_THRESHOLD);
+    }
+  }
+  return { pitch, confidence };
+}
+
 export function alignF0(pitch: ArrayLike<number>, confidence: ArrayLike<number>, nFrames: number, threshold = VOICED_THRESHOLD): Float32Array {
   const out = new Float32Array(Math.max(0, nFrames));
   const srcT: number[] = [];

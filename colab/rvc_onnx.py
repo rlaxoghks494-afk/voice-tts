@@ -33,6 +33,49 @@ def f0_to_coarse(f0: np.ndarray) -> np.ndarray:
     return np.rint(mel).astype(np.int64)
 
 
+def repair_subharmonics(pitch: np.ndarray, confidence: np.ndarray, frame_period: float = SWIFT_HOP / SR_16K):
+    """SWIFT가 가끔 한 옥타브(또는 1/3) 낮게 잡는 구간을 바로잡습니다. Applio Swift.py와 같은 규칙."""
+    pitch = np.asarray(pitch, np.float64)
+    confidence = np.asarray(confidence, np.float64)
+    corrected = pitch.copy()
+    repaired = np.zeros(len(pitch), bool)
+    i = 1
+    while i < len(pitch) - 1:
+        a, b = pitch[i - 1], pitch[i]
+        if not (np.isfinite(a) and np.isfinite(b)) or a <= 0 or b <= 0:
+            i += 1
+            continue
+        if confidence[i - 1] < 0.5 or not 0.3 <= confidence[i] < 0.95:
+            i += 1
+            continue
+        ratio = a / b
+        factor = min((2, 3), key=lambda v: abs(np.log2(ratio / v)))
+        if abs(1200 * np.log2(ratio / factor)) > 100:
+            i += 1
+            continue
+        j = i
+        while j < len(pitch) and (j - i) * frame_period < 1.0:
+            if not np.isfinite(pitch[j]) or pitch[j] <= 0 or not 0.3 <= confidence[j] < 0.95:
+                break
+            prev = pitch[i - 1] if j == i else pitch[j - 1] * factor
+            if abs(1200 * np.log2(pitch[j] * factor / prev)) > 100:
+                break
+            j += 1
+        if j > i and j < len(pitch) and np.isfinite(pitch[j]) and pitch[j] > 0 and confidence[j] >= 0.5:
+            ret = abs(1200 * np.log2(pitch[j] / (pitch[j - 1] * factor)))
+            anc = abs(1200 * np.log2(pitch[j] / pitch[i - 1]))
+            if ret <= 100 and anc <= 150:
+                corrected[i:j] *= factor
+                repaired[i:j] = True
+                i = j + 1
+                continue
+        i += 1
+    repaired &= (corrected >= F0_MIN) & (corrected <= F0_MAX)
+    pitch = np.where(repaired, corrected, pitch)
+    confidence = np.where(repaired, np.maximum(confidence, VOICED_THRESHOLD), confidence)
+    return pitch, confidence
+
+
 def align_f0(pitch: np.ndarray, confidence: np.ndarray, n_frames: int,
              threshold: float = VOICED_THRESHOLD) -> np.ndarray:
     """16ms 간격 SWIFT 결과를 10ms 간격 n_frames개로 맞춥니다. 무성음은 0."""
@@ -77,6 +120,7 @@ class OnnxVoice:
         if len(wav16k) >= SWIFT_HOP:
             hops = wav16k[: n * SWIFT_HOP].reshape(n, SWIFT_HOP)
             conf[np.abs(hops).max(axis=1) < 1e-3] = 0.0
+        pitch, conf = repair_subharmonics(pitch, conf)
         return align_f0(pitch, conf, n_frames) * np.float32(2 ** (semitones / 12))
 
     def convert(self, wav16k: np.ndarray, semitones: float = 0.0, tail_rate: float = 1.0) -> np.ndarray:

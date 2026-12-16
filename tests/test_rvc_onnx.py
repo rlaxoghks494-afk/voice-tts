@@ -29,3 +29,11 @@ def test_repeat_frames():
     x = np.arange(6, dtype=np.float32).reshape(1, 3, 2)
     y = repeat_frames(x)
     assert y.shape == (1, 6, 2) and (y[0, 0] == y[0, 1]).all()
+
+
+def test_repair_subharmonics_fixes_octave_drop():
+    from colab.rvc_onnx import repair_subharmonics
+    p = np.full(40, 200.0); c = np.full(40, 0.9); p[10:16] = 100.0; c[10:16] = 0.6
+    rp, rc = repair_subharmonics(p, c)
+    assert np.allclose(rp[10:16], 200.0) and (rc[10:16] >= 0.5).all()
+    assert np.allclose(rp[:10], 200.0)

@@ -1,5 +1,5 @@
 // 폰 안에서 내 목소리로 바꾸는 엔진. modules/ort-lite(폰)와 onnxruntime-node(테스트)에서 똑같이 돕니다.
-import { alignF0, f0ToCoarse, F0_MAX, F0_MIN, FRAME_HOP, repeatFrames, SWIFT_HOP } from './dsp';
+import { alignF0, repairSubharmonics, f0ToCoarse, F0_MAX, F0_MIN, FRAME_HOP, repeatFrames, SWIFT_HOP } from './dsp';
 
 export type VoiceMeta = { name: string; sr: number; version?: string; embedder?: string; epoch?: number; format?: number };
 
@@ -48,7 +48,8 @@ export class VoiceEngine {
       for (let j = i * SWIFT_HOP; j < end; j++) peak = Math.max(peak, Math.abs(wav16k[j]));
       if (peak < 1e-3) conf[i] = 0;
     }
-    const f0 = alignF0(pitch, conf, nFrames);
+    const fixed = repairSubharmonics(pitch, conf);
+    const f0 = alignF0(fixed.pitch, fixed.confidence, nFrames);
     if (semitones) {
       const k = Math.pow(2, semitones / 12);
       for (let i = 0; i < f0.length; i++) f0[i] *= k;
