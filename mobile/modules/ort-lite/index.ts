@@ -12,10 +12,16 @@ type Native = {
   outputData(id: number, name: string): Uint8Array;
   close(id: number): void;
   fileSize(path: string): number;
+  copyFile(from: string, to: string): Promise<number>;
 };
 
 let native: Native | null = null;
 const getNative = () => (native ??= requireNativeModule<Native>('OrtLite'));
+
+/** 파일을 끝까지 복사하고 바이트 수를 돌려줍니다 (content:// 도 됩니다). */
+export function copyFile(from: string, to: string): Promise<number> {
+  return getNative().copyFile(from, to);
+}
 
 /** 파일 크기(바이트). 확인용 */
 export function fileSize(path: string): number {

@@ -109,9 +109,18 @@ export default function App() {
           </Text>
           <Button title={ready ? '다른 모델로 바꾸기' : '모델 파일 불러오기'} kind={ready ? 'secondary' : 'primary'} busy={modelState === 'loading'}
             onPress={async () => {
-              const res = await DocumentPicker.getDocumentAsync({ type: '*/*', multiple: true, copyToCacheDirectory: true });
+              const res = await DocumentPicker.getDocumentAsync({ type: '*/*', multiple: true, copyToCacheDirectory: false });
               if (res.canceled) return;
-              const missing = importModelFiles(res.assets.map((a) => ({ uri: a.uri, name: a.name })));
+              setModelState('loading');
+              let missing: string[];
+              try {
+                missing = await importModelFiles(res.assets.map((a) => ({ uri: a.uri, name: a.name })));
+              } catch (e: any) {
+                setModelState(hasModel() ? 'loaded-not-open' : 'none');
+                Alert.alert('파일을 넣지 못했어요', e?.message ?? String(e));
+                return;
+              }
+              setModelState(hasModel() ? 'loaded-not-open' : 'none');
               if (missing.length) { Alert.alert('파일이 빠졌어요', `다음 파일도 함께 골라 주세요:\n${missing.join('\n')}`); return; }
               setEngine(null);
               setModelState('loaded-not-open');

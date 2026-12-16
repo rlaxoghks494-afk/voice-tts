@@ -49,6 +49,24 @@ class OrtLiteModule : Module() {
       id
     }
 
+    // 파일 복사 (content:// 또는 file://). 끝까지 다 쓴 뒤에 바이트 수를 돌려줍니다.
+    AsyncFunction("copyFile") { from: String, to: String ->
+      val ctx = appContext.reactContext ?: throw CodedException("ERR_NO_CONTEXT", "앱을 찾지 못했습니다", null)
+      val dest = java.io.File(to.removePrefix("file://"))
+      dest.parentFile?.mkdirs()
+      val tmp = java.io.File(dest.path + ".part")
+      val input = if (from.startsWith("content://")) {
+        ctx.contentResolver.openInputStream(android.net.Uri.parse(from))
+      } else {
+        java.io.FileInputStream(android.net.Uri.decode(from.removePrefix("file://")))
+      } ?: throw CodedException("ERR_OPEN", "파일을 열지 못했습니다: $from", null)
+      var n = 0L
+      input.use { inp -> java.io.FileOutputStream(tmp).use { out -> n = inp.copyTo(out, 1 shl 20); out.fd.sync() } }
+      if (dest.exists()) dest.delete()
+      if (!tmp.renameTo(dest)) throw CodedException("ERR_RENAME", "파일을 저장하지 못했습니다", null)
+      n.toDouble()
+    }
+
     Function("fileSize") { path: String -> java.io.File(path.removePrefix("file://")).length().toDouble() }
 
     Function("inputNames") { id: Int -> session(id).inputNames.toList() }

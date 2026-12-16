@@ -15,23 +15,35 @@ export const modelDir = () => new Directory(Paths.document, 'voice-model');
 
 const toPath = (uri: string) => decodeURIComponent(uri.replace(/^file:\/\//, ''));
 
-/** 고른 파일들 중 이름이 맞는 4개를 앱 폴더에 복사합니다. 빠진 파일 이름을 돌려줍니다. */
-export function importModelFiles(picked: { uri: string; name: string }[]): string[] {
+/** 고른 파일들 중 이름이 맞는 것을 앱 폴더에 복사합니다. 빠진 필수 파일 이름을 돌려줍니다. */
+export async function importModelFiles(picked: { uri: string; name: string }[]): Promise<string[]> {
+  const { copyFile } = require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
   const dir = modelDir();
   if (!dir.exists) dir.create({ intermediates: true });
   for (const p of picked) {
     const name = matchModelFile(p.name);
     if (!name) continue;
-    const dest = new File(dir, name);
-    if (dest.exists) dest.delete();
-    new File(p.uri).copy(dest);
+    const bytes = await copyFile(p.uri, new File(dir, name).uri);
+    if (bytes <= 0) throw new Error(`${p.name} 파일이 비어 있어요. 드라이브에서 다시 받아 주세요.`);
   }
-  return REQUIRED.filter((m) => !new File(dir, m).exists);
+  return missingFiles();
+}
+
+/** 필수 파일 중 없거나 비어 있는 것 */
+export function missingFiles(): string[] {
+  const { fileSize } = require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
+  const dir = modelDir();
+  return REQUIRED.filter((m) => { const f = new File(dir, m); return !f.exists || fileSize(f.uri) <= 0; });
 }
 
 export function hasModel(): boolean {
   const dir = modelDir();
-  return dir.exists && REQUIRED.every((m) => new File(dir, m).exists);
+  if (!dir.exists) return false;
+  try {
+    return missingFiles().length === 0;
+  } catch {
+    return REQUIRED.every((m) => new File(dir, m).exists);
+  }
 }
 
 // 모델을 여는 도중 앱이 통째로 꺼지면(네이티브 오류) JS에서 잡을 수 없어서,

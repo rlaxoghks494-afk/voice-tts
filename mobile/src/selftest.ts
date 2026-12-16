@@ -19,10 +19,9 @@ export async function installSelftestModels() {
   for (const [name, mod] of Object.entries(mods)) {
     const [a] = await Asset.loadAsync(mod);
     const dest = new File(dir, name);
-    if (dest.exists) dest.delete();
-    new File(a.localUri!).copy(dest);
-    const { fileSize } = require('../modules/ort-lite') as typeof import('../modules/ort-lite');
-    console.log(`SELFTEST installed ${name} asset=${a.localUri} ${fileSize(a.localUri!)} bytes -> ${fileSize(dest.uri)} bytes`);
+    const { copyFile, fileSize } = require('../modules/ort-lite') as typeof import('../modules/ort-lite');
+    const n = await copyFile(a.localUri!, dest.uri);
+    console.log(`SELFTEST installed ${name} ${fileSize(a.localUri!)} bytes -> copied ${n}, now ${fileSize(dest.uri)} bytes`);
   }
 }
 
