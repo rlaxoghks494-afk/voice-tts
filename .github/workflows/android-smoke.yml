@@ -7,6 +7,10 @@ on:
     paths: ["mobile/**", ".github/workflows/android-smoke.yml"]
   workflow_dispatch:
 
+# 테스트에는 CPU용 onnxruntime-node만 필요해요. GPU용 파일을 받다가 네트워크 문제로 실패하지 않도록 건너뜁니다.
+env:
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
 jobs:
   smoke:
     runs-on: ubuntu-latest
