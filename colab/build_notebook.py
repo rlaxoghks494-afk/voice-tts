@@ -193,6 +193,23 @@ print("✓", len(out) / v.sr, "초")
 subprocess.run([PY, "-c", code_], check=True)
 display(Audio("/content/preview.wav"))
 """, title=True),
+    writefile("diagnose.py"),
+    code("""
+# @title 6. (소리가 이상할 때) 원인 찾기
+# @markdown 같은 녹음을 4가지 방식으로 바꿔 들려줍니다. 어느 것이 깨끗하고 어느 것부터 지지직거리는지 알려 주세요. (1~2분)
+import glob, subprocess
+from IPython.display import Audio, display
+weights = sorted(glob.glob(f"/content/Applio/logs/{model_name}/{model_name}_*e_*s.pth"), key=os.path.getmtime)
+%cd /content/Applio
+subprocess.run([PY, "/content/diagnose.py", "--src", str(files[0]), "--pth", weights[-1],
+                "--model", str(MODEL_OUT), "--out", "/content/diag", "--semitones", str(globals().get("semitones", 0))], check=True)
+for name, label in [("0_original", "원래 녹음"), ("A_applio", "A: 학습 도구 원래 방식"),
+                    ("B_onnx_fp32vec_rmvpe", "B: 폰용 목소리 모델"),
+                    ("C_onnx_int8vec_rmvpe", "C: + 폰용 말 분석(8비트)"),
+                    ("D_phone", "D: 폰과 똑같은 방식")]:
+    print(label)
+    display(Audio(f"/content/diag/{name}.wav"))
+""", title=True),
     md("""
 ## 다 됐어요 🎉
 1. 폰에서 **구글 드라이브 앱 → voice-tts/model** 폴더의 파일 4개를 **오프라인 사용 설정**하거나 다운로드하세요.
