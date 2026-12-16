@@ -97,7 +97,7 @@ export default function App() {
         <Text style={styles.small}>모든 변환은 인터넷 없이 이 폰 안에서 처리됩니다.</Text>
 
         <Card title="내 목소리 모델"
-          hint={'Colab 노트북(colab/train_my_voice.ipynb)으로 만든 파일 4개를 한꺼번에 골라 주세요:\n' + MODEL_FILES.join(', ')}>
+          hint={'Colab으로 만든 파일을 골라 주세요 (여러 번 나눠 골라도 돼요):\n' + MODEL_FILES.join(', ') + '\nvoice.json은 안 골라져도 괜찮아요.'}>
           <Text style={styles.small}>
             {modelState === 'ready' ? `● 준비됨: ${engine?.meta.name} (${engine!.sr / 1000}kHz)` : modelState === 'loading' ? '불러오는 중…' : modelState === 'error' ? '○ 불러오기 실패' : '○ 아직 모델이 없습니다'}
           </Text>

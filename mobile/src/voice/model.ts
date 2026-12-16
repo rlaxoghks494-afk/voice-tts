@@ -3,8 +3,14 @@ import { Directory, File, Paths } from 'expo-file-system';
 import type { InferenceSession } from 'onnxruntime-react-native';
 
 import { VoiceEngine, VoiceMeta } from './engine';
+import { matchModelFile, MODEL_FILES } from './match';
 
-export const MODEL_FILES = ['voice.onnx', 'contentvec.onnx', 'swift.onnx', 'voice.json'] as const;
+export { MODEL_FILES };
+
+/** 꼭 있어야 하는 파일 (voice.json은 없으면 기본값을 씁니다) */
+const REQUIRED = ['voice.onnx', 'contentvec.onnx', 'swift.onnx'] as const;
+const DEFAULT_META: VoiceMeta = { name: '내 목소리', sr: 40000 };
+
 const modelDir = () => new Directory(Paths.document, 'voice-model');
 
 const toPath = (uri: string) => decodeURIComponent(uri.replace(/^file:\/\//, ''));
@@ -14,18 +20,18 @@ export function importModelFiles(picked: { uri: string; name: string }[]): strin
   const dir = modelDir();
   if (!dir.exists) dir.create({ intermediates: true });
   for (const p of picked) {
-    const name = MODEL_FILES.find((m) => p.name === m || p.name.endsWith(m));
+    const name = matchModelFile(p.name);
     if (!name) continue;
     const dest = new File(dir, name);
     if (dest.exists) dest.delete();
     new File(p.uri).copy(dest);
   }
-  return MODEL_FILES.filter((m) => !new File(dir, m).exists);
+  return REQUIRED.filter((m) => !new File(dir, m).exists);
 }
 
 export function hasModel(): boolean {
   const dir = modelDir();
-  return dir.exists && MODEL_FILES.every((m) => new File(dir, m).exists);
+  return dir.exists && REQUIRED.every((m) => new File(dir, m).exists);
 }
 
 // 모델을 여는 도중 앱이 통째로 꺼지면(네이티브 오류) JS에서 잡을 수 없어서,
@@ -48,8 +54,14 @@ export async function loadEngine(): Promise<VoiceEngine> {
   // 네이티브 모듈은 필요할 때 불러옵니다 (앱 시작이 이 모듈 때문에 멈추지 않도록)
   const { InferenceSession: Session, Tensor } = require('onnxruntime-react-native') as typeof import('onnxruntime-react-native');
   const dir = modelDir();
-  const meta = JSON.parse(await new File(dir, 'voice.json').text()) as VoiceMeta;
-  if (!meta.sr) throw new Error('voice.json 내용이 올바르지 않습니다.');
+  let meta = DEFAULT_META;
+  const json = new File(dir, 'voice.json');
+  if (json.exists) {
+    try {
+      const m = JSON.parse(await json.text()) as VoiceMeta;
+      if (m.sr) meta = { ...DEFAULT_META, ...m };
+    } catch { /* 기본값 사용 */ }
+  }
   const opts: InferenceSession.SessionOptions = { executionProviders: ['cpu'], graphOptimizationLevel: 'all' };
   const open = async (name: string) => {
     const m = marker();
