@@ -1,0 +1,12 @@
+# 서버 (Python 3.10 권장 — Seed-VC와 같은 환경)
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+numpy
+scipy
+soundfile
+librosa        # mp3/m4a 읽기 (ffmpeg 필요)
+edge-tts       # 기본 TTS 목소리 (한국어)
+# 테스트
+pytest
+httpx
