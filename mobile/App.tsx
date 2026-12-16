@@ -39,7 +39,7 @@ function saveWav(x: Float32Array, sr: number, prefix: string): string {
 
 export default function App() {
   const [engine, setEngine] = useState<VoiceEngine | null>(null);
-  const [modelState, setModelState] = useState<'none' | 'loading' | 'ready' | 'error'>(hasModel() ? (crashedWhileLoading() ? 'error' : 'loading') : 'none');
+  const [modelState, setModelState] = useState<'none' | 'loaded-not-open' | 'loading' | 'ready' | 'error'>(hasModel() ? 'loaded-not-open' : 'none');
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [semitones, setSemitones] = useState(0);
@@ -70,15 +70,12 @@ export default function App() {
       installSelftestModels().then(openModel).catch((e) => console.log(`SELFTEST FAIL install ${e?.message ?? e}`));
       return;
     }
-    if (!hasModel()) return;
+    // 앱을 켤 때 모델을 자동으로 열지 않습니다 (모델 때문에 앱이 안 켜지는 일이 없도록).
     const crashed = crashedWhileLoading();
     if (crashed) {
-      // 지난번에 모델을 열다가 앱이 꺼졌어요. 자동으로 다시 열지 않고 알려 줍니다.
-      Alert.alert('지난번에 모델을 열다가 앱이 꺼졌어요', `${crashed} 파일을 여는 중이었어요. 이 화면을 찍어서 보내 주세요. "모델 파일 불러오기"로 다시 시도할 수 있어요.`);
+      Alert.alert('지난번에 모델을 열다가 앱이 꺼졌어요', `"${crashed}" 단계에서 꺼졌어요. 이 화면을 찍어서 보내 주세요.`);
       clearCrashMarker();
-      return;
     }
-    openModel();
   }, [openModel]);
   useEffect(() => { if (resultUri) player.play(); }, [resultUri, player]);
 
@@ -108,7 +105,7 @@ export default function App() {
         <Card title="내 목소리 모델"
           hint={'드라이브 voice-tts/model 에서 voice.onnx 와 contentvec.onnx 를 골라 주세요. 나머지는 없어도 돼요. 여러 번 나눠 골라도 합쳐집니다.'}>
           <Text style={styles.small}>
-            {modelState === 'ready' ? `● 준비됨: ${engine?.meta.name} (${engine!.sr / 1000}kHz)` : modelState === 'loading' ? '불러오는 중…' : modelState === 'error' ? '○ 불러오기 실패' : '○ 아직 모델이 없습니다'}
+            {modelState === 'ready' ? `● 준비됨: ${engine?.meta.name} (${engine!.sr / 1000}kHz)` : modelState === 'loading' ? '불러오는 중…' : modelState === 'error' ? '○ 불러오기 실패' : modelState === 'loaded-not-open' ? '✓ 모델 파일이 들어 있어요. 아래 "모델 열기"를 눌러 주세요.' : '○ 아직 모델이 없습니다'}
           </Text>
           <Button title={ready ? '다른 모델로 바꾸기' : '모델 파일 불러오기'} kind={ready ? 'secondary' : 'primary'} busy={modelState === 'loading'}
             onPress={async () => {
@@ -116,8 +113,12 @@ export default function App() {
               if (res.canceled) return;
               const missing = importModelFiles(res.assets.map((a) => ({ uri: a.uri, name: a.name })));
               if (missing.length) { Alert.alert('파일이 빠졌어요', `다음 파일도 함께 골라 주세요:\n${missing.join('\n')}`); return; }
-              await openModel();
+              setEngine(null);
+              setModelState('loaded-not-open');
             }} />
+          {(modelState === 'loaded-not-open' || modelState === 'error') && hasModel() && (
+            <Button title="모델 열기" onPress={openModel} />
+          )}
           <View style={[styles.row, { alignItems: 'center' }]}>
             <Text style={[styles.small, { flex: 1 }]}>음높이 조절: {semitones > 0 ? `+${semitones}` : semitones} 반음{'\n'}(남자↔여자 목소리를 바꿀 때 ±12 정도)</Text>
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setSemitones((s) => Math.max(-12, s - 1))} /></View>

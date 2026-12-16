@@ -52,9 +52,16 @@ export function clearCrashMarker() {
 }
 
 export async function loadEngine(): Promise<VoiceEngine> {
-  // 네이티브 모듈은 필요할 때 불러옵니다 (앱 시작이 이 모듈 때문에 멈추지 않도록)
-  const { InferenceSession: Session, Tensor } = require('onnxruntime-react-native') as typeof import('onnxruntime-react-native');
   const dir = modelDir();
+  const mark = (stage: string) => {
+    const m = marker();
+    if (m.exists) m.delete();
+    m.create();
+    m.write(stage);
+  };
+  // 네이티브 모듈은 필요할 때 불러옵니다. 불러오다 꺼져도 알 수 있게 먼저 적어 둡니다.
+  mark('onnxruntime 준비');
+  const { InferenceSession: Session, Tensor } = require('onnxruntime-react-native') as typeof import('onnxruntime-react-native');
   let meta = DEFAULT_META;
   const json = new File(dir, 'voice.json');
   if (json.exists) {
@@ -73,10 +80,7 @@ export async function loadEngine(): Promise<VoiceEngine> {
     return a.localUri;
   };
   const open = async (name: string, uri?: string) => {
-    const m = marker();
-    if (m.exists) m.delete();
-    m.create();
-    m.write(name);
+    mark(name);
     return Session.create(toPath(uri ?? new File(dir, name).uri), opts);
   };
   // 하나씩 열어서 메모리를 한꺼번에 쓰지 않게 하고, 어느 파일에서 문제인지 알 수 있게 합니다.
