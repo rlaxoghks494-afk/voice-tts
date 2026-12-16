@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { AudioFile, RecordButton } from './src/Recorder';
+import { installSelftestModels, runSelftest, SELFTEST } from './src/selftest';
 import { Button, Card, colors, styles } from './src/ui';
 import { normalize, SR_16K } from './src/voice/dsp';
 import type { VoiceEngine } from './src/voice/engine';
@@ -52,15 +53,23 @@ export default function App() {
   const openModel = useCallback(async () => {
     setModelState('loading');
     try {
-      setEngine(await loadEngine());
+      const e = await loadEngine();
+      setEngine(e);
       setModelState('ready');
+      if (SELFTEST) { console.log('SELFTEST loaded'); await runSelftest(e); }
     } catch (e: any) {
       setModelState('error');
+      if (SELFTEST) console.log(`SELFTEST FAIL load ${e?.message ?? e}`);
       Alert.alert('모델을 불러오지 못했어요', e?.message ?? String(e));
     }
   }, []);
 
   useEffect(() => {
+    if (SELFTEST) {
+      console.log('SELFTEST start');
+      installSelftestModels().then(openModel).catch((e) => console.log(`SELFTEST FAIL install ${e?.message ?? e}`));
+      return;
+    }
     if (!hasModel()) return;
     const crashed = crashedWhileLoading();
     if (crashed) {

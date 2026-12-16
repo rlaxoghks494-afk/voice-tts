@@ -12,7 +12,7 @@ export { MODEL_FILES };
 const REQUIRED = ['voice.onnx', 'contentvec.onnx'] as const;
 const DEFAULT_META: VoiceMeta = { name: '내 목소리', sr: 40000 };
 
-const modelDir = () => new Directory(Paths.document, 'voice-model');
+export const modelDir = () => new Directory(Paths.document, 'voice-model');
 
 const toPath = (uri: string) => decodeURIComponent(uri.replace(/^file:\/\//, ''));
 

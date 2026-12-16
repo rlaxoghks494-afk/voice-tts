@@ -10,7 +10,14 @@ on:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        models: [small, big]   # big = 실제와 같은 크기(95MB + 110MB)의 테스트 모델
+    env:
+      EXPO_PUBLIC_SELFTEST: "1"
+      SMOKE_NAME: ${{ matrix.models }}
     permissions:
       contents: write
     defaults: { run: { working-directory: mobile } }
@@ -28,6 +35,12 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
       - run: npm ci
+      - name: Make real-size test models
+        if: matrix.models == 'big'
+        run: |
+          python3 -m pip install -q --index-url https://download.pytorch.org/whl/cpu torch
+          python3 -m pip install -q transformers onnx onnxruntime onnxscript
+          python3 test/make_big_models.py test/fixtures
       - run: npx expo prebuild --platform android --no-install
       - run: ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
         working-directory: mobile/android
@@ -48,5 +61,7 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
+          ram-size: 4096M
+          disk-size: 4096M
           working-directory: mobile
           script: bash ../.github/scripts/smoke.sh /tmp/app.apk
