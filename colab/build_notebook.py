@@ -76,6 +76,9 @@ print(f"\\n녹음 {len(files)}개, 합계 {total/60:.1f}분")
 if total < 60:
     print("⚠️ 1분보다 짧아요. 2분 이상(가능하면 5~10분) 넣으면 훨씬 비슷해져요.")
 """, title=True),
+    writefile("export_mobile.py"),
+    writefile("rvc_onnx.py"),
+    writefile("diagnose.py"),
     code(f"""
 # @title 2. 학습 도구 설치 (5~10분)
 import subprocess, os
@@ -157,8 +160,6 @@ threading.Thread(target=_loop, daemon=True).start()
 !{PY} core.py extract --model-name {shlex.quote(model_name)} --f0-method rmvpe --sample-rate {sample_rate} --cpu-cores {cores} --gpu 0 --embedder-model contentvec
 !{PY} core.py train --model-name {shlex.quote(model_name)} --save-every-epoch 25 --save-only-latest --total-epoch {total_epoch} --sample-rate {sample_rate} --batch-size 8 --gpu 0 --vocoder HiFi-GAN
 """, title=True),
-    writefile("export_mobile.py"),
-    writefile("rvc_onnx.py"),
     code("""
 # @title 4. 폰용 파일 만들기 → 드라이브 voice-tts/model
 import glob
@@ -193,7 +194,6 @@ print("✓", len(out) / v.sr, "초")
 subprocess.run([PY, "-c", code_], check=True)
 display(Audio("/content/preview.wav"))
 """, title=True),
-    writefile("diagnose.py"),
     code("""
 # @title 6. (소리가 이상할 때) 원인 찾기 — Colab을 새로 열었다면 1, 2번 다음 바로 이 칸
 # @markdown 같은 녹음을 4가지 방식으로 바꿔 들려줍니다. 어느 것이 깨끗하고 어느 것부터 지지직거리는지 알려 주세요. (1~2분)
