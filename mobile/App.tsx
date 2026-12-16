@@ -1,6 +1,5 @@
 import { useAudioPlayer } from 'expo-audio';
 import * as DocumentPicker from 'expo-document-picker';
-import { File, Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
@@ -8,26 +7,18 @@ import { Alert, Platform, SafeAreaView, ScrollView, Text, TextInput, View } from
 import { AudioFile, RecordButton } from './src/Recorder';
 import { installSelftestModels, runSelftest, SELFTEST } from './src/selftest';
 import { Button, Card, colors, styles } from './src/ui';
-import { normalize, SR_16K } from './src/voice/dsp';
+import { SR_16K } from './src/voice/dsp';
 import type { VoiceEngine } from './src/voice/engine';
 import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, MODEL_FILES } from './src/voice/model';
-import { convertLong } from './src/voice/stream';
+import { convertToFile } from './src/voice/pipeline';
 import { useRealtime } from './src/voice/useRealtime';
 import { load16k } from './src/voice/load';
-import { encodeWav } from './src/voice/wav';
 
 async function pickAudio(): Promise<AudioFile | null> {
   const res = await DocumentPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true });
   return res.canceled ? null : { uri: res.assets[0].uri, name: res.assets[0].name, mimeType: res.assets[0].mimeType };
 }
 
-
-function saveWav(x: Float32Array, sr: number, prefix: string): string {
-  const file = new File(Paths.document, `${prefix}-${Date.now()}.wav`);
-  file.create({ overwrite: true });
-  file.write(encodeWav(x, sr));
-  return file.uri;
-}
 
 export default function App() {
   const [engine, setEngine] = useState<VoiceEngine | null>(null);
@@ -80,8 +71,8 @@ export default function App() {
   const convertAndSave = useCallback(async (wav16k: Float32Array, prefix: string) => {
     if (!engine) return;
     const t0 = Date.now();
-    const y = await convertLong((w, t) => engine.convert(w, { semitones, tailFrames: t }), engine.outHop, wav16k, setProgress);
-    setResultUri(saveWav(normalize(y), engine.sr, prefix));
+    const r = await convertToFile(engine, wav16k, semitones, prefix, setProgress);
+    setResultUri(r.uri);
     console.log(`변환 ${(wav16k.length / SR_16K).toFixed(1)}초 → ${((Date.now() - t0) / 1000).toFixed(1)}초 걸림`);
   }, [engine, semitones]);
 

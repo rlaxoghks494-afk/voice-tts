@@ -176,7 +176,7 @@ export function rms(x: Float32Array): number {
 
 export function normalize(x: Float32Array, peak = 0.95): Float32Array {
   let m = 0;
-  for (let i = 0; i < x.length; i++) m = Math.max(m, Math.abs(x[i]));
+  for (let i = 0; i < x.length; i++) if (Number.isFinite(x[i])) m = Math.max(m, Math.abs(x[i]));
   if (m < 1e-6) return x;
   const g = peak / m;
   const out = new Float32Array(x.length);
