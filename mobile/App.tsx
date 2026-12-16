@@ -9,7 +9,7 @@ import { AudioFile, RecordButton } from './src/Recorder';
 import { Button, Card, colors, styles } from './src/ui';
 import { normalize, SR_16K } from './src/voice/dsp';
 import type { VoiceEngine } from './src/voice/engine';
-import { hasModel, importModelFiles, loadEngine, MODEL_FILES } from './src/voice/model';
+import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, MODEL_FILES } from './src/voice/model';
 import { convertLong } from './src/voice/stream';
 import { useRealtime } from './src/voice/useRealtime';
 import { encodeWav } from './src/voice/wav';
@@ -38,7 +38,7 @@ function saveWav(x: Float32Array, sr: number, prefix: string): string {
 
 export default function App() {
   const [engine, setEngine] = useState<VoiceEngine | null>(null);
-  const [modelState, setModelState] = useState<'none' | 'loading' | 'ready' | 'error'>(hasModel() ? 'loading' : 'none');
+  const [modelState, setModelState] = useState<'none' | 'loading' | 'ready' | 'error'>(hasModel() ? (crashedWhileLoading() ? 'error' : 'loading') : 'none');
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [semitones, setSemitones] = useState(0);
@@ -60,7 +60,17 @@ export default function App() {
     }
   }, []);
 
-  useEffect(() => { if (hasModel()) openModel(); }, [openModel]);
+  useEffect(() => {
+    if (!hasModel()) return;
+    const crashed = crashedWhileLoading();
+    if (crashed) {
+      // 지난번에 모델을 열다가 앱이 꺼졌어요. 자동으로 다시 열지 않고 알려 줍니다.
+      Alert.alert('지난번에 모델을 열다가 앱이 꺼졌어요', `${crashed} 파일을 여는 중이었어요. 이 화면을 찍어서 보내 주세요. "모델 파일 불러오기"로 다시 시도할 수 있어요.`);
+      clearCrashMarker();
+      return;
+    }
+    openModel();
+  }, [openModel]);
   useEffect(() => { if (resultUri) player.play(); }, [resultUri, player]);
 
   const run = useCallback(async (key: string, fn: () => Promise<void>) => {
