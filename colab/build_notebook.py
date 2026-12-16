@@ -90,6 +90,8 @@ if not Path("/content/Applio").exists():
 !/content/Applio/.venv/bin/python core.py prerequisites --models --pretraineds-hifigan --exe
 !cp -n assets/config_template.json assets/config.json
 PY = "/content/Applio/.venv/bin/python"
+# Colab은 그래프 출력 방식을 노트북 전용으로 정해 두는데, 학습 도구는 그걸 못 읽어서 일반 방식으로 바꿉니다
+os.environ["MPLBACKEND"] = "Agg"
 print("✓ 설치 완료")
 """, title=True),
     code("""
@@ -98,7 +100,8 @@ print("✓ 설치 완료")
 model_name = "my_voice"  # @param {type:"string"}
 total_epoch = 300  # @param {type:"integer"}
 sample_rate = "40000"
-import shlex, multiprocessing
+import shlex, multiprocessing, os
+os.environ["MPLBACKEND"] = "Agg"
 if not files:
     raise SystemExit("먼저 1번 칸에서 녹음을 준비해 주세요.")
 cores = str(multiprocessing.cpu_count())
