@@ -1,0 +1,44 @@
+# PC 없이 안드로이드 APK 만들기: 푸시할 때마다 GitHub에서 빌드해 Artifacts에 올립니다.
+name: Android APK
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["mobile/**", ".github/workflows/android-apk.yml"]
+  pull_request:
+    paths: ["mobile/**", ".github/workflows/android-apk.yml"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: mobile } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  apk:
+    needs: test
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: mobile } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npx expo prebuild --platform android --no-install
+      # 폴드8 (arm64) 전용으로 빌드해 시간과 용량을 줄입니다. 서명은 Expo 기본 디버그 키 (개인 설치용)
+      - run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+        working-directory: mobile/android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-tts-apk
+          path: mobile/android/app/build/outputs/apk/release/*.apk
+          retention-days: 30

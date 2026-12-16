@@ -8,13 +8,7 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.voicetts.app",
-      "infoPlist": {
-        "NSAppTransportSecurity": {
-          "NSAllowsLocalNetworking": true,
-          "NSAllowsArbitraryLoads": true
-        }
-      }
+      "bundleIdentifier": "com.voicetts.app"
     },
     "android": {
       "adaptiveIcon": {
@@ -47,17 +41,7 @@
           ]
         }
       ],
-      [
-        "expo-build-properties",
-        {
-          "android": {
-            "usesCleartextTraffic": true
-          }
-        }
-      ]
-    ],
-    "extra": {
-      "serverUrl": "http://192.168.0.10:8000"
-    }
+      "onnxruntime-react-native"
+    ]
   }
 }

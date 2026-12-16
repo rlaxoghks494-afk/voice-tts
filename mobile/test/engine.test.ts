@@ -1,0 +1,47 @@
+// 가짜 ONNX 모델(test/make_fake_models.py)로 엔진 배선을 onnxruntime-node에서 검사
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as path from 'node:path';
+import { InferenceSession, Tensor } from 'onnxruntime-node';
+
+import { VoiceEngine } from '../src/voice/engine';
+import { StreamProcessor } from '../src/voice/stream';
+
+const dir = path.join(__dirname, 'fixtures');
+const tone = (n: number) => Float32Array.from({ length: n }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 220 * i) / 16000));
+
+async function engine() {
+  const open = (f: string) => InferenceSession.create(path.join(dir, f));
+  return new VoiceEngine(Tensor as any, await open('contentvec.onnx'), await open('swift.onnx'), await open('voice.onnx'), { name: 't', sr: 40000 });
+}
+
+test('1초 입력 → 40kHz 1초 출력, 음높이 전달', async () => {
+  const e = await engine();
+  const y = await e.convert(tone(16000));
+  assert.equal(y.length, 40000); // 50프레임 x2 = 100프레임 x 400
+  // 가짜 voice 모델은 nsff0/1000 을 그대로 내보냄 → 200Hz = 0.2 (앞뒤 끝 프레임 제외)
+  assert.ok(Math.abs(y[20000] - 0.2) < 1e-3, `got ${y[20000]}`);
+});
+
+test('반음 +12 = 음높이 2배', async () => {
+  const e = await engine();
+  const y = await e.convert(tone(16000), { semitones: 12 });
+  assert.ok(Math.abs(y[20000] - 0.4) < 1e-3);
+});
+
+test('tailFrames만큼만 생성', async () => {
+  const e = await engine();
+  const y = await e.convert(tone(16000), { tailFrames: 44 });
+  assert.equal(y.length, 44 * 400);
+});
+
+test('실시간 처리기와 함께: 길이 보존', async () => {
+  const e = await engine();
+  const proc = new StreamProcessor((w, t) => e.convert(w, { tailFrames: t }), e.outHop, { blockFrames: 40, contextFrames: 100 });
+  const x = tone(16000 * 3);
+  const out: Float32Array[] = [];
+  for (let i = 0; i < x.length; i += 1600) out.push(...(await proc.feed(x.subarray(i, i + 1600))));
+  out.push(...(await proc.flush()));
+  const n = out.reduce((s, b) => s + b.length, 0);
+  assert.equal(n, 3 * 40000);
+});

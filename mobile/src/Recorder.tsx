@@ -2,7 +2,7 @@
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { Alert } from 'react-native';
 
-import type { AudioFile } from './api';
+export type AudioFile = { uri: string; name: string; mimeType?: string | null };
 import { Button } from './ui';
 
 export function RecordButton({ label, onRecorded }: { label: string; onRecorded: (f: AudioFile) => void }) {

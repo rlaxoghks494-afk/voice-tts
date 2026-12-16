@@ -1,0 +1,135 @@
+"""colab/train_my_voice.ipynb 를 만듭니다. (python colab/build_notebook.py)
+
+노트북 안에 export_mobile.py, rvc_onnx.py 내용을 그대로 넣어서,
+비공개 저장소를 클론하지 않아도 Colab에서 바로 돌아가게 합니다.
+"""
+
+import json
+from pathlib import Path
+
+HERE = Path(__file__).parent
+APPLIO_COMMIT = "a8e5ad4"  # 2026-12-15 Applio main. 검증한 버전으로 고정
+
+
+def md(text):
+    return {"cell_type": "markdown", "metadata": {}, "source": text.strip("\n")}
+
+
+def code(text, title=None):
+    return {"cell_type": "code", "metadata": {"cellView": "form"} if title else {},
+            "execution_count": None, "outputs": [], "source": text.strip("\n")}
+
+
+def writefile(name):
+    return code(f"%%writefile /content/{name}\n" + (HERE / name).read_text("utf-8"))
+
+
+cells = [
+    md("""
+# 🎙 내 목소리 모델 만들기 (폰 앱용)
+
+이 노트북은 **딱 한 번** 실행하면 됩니다. 끝나면 구글 드라이브의 `voice-tts/model` 폴더에
+폰 앱에서 쓸 파일 4개(`voice.onnx`, `contentvec.onnx`, `swift.onnx`, `voice.json`)가 생깁니다.
+
+**시작 전에**
+1. 위 메뉴 **런타임 → 런타임 유형 변경 → T4 GPU** 를 고르세요.
+2. 구글 드라이브에 `voice-tts/dataset` 폴더를 만들고 내 목소리 녹음을 넣으세요.
+   - 조용한 곳에서 평소처럼 말한 녹음, **합쳐서 5~10분**이 좋습니다 (최소 1~2분).
+   - 음악·다른 사람 목소리·잡음이 없을수록 좋습니다. wav, mp3, m4a 모두 됩니다.
+3. 아래 칸을 위에서부터 차례로 ▶ 눌러 실행하세요. (폰 브라우저에서도 됩니다)
+"""),
+    code("""
+# @title 1. 구글 드라이브 연결
+from google.colab import drive
+from pathlib import Path
+drive.mount("/content/drive")
+ROOT = Path("/content/drive/MyDrive/voice-tts")
+DATASET = ROOT / "dataset"
+MODEL_OUT = ROOT / "model"
+DATASET.mkdir(parents=True, exist_ok=True)
+files = [p for p in DATASET.iterdir() if p.suffix.lower() in (".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aac")]
+print(f"녹음 파일 {len(files)}개:", *[p.name for p in files][:20], sep="\\n  ")
+if not files:
+    print("\\n⚠️ 드라이브의 voice-tts/dataset 폴더에 녹음을 넣고 이 칸을 다시 실행하세요.")
+""", title=True),
+    code(f"""
+# @title 2. 학습 도구 설치 (5~10분)
+import subprocess, os
+os.chdir("/content")
+if not Path("/content/Applio").exists():
+    !git clone -q https://github.com/IAHispano/Applio
+%cd /content/Applio
+!git -c advice.detachedHead=false checkout -q {APPLIO_COMMIT}
+!curl -LsSf https://astral.sh/uv/install.sh | sh
+!uv venv .venv --python 3.12 --seed -q
+!uv pip install -q -r requirements.txt onnxslim --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match --python /content/Applio/.venv/bin/python
+!/content/Applio/.venv/bin/python core.py prerequisites --models --pretraineds-hifigan --exe
+!cp -n assets/config_template.json assets/config.json
+PY = "/content/Applio/.venv/bin/python"
+print("✓ 설치 완료")
+""", title=True),
+    code("""
+# @title 3. 내 목소리 학습 (30분~1시간 30분)
+# @markdown 녹음이 5분 이상이면 300, 2분 정도면 500을 권장합니다.
+model_name = "my_voice"  # @param {type:"string"}
+total_epoch = 300  # @param {type:"integer"}
+sample_rate = "40000"
+import shlex, multiprocessing
+cores = str(multiprocessing.cpu_count())
+%cd /content/Applio
+!{PY} core.py preprocess --model-name {shlex.quote(model_name)} --dataset-path {shlex.quote(str(DATASET))} --sample-rate {sample_rate} --cpu-cores {cores} --cut-preprocess Automatic
+!{PY} core.py extract --model-name {shlex.quote(model_name)} --f0-method rmvpe --sample-rate {sample_rate} --cpu-cores {cores} --gpu 0 --embedder-model contentvec
+!{PY} core.py train --model-name {shlex.quote(model_name)} --save-every-epoch 25 --save-only-latest --total-epoch {total_epoch} --sample-rate {sample_rate} --batch-size 8 --gpu 0 --vocoder HiFi-GAN
+""", title=True),
+    writefile("export_mobile.py"),
+    writefile("rvc_onnx.py"),
+    code("""
+# @title 4. 폰용 파일 만들기 → 드라이브 voice-tts/model
+import glob
+weights = sorted(glob.glob(f"/content/Applio/logs/{model_name}/{model_name}_*e_*s.pth"), key=os.path.getmtime)
+if not weights:
+    raise SystemExit("학습된 모델을 찾지 못했습니다. 3번 칸이 끝까지 돌았는지 확인하세요.")
+print("사용할 모델:", weights[-1])
+%cd /content/Applio
+!{PY} /content/export_mobile.py --pth {shlex.quote(weights[-1])} --out {shlex.quote(str(MODEL_OUT))}
+""", title=True),
+    code("""
+# @title 5. 폰과 같은 방식으로 미리 들어보기
+# @markdown 아무 녹음이나 하나 골라 내 목소리로 바꿔 봅니다. 여기서 잘 들리면 폰에서도 똑같이 나옵니다.
+semitones = 0  # @param {type:"slider", min:-12, max:12, step:1}
+import subprocess
+from IPython.display import Audio, display
+test_src = str(files[0])
+code_ = f'''
+import sys, numpy as np, librosa, soundfile as sf
+sys.path.insert(0, "/content")
+from rvc_onnx import OnnxVoice
+v = OnnxVoice({str(MODEL_OUT)!r})
+wav, _ = librosa.load({test_src!r}, sr=16000, mono=True, duration=15)
+out = v.convert(wav, semitones={semitones})
+sf.write("/content/preview.wav", out, v.sr)
+print("✓", len(out) / v.sr, "초")
+'''
+subprocess.run([PY, "-c", code_], check=True)
+display(Audio("/content/preview.wav"))
+""", title=True),
+    md("""
+## 다 됐어요 🎉
+1. 폰에서 **구글 드라이브 앱 → voice-tts/model** 폴더의 파일 4개를 **오프라인 사용 설정**하거나 다운로드하세요.
+2. 앱의 **"내 목소리 모델 불러오기"** 를 눌러 4개 파일을 한꺼번에 고르면 끝입니다.
+"""),
+]
+
+nb = {
+    "cells": cells,
+    "metadata": {
+        "accelerator": "GPU",
+        "colab": {"provenance": [], "gpuType": "T4"},
+        "kernelspec": {"display_name": "Python 3", "name": "python3"},
+        "language_info": {"name": "python"},
+    },
+    "nbformat": 4,
+    "nbformat_minor": 0,
+}
+(HERE / "train_my_voice.ipynb").write_text(json.dumps(nb, ensure_ascii=False, indent=1) + "\n", "utf-8")
+print("wrote", HERE / "train_my_voice.ipynb")

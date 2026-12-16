@@ -1,0 +1,31 @@
+import numpy as np
+
+from colab.rvc_onnx import align_f0, f0_to_coarse, repeat_frames
+
+
+def test_f0_to_coarse_range():
+    f0 = np.array([0.0, 50.0, 220.0, 1100.0, 3000.0])
+    c = f0_to_coarse(f0)
+    assert c.dtype == np.int64
+    assert c[0] == 1 and c[1] == 1 and c[3] == 255 and c[4] == 255
+    assert 1 < c[2] < 255
+
+
+def test_align_f0_interpolates_and_masks():
+    pitch = np.full(100, 200.0)
+    conf = np.ones(100)
+    conf[50:] = 0.0  # 뒤쪽 절반은 무성음
+    out = align_f0(pitch, conf, 160)
+    assert out.shape == (160,)
+    assert np.allclose(out[:70], 200.0, rtol=1e-4)
+    assert (out[90:] == 0).all()
+
+
+def test_align_f0_all_unvoiced():
+    assert not align_f0(np.zeros(10), np.zeros(10), 20).any()
+
+
+def test_repeat_frames():
+    x = np.arange(6, dtype=np.float32).reshape(1, 3, 2)
+    y = repeat_frames(x)
+    assert y.shape == (1, 6, 2) and (y[0, 0] == y[0, 1]).all()

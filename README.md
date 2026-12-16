@@ -1,78 +1,60 @@
-# voice-tts — 내 목소리 TTS 모바일 앱
+# voice-tts — 폰 안에서 도는 내 목소리 앱
 
-내 목소리를 녹음하거나 음성 파일로 등록해 두면,
+내 목소리 모델을 한 번 만들어 두면, **인터넷이나 서버 없이 폰(안드로이드) 안에서**
 
 1. **TTS**: 글자를 내 목소리로 읽어 주고
-2. **파일 변환**: 다른 녹음/음원 속 말소리를 말투는 그대로, 목소리만 내 목소리로 바꾸고
-3. **실시간 변환**: 앱에 대고 말하면 바로 내 목소리로 바꿔 들려줍니다.
+2. **파일 변환**: 녹음이나 음원 속 말소리를 말투는 그대로, 목소리만 내 목소리로 바꾸고
+3. **실시간 변환**: 앱에 대고 말하면 0.5~1초 뒤 내 목소리로 들려줍니다 (이어폰 필요).
 
-## 구조
+> 일반 전화 통화 음성에 소리를 넣는 것은 안드로이드가 막아 두어서 할 수 없습니다.
+
+## 어떻게 동작하나요
 
 ```
-[휴대폰 앱 (Expo, mobile/)]  ── HTTP / WebSocket ──>  [GPU 서버 (Python, voice_tts/)]
-  녹음 · 파일 선택 · 재생                               목소리 등록 · Seed-VC 변환 · TTS
+[한 번만] Colab(무료 GPU)                      [매번] 폰 앱 (onnxruntime-react-native)
+ 내 녹음 5~10분 ─▶ RVC 학습 ─▶ ONNX 4개 ─────▶  16kHz 음성
+                                               ├─ contentvec.onnx : 말 내용 특징
+                                               ├─ swift.onnx      : 음높이
+                                               └─ voice.onnx      : 내 목소리로 합성 (40kHz)
 ```
 
-- 목소리 복제: [Seed-VC](https://github.com/Plachtaa/seed-vc) — 학습 없이 10~20초 목소리만으로 변환 (제로샷)
-- TTS: 기본 한국어 TTS 목소리(edge-tts)로 읽은 뒤 Seed-VC로 내 목소리로 변환
-- 실시간: 앱이 마이크 소리를 0.1초 단위로 서버에 보내고, 서버가 0.5초 블록마다 변환해 돌려줍니다.
-  예상 지연은 약 0.6~1초(블록 + GPU 변환 + 네트워크)입니다.
+- 학습은 [Applio](https://github.com/IAHispano/Applio)(MIT, RVC v2)을 씁니다. 노트북은 검증한 커밋(`a8e5ad4`)으로 고정되어 있습니다.
+- TTS는 폰에 들어 있는 한국어 TTS(구글/삼성)로 읽은 뒤 내 목소리로 바꿉니다 (`mobile/modules/phone-tts`).
+- 실시간은 0.4초 블록 + 0.8초 앞 문맥으로 변환하고 블록 경계를 크로스페이드로 잇습니다.
 
-> **알아 둘 점**: iOS·안드로이드는 앱이 일반 전화 통화 음성에 소리를 넣는 것을 막아 두었습니다.
-> 그래서 실시간 변환은 앱 안에서(이어폰으로 듣기) 동작합니다. 통화에 쓰려면 앱 안에 인터넷 통화 기능을
-> 따로 붙여야 합니다.
+## 1. 내 목소리 모델 만들기 (Colab, 한 번만)
 
-## 1. 서버 실행
+1. `colab/train_my_voice.ipynb` 를 [Google Colab](https://colab.research.google.com)에서 엽니다 (파일 → 노트북 업로드).
+2. 런타임 → 런타임 유형 변경 → **T4 GPU**.
+3. 구글 드라이브 `voice-tts/dataset` 폴더에 내 목소리 녹음(합쳐서 5~10분)을 넣습니다.
+4. 칸을 위에서부터 차례로 실행합니다. 마지막 칸에서 폰과 같은 방식으로 미리 들어볼 수 있습니다.
+5. 드라이브 `voice-tts/model` 에 `voice.onnx`, `contentvec.onnx`, `swift.onnx`, `voice.json` 이 생깁니다.
 
-NVIDIA GPU가 있는 PC나 클라우드 서버에서:
+## 2. 앱 설치
+
+**PC가 없어도 됩니다.** 저장소에 코드를 올리면 GitHub Actions가 APK를 자동으로 만듭니다.
+
+1. 폰 브라우저로 GitHub 저장소 → **Actions → Android APK** → 가장 최근 성공한 실행을 엽니다.
+2. 아래 **Artifacts** 의 `voice-tts-apk` 를 받아 압축을 풀고 APK를 설치합니다
+   (처음 한 번 "출처를 알 수 없는 앱 설치"를 허용해야 합니다).
+
+PC가 있다면 `cd mobile && npm install && npx expo run:android` 로도 됩니다. (Expo Go로는 안 됩니다.)
+
+앱에서 **모델 파일 불러오기** → 드라이브에서 받은 4개 파일을 한꺼번에 고르면 끝입니다.
+
+## 개발
 
 ```bash
-git clone https://github.com/Plachtaa/seed-vc third_party/seed-vc
-pip install -r third_party/seed-vc/requirements.txt
-pip install -r requirements.txt
-
-export SEED_VC_DIR=./third_party/seed-vc
-export VOICE_TTS_API_KEY=아무-비밀-문자열   # 선택이지만 외부에 열 때는 꼭 설정
-uvicorn voice_tts.server:app --host 0.0.0.0 --port 8000
+# 앱 계산 로직 (가짜 ONNX 모델로 onnxruntime-node에서 검사)
+cd mobile && npm test && npm run typecheck
+# Colab 기준 구현
+pip install -r requirements-dev.txt && pytest
+# colab/*.py 를 고쳤으면 노트북 다시 만들기
+python colab/build_notebook.py
 ```
 
-GPU 없이 앱 흐름만 시험하려면 `VOICE_TTS_ENGINE=passthrough` (소리를 바꾸지 않고 그대로 돌려줌).
-
-| 환경 변수 | 기본값 | 설명 |
-|---|---|---|
-| `VOICE_TTS_ENGINE` | `seedvc` | `seedvc` 또는 `passthrough` |
-| `SEED_VC_DIR` | `./third_party/seed-vc` | Seed-VC 클론 위치 |
-| `VOICE_TTS_STEPS` | `25` | 변환 품질 (높을수록 느리고 좋음) |
-| `VOICE_TTS_BASE_VOICE` | `ko-KR-SunHiNeural` | TTS 기본 목소리 |
-| `VOICE_TTS_DATA` | `~/.voice-tts` | 목소리 프로필 저장 위치 |
-| `VOICE_TTS_API_KEY` | (없음) | 설정하면 앱에서도 같은 키를 넣어야 함 |
-
-### API
-
-| 메서드 | 경로 | 내용 |
-|---|---|---|
-| GET | `/health` | 서버 상태 |
-| GET/POST | `/profiles` | 목소리 목록 / 등록 (`name`, `files`) |
-| DELETE | `/profiles/{name}` | 목소리 삭제 |
-| POST | `/convert` | 음성 파일 → 내 목소리 wav (`profile`, `file`) |
-| POST | `/tts` | 글자 → 내 목소리 wav (`profile`, `text`) |
-| WS | `/realtime?profile=…` | 22050Hz 모노 PCM16 주고받기, 끝낼 때 텍스트 `end` |
-
-## 2. 앱 실행
-
-실시간 기능에 쓰는 `react-native-audio-api`는 Expo Go에서 돌지 않아 개발 빌드가 필요합니다.
-
-```bash
-cd mobile
-npm install
-npx expo run:android      # 또는 npx expo run:ios (Mac 필요)
-```
-
-앱의 "서버 연결"에 서버 주소(예: `http://192.168.0.10:8000`)를 넣으면 됩니다.
-
-## 테스트
-
-```bash
-pip install -r requirements.txt
-pytest
-```
+| 위치 | 내용 |
+|---|---|
+| `colab/` | 학습 노트북, ONNX 내보내기, 폰과 같은 계산의 파이썬 기준 구현 |
+| `mobile/src/voice/` | 폰 안 변환 엔진 (engine), 블록 처리 (stream), 실시간 (useRealtime) |
+| `mobile/modules/phone-tts/` | 안드로이드 기본 TTS → wav 파일 (Kotlin) |
