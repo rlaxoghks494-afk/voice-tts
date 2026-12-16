@@ -37,6 +37,12 @@ export async function runSelftest(engine: VoiceEngine) {
     const x = await load16k(wav.uri);
     const x2 = await load16k(wav.uri.replace(/^file:\/\//, ''));
     console.log(`SELFTEST decoded ${x.length} / ${x2.length} samples`);
+    // 음높이: 200Hz 소리에서 200Hz가 나와야 합니다 (예전에 float64 출력을 잘못 읽어 쉰 소리가 났음)
+    const f0 = await engine.pitch(x, 300);
+    const voiced = [...f0].filter((v) => v > 0).sort((a, b) => a - b);
+    const med = voiced.length ? voiced[voiced.length >> 1] : 0;
+    console.log(`SELFTEST pitch voiced ${voiced.length}/${f0.length} median ${med.toFixed(1)} Hz`);
+    if (voiced.length < f0.length * 0.8 || Math.abs(med - 200) > 20) throw new Error(`pitch wrong: ${med}`);
     const t0 = Date.now();
     const y = await convertLong((w, t) => engine.convert(w, { semitones: 0, tailFrames: t }), engine.outHop, x, () => {});
     console.log(`SELFTEST OK convert ${y.length} samples in ${Date.now() - t0} ms`);

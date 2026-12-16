@@ -2,6 +2,9 @@
 // VoiceEngine이 쓰는 모양(SessionLike, Tensor)에 맞춰 감쌉니다.
 import { requireNativeModule } from 'expo-modules-core';
 
+import { toFloat32 } from './convert';
+export { toFloat32 };
+
 type Native = {
   open(path: string, threads: number): Promise<number>;
   inputNames(id: number): string[];
@@ -10,6 +13,7 @@ type Native = {
   outputDims(id: number): number[];
   outputDims(id: number, name: string): number[];
   outputData(id: number, name: string): Uint8Array;
+  outputType(id: number, name: string): string;
   close(id: number): void;
   fileSize(path: string): number;
   copyFile(from: string, to: string): Promise<number>;
@@ -53,10 +57,7 @@ export class Session {
     const names = await n.run(this.id);
     const out: Record<string, { data: Float32Array; dims: number[] }> = {};
     for (const name of names) {
-      const bytes = n.outputData(this.id, name);
-      const data = new Float32Array(bytes.byteLength / 4);
-      new Uint8Array(data.buffer).set(bytes);
-      out[name] = { data, dims: n.outputDims(this.id, name) };
+      out[name] = { data: toFloat32(n.outputData(this.id, name), n.outputType(this.id, name)), dims: n.outputDims(this.id, name) };
     }
     return out;
   }

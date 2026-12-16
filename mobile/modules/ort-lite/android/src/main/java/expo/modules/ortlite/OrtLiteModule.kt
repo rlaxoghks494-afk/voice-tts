@@ -105,11 +105,24 @@ class OrtLiteModule : Module() {
     Function("outputData") { id: Int, name: String ->
       val t = outputs[id]?.get(name)?.orElse(null) as? OnnxTensor
         ?: throw CodedException("ERR_NO_OUTPUT", "출력이 없습니다: $name", null)
-      // 결과는 모두 float32 입니다. 네이티브 메모리를 바이트로 그대로 복사합니다 (안드로이드는 리틀 엔디언).
+      // 네이티브 메모리를 바이트로 그대로 복사합니다 (안드로이드는 리틀 엔디언). 자료형은 outputType으로 따로 알려 줍니다.
       val src = t.byteBuffer ?: throw CodedException("ERR_OUTPUT", "출력을 읽지 못했습니다: $name", null)
       val out = ByteArray(src.remaining())
       src.get(out)
       out
+    }
+
+    // 출력 자료형: SWIFT의 pitch는 float64라서 float32로 읽으면 엉뚱한 값이 됩니다
+    Function("outputType") { id: Int, name: String ->
+      val t = outputs[id]?.get(name)?.orElse(null) as? OnnxTensor
+        ?: throw CodedException("ERR_NO_OUTPUT", "출력이 없습니다: $name", null)
+      when (t.info.type) {
+        ai.onnxruntime.OnnxJavaType.FLOAT -> "float32"
+        ai.onnxruntime.OnnxJavaType.DOUBLE -> "float64"
+        ai.onnxruntime.OnnxJavaType.INT64 -> "int64"
+        ai.onnxruntime.OnnxJavaType.INT32 -> "int32"
+        else -> t.info.type.toString()
+      }
     }
 
     Function("close") { id: Int ->
