@@ -34,9 +34,8 @@
 
 **PC가 없어도 됩니다.** 저장소에 코드를 올리면 GitHub Actions가 APK를 자동으로 만듭니다.
 
-1. 폰 브라우저로 GitHub 저장소 → **Actions → Android APK** → 가장 최근 성공한 실행을 엽니다.
-2. 아래 **Artifacts** 의 `voice-tts-apk` 를 받아 압축을 풀고 APK를 설치합니다
-   (처음 한 번 "출처를 알 수 없는 앱 설치"를 허용해야 합니다).
+1. 폰 브라우저로 GitHub 저장소 → **Releases → 최신 APK (latest-apk)** 를 엽니다.
+2. `voice-tts.apk` 를 눌러 받고 설치합니다 (처음 한 번 "출처를 알 수 없는 앱 설치"를 허용해야 합니다).
 
 PC가 있다면 `cd mobile && npm install && npx expo run:android` 로도 됩니다. (Expo Go로는 안 됩니다.)
 
