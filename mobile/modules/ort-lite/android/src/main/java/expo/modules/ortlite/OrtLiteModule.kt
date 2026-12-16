@@ -49,6 +49,8 @@ class OrtLiteModule : Module() {
       id
     }
 
+    Function("fileSize") { path: String -> java.io.File(path.removePrefix("file://")).length().toDouble() }
+
     Function("inputNames") { id: Int -> session(id).inputNames.toList() }
 
     Function("setInput") { id: Int, name: String, type: String, dims: List<Long>, data: TypedArray ->

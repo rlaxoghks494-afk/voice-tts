@@ -11,10 +11,16 @@ type Native = {
   outputDims(id: number, name: string): number[];
   outputData(id: number, name: string): Uint8Array;
   close(id: number): void;
+  fileSize(path: string): number;
 };
 
 let native: Native | null = null;
 const getNative = () => (native ??= requireNativeModule<Native>('OrtLite'));
+
+/** 파일 크기(바이트). 확인용 */
+export function fileSize(path: string): number {
+  return getNative().fileSize(path);
+}
 
 export class Tensor {
   constructor(readonly type: 'float32' | 'int64', readonly data: Float32Array | BigInt64Array, readonly dims: readonly number[]) {}
