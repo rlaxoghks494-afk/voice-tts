@@ -1,6 +1,6 @@
 """실제와 같은 크기·구조의 테스트 모델을 만듭니다 (가상 폰 자동 테스트용, 가중치는 무작위).
 
-  contentvec.onnx : HuBERT base 구조(실제 contentvec과 같음) -> 8비트로 줄임, Colab과 같은 방법
+  contentvec.onnx : HuBERT base 구조(실제 contentvec과 같음) -> 32비트 그대로, Colab과 같은 방법
   voice.onnx      : 작은 가짜 모델 + 110MB짜리 가중치 (파일 크기와 메모리만 실제와 같게)
 
   python test/make_big_models.py test/fixtures
@@ -12,7 +12,6 @@ import numpy as np
 import onnx
 import torch
 from onnx import numpy_helper as nh, helper as h
-from onnxruntime.quantization import QuantType, quantize_dynamic
 from transformers import HubertConfig, HubertModel
 
 out = Path(sys.argv[1])
@@ -34,8 +33,7 @@ with torch.no_grad():
     torch.onnx.export(Wrap(model), (torch.randn(1, 16000),), str(raw), input_names=["audio"], output_names=["feats"],
                       dynamic_axes={"audio": {1: "N"}, "feats": {1: "T"}}, opset_version=17,
                       do_constant_folding=True, dynamo=False)
-quantize_dynamic(str(raw), str(out / "contentvec.onnx"), weight_type=QuantType.QInt8)
-raw.unlink()
+raw.rename(out / "contentvec.onnx")  # Colab과 같이 압축하지 않은 32비트 (약 380MB)
 
 # voice: 가짜 모델에 쓰지 않는 큰 가중치를 붙이되, 결과에 0을 곱해 더해서 지워지지 않게 합니다.
 m = onnx.load(str(out / "voice.onnx"))

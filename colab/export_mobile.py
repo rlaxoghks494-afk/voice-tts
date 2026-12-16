@@ -73,7 +73,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pth", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
-    ap.add_argument("--no-quantize", action="store_true")
+    # 8비트 압축은 말 분석 결과를 망가뜨려 소리가 뭉개졌습니다(진단 C). 기본은 압축하지 않습니다.
+    ap.add_argument("--quantize", action="store_true")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -81,7 +82,7 @@ def main() -> None:
     if meta["embedder"] not in ("contentvec", "None", None):
         raise SystemExit(f"contentvec으로 학습한 모델만 지원합니다 (지금: {meta['embedder']}).")
     print("✓ voice.onnx")
-    export_contentvec(args.out, quantize=not args.no_quantize)
+    export_contentvec(args.out, quantize=args.quantize)
     print("✓ contentvec.onnx")
     swift_local = Path("rvc/models/predictors/swift.onnx")
     if swift_local.exists():

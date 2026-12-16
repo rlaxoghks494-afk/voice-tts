@@ -215,7 +215,7 @@ _src, _pth = str(files[0]), weights[-1]
 !{PY} -u /content/diagnose.py --src "{_src}" --pth "{_pth}" --model "{MODEL_OUT}" --out /content/diag --semitones 0
 for name, label in [("0_original", "원래 녹음"), ("A_applio", "A: 학습 도구 원래 방식"),
                     ("B_onnx_fp32vec_rmvpe", "B: 폰용 목소리 모델"),
-                    ("C_onnx_int8vec_rmvpe", "C: + 폰용 말 분석(8비트)"),
+                    ("C_onnx_int8vec_rmvpe", "C: + 폰용 말 분석"),
                     ("D_phone", "D: 폰과 똑같은 방식")]:
     print(label)
     display(Audio(f"/content/diag/{name}.wav"))

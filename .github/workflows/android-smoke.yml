@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        models: [small, big]   # big = 실제와 같은 크기(95MB + 110MB)의 테스트 모델
+        models: [small, big]   # big = 실제와 같은 크기(380MB + 110MB)의 테스트 모델
     env:
       EXPO_PUBLIC_SELFTEST: "1"
       SMOKE_NAME: ${{ matrix.models }}

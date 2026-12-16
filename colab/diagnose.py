@@ -65,7 +65,7 @@ def main() -> None:
         feats_fp = cv(torch.from_numpy(wav)[None].to(dev))["last_hidden_state"].cpu().numpy()
     feats_q = v.vec.run(None, {"audio": wav[None, :]})[0]
     diff = np.abs(feats_fp - feats_q[:, : feats_fp.shape[1]]).mean() / (np.abs(feats_fp).mean() + 1e-9)
-    print(f"contentvec 8비트 오차: {diff * 100:.1f}%")
+    print(f"폰용 말 분석 오차: {diff * 100:.1f}%")
 
     print("3/4 음높이 분석 중…", flush=True)
     # RMVPE 음높이 (Applio처럼 크기를 맞춘 뒤)
