@@ -8,7 +8,8 @@ import { matchModelFile, MODEL_FILES } from './match';
 export { MODEL_FILES };
 
 /** 꼭 있어야 하는 파일 (voice.json은 없으면 기본값을 씁니다) */
-const REQUIRED = ['voice.onnx', 'contentvec.onnx', 'swift.onnx'] as const;
+// swift.onnx(음높이 분석)는 누구에게나 같은 파일이라 앱에 들어 있습니다 (MIT, swift-f0 0.3.0).
+const REQUIRED = ['voice.onnx', 'contentvec.onnx'] as const;
 const DEFAULT_META: VoiceMeta = { name: '내 목소리', sr: 40000 };
 
 const modelDir = () => new Directory(Paths.document, 'voice-model');
@@ -63,16 +64,24 @@ export async function loadEngine(): Promise<VoiceEngine> {
     } catch { /* 기본값 사용 */ }
   }
   const opts: InferenceSession.SessionOptions = { executionProviders: ['cpu'], graphOptimizationLevel: 'all' };
-  const open = async (name: string) => {
+  const swiftPath = async () => {
+    const own = new File(dir, 'swift.onnx');
+    if (own.exists) return own.uri;
+    const { Asset } = require('expo-asset') as typeof import('expo-asset');
+    const [a] = await Asset.loadAsync(require('../../assets/swift.onnx'));
+    if (!a.localUri) throw new Error('앱에 들어 있는 음높이 모델을 찾지 못했어요.');
+    return a.localUri;
+  };
+  const open = async (name: string, uri?: string) => {
     const m = marker();
     if (m.exists) m.delete();
     m.create();
     m.write(name);
-    return Session.create(toPath(new File(dir, name).uri), opts);
+    return Session.create(toPath(uri ?? new File(dir, name).uri), opts);
   };
   // 하나씩 열어서 메모리를 한꺼번에 쓰지 않게 하고, 어느 파일에서 문제인지 알 수 있게 합니다.
   const vec = await open('contentvec.onnx');
-  const f0 = await open('swift.onnx');
+  const f0 = await open('swift.onnx', await swiftPath());
   const voice = await open('voice.onnx');
   clearCrashMarker();
   return new VoiceEngine(Tensor, vec, f0, voice, meta);
