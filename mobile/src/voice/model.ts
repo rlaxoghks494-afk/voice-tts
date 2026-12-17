@@ -103,3 +103,19 @@ export async function loadEngine(): Promise<VoiceEngine> {
   clearCrashMarker();
   return new VoiceEngine(Tensor, vec, f0, voice, meta, index);
 }
+
+/** 내 평소 목소리 높이(Hz). 녹음하기로 녹음할 때마다 재서 저장합니다. TTS 높이를 맞추는 데 씁니다. */
+export function loadMyPitch(): number {
+  const f = new File(modelDir(), 'my_pitch.txt');
+  if (!f.exists) return 0;
+  try { return Number(f.textSync()) || 0; } catch { return 0; }
+}
+
+export function saveMyPitch(hz: number) {
+  const dir = modelDir();
+  if (!dir.exists) dir.create({ intermediates: true });
+  const f = new File(dir, 'my_pitch.txt');
+  if (f.exists) f.delete();
+  f.create();
+  f.write(String(Math.round(hz)));
+}

@@ -68,3 +68,10 @@ test('실시간 음높이 이어 주기: 한 옥타브 떨어진 조각을 되�
   pt.fix(ok);
   assert.ok(Math.abs(ok[0] - 210) < 1e-3);
 });
+
+test('TTS 높이 맞추기: 312Hz TTS → 245Hz 내 목소리면 −4반음', async () => {
+  const { pitchMatchSemitones } = await import('../src/voice/pitchmatch');
+  assert.equal(pitchMatchSemitones(312, 245), -4);
+  assert.equal(pitchMatchSemitones(0, 245), 0);
+  assert.equal(pitchMatchSemitones(100, 1000), 12);
+});

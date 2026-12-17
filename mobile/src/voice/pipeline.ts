@@ -31,3 +31,12 @@ export async function convertToFile(
   file.write(encodeWav(normalize(y), engine.sr));
   return { uri: file.uri, rms: level, samples: y.length };
 }
+
+/** 유성음 구간의 음높이 중앙값 (Hz). 목소리가 거의 없으면 0 */
+export async function medianPitch(engine: VoiceEngine, wav16k: Float32Array): Promise<number> {
+  const f0 = await engine.pitch(wav16k, Math.floor(wav16k.length / 160));
+  const v = [...f0].filter((a) => a > 0).sort((a, b) => a - b);
+  return v.length >= 20 ? v[v.length >> 1] : 0;
+}
+
+export { pitchMatchSemitones } from './pitchmatch';
