@@ -87,7 +87,7 @@ export function pitchStats(f0: ArrayLike<number>): { mu: number; sd: number; n: 
 /** 음높이를 말하는 사람의 높이·억양 폭(from)에서 내 높이·억양 폭(to)으로 옮깁니다 */
 export function mapPitch(f0: Float32Array, from: { mu: number; sd: number }, to: { mu: number; sd: number }) {
   if (!from.mu || !to.mu) return;
-  const r = from.sd > 0.01 && to.sd > 0.01 ? Math.max(0.5, Math.min(2, to.sd / from.sd)) : 1;
+  const r = from.sd > 0.01 && to.sd > 0.01 ? Math.max(0.7, Math.min(1.4, to.sd / from.sd)) : 1;
   for (let i = 0; i < f0.length; i++) {
     if (f0[i] > 0) f0[i] = Math.pow(2, to.mu + (Math.log2(f0[i]) - from.mu) * r);
   }

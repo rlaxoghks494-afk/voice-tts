@@ -1,10 +1,11 @@
 // 가짜 ONNX 모델(test/make_fake_models.py)로 엔진 배선을 onnxruntime-node에서 검사
+import { mapPitch } from '../src/voice/timbre';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as path from 'node:path';
 import { InferenceSession, Tensor } from 'onnxruntime-node';
 
-import { VoiceEngine } from '../src/voice/engine';
+import { VoiceEngine, PitchTracker } from '../src/voice/engine';
 import { StreamProcessor } from '../src/voice/stream';
 
 const dir = path.join(__dirname, 'fixtures');
@@ -108,4 +109,19 @@ test('WAV 직접 읽기: 만든 WAV를 다시 읽으면 같은 소리', async ()
   assert.equal(w.sr, 40000);
   assert.equal(w.data.length, x.length);
   assert.ok(Math.abs(w.data[100] - x[100]) < 1e-3);
+});
+
+test('실시간: 짧은 조각으로도 억양 폭을 제대로 재서, 내가 말하면 억양이 그대로', () => {
+  const tr = new PitchTracker();
+  const target = { mu: Math.log2(245), sd: 0.15 };
+  let maxErr = 0;
+  for (let c = 0; c < 60; c++) {
+    // 0.4초 조각, 천천히 오르내리는 억양 (sd ≈ 0.15 옥타브)
+    const f0 = Float32Array.from({ length: 40 }, (_, i) => 245 * Math.pow(2, 0.21 * Math.sin((c * 40 + i) / 60)));
+    const orig = Float32Array.from(f0);
+    tr.fix(f0, 0);
+    mapPitch(f0, { mu: tr.mu, sd: tr.sd }, target);
+    if (c >= 10) for (let i = 0; i < 40; i++) maxErr = Math.max(maxErr, Math.abs(12 * Math.log2(f0[i] / orig[i])));
+  }
+  assert.ok(maxErr < 1.5, `반음 오차 ${maxErr.toFixed(2)}`);
 });

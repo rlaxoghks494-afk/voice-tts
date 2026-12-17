@@ -15,6 +15,8 @@ export const DEFAULT_INDEX_RATE = 0.8; // 높을수록 누가 말해도 내 목�
 
 /** 실시간 조각 사이 음높이를 이어 줍니다. 짧은 조각에서는 음높이가 한 옥타브(또는 1/3) 낮게
  *  잡히는 일이 잦아서, 앞 조각들의 평균 높이와 비교해 그런 조각을 원래 높이로 되돌립니다. */
+const HIST = 1000; // 10초 분량의 유성음 프레임
+
 export class PitchTracker {
   private ref = 0; // 최근 유성음 음높이 (로그2, 지수 평균)
 
@@ -39,15 +41,25 @@ export class PitchTracker {
       }
     }
     this.ref = this.ref ? 0.8 * this.ref + 0.2 * med : med;
-    // 말하는 사람의 평균 높이·억양 폭 (천천히 따라감)
-    const st = pitchStats(f0.subarray(from));
-    if (st.n >= 10) {
-      const w = this.mu ? 0.15 : 1;
-      this.mu = (1 - w) * this.mu + w * st.mu;
-      this.sd = (1 - w) * this.sd + w * st.sd;
+    // 말하는 사람의 평균 높이·억양 폭: 조각 하나(0.3~0.5초)로 재면 억양 폭이 너무 작게 나와서
+    // 억양이 두 배로 과장됐습니다. 최근 10초의 유성음을 모아서 잽니다.
+    for (let i = from; i < f0.length; i++) {
+      if (f0[i] > 0) {
+        this.hist[this.hn % HIST] = Math.log2(f0[i]);
+        this.hn++;
+      }
+    }
+    const n = Math.min(this.hn, HIST);
+    if (n >= 30) {
+      const st = pitchStats(Array.from(this.hist.subarray(0, n), (x) => Math.pow(2, x)));
+      this.mu = st.mu;
+      // 2초 이상 모이기 전에는 억양 폭을 건드리지 않음 (높이만 옮김)
+      this.sd = n >= 200 ? st.sd : 0;
     }
   }
 
+  private hist = new Float32Array(HIST);
+  private hn = 0;
   mu = 0;
   sd = 0;
 
