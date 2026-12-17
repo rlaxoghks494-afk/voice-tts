@@ -10,7 +10,7 @@ export interface SessionLike {
 }
 export type TensorCtor = new (type: any, data: any, dims: readonly number[]) => any;
 
-export const DEFAULT_INDEX_RATE = 0.5;
+export const DEFAULT_INDEX_RATE = 0.8; // 높을수록 누가 말해도 내 목소리 색에 가깝게
 
 /** 실시간 조각 사이 음높이를 이어 줍니다. 짧은 조각에서는 음높이가 한 옥타브(또는 1/3) 낮게
  *  잡히는 일이 잦아서, 앞 조각들의 평균 높이와 비교해 그런 조각을 원래 높이로 되돌립니다. */
