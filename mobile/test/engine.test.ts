@@ -76,11 +76,27 @@ test('TTS 높이 맞추기: 312Hz TTS → 245Hz 내 목소리면 −4반음', as
   assert.equal(pitchMatchSemitones(100, 1000), 12);
 });
 
-test('실시간 자동 높이: 평소 높이를 내 목소리 높이로 옮깁니다', async () => {
-  const { PitchTracker, shiftToTarget } = await import('../src/voice/engine');
-  const pt = new PitchTracker();
-  const f = new Float32Array(20).fill(120);
-  pt.fix(f);
-  shiftToTarget(f, pt.level, 240);
-  assert.ok(Math.abs(f[0] - 240) < 1e-2);
+test('높이·억양 폭 맞추기: 120Hz 남자 목소리를 245Hz로', async () => {
+  const { mapPitch, pitchStats } = await import('../src/voice/timbre');
+  const f = Float32Array.from({ length: 50 }, (_, i) => 120 * Math.pow(2, 0.1 * Math.sin(i / 3)));
+  const to = { mu: Math.log2(245), sd: 0.1 };
+  mapPitch(f, pitchStats(f), to);
+  const st = pitchStats(f);
+  assert.ok(Math.abs(Math.pow(2, st.mu) - 245) < 2);
+  assert.ok(Math.abs(st.sd - 0.1) < 0.01);
+});
+
+test('음색 맞추기: 고음이 약한 소리를 고음이 강한 목표에 맞추면 고음이 커집니다', async () => {
+  const { bandPower, EqMatcher } = await import('../src/voice/timbre');
+  const sr = 40000;
+  const noise = (n: number, seed: number) => { let s = seed; return Float32Array.from({ length: n }, () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648 - 0.5)); };
+  // 저역 통과(1차)로 고음을 줄인 소리
+  const x = noise(sr, 1); for (let i = 1; i < x.length; i++) x[i] = 0.9 * x[i - 1] + 0.1 * x[i];
+  const target = bandPower(noise(16000, 2), 16000).bands; // 평탄한 음색
+  const eq = new EqMatcher(target, sr);
+  eq.observe(x);
+  const y = eq.process(x);
+  const before = bandPower(x, sr).bands, after = bandPower(y, sr).bands;
+  const tilt = (b: Float64Array) => Math.log10(b[22] / b[4]);
+  assert.ok(tilt(after) > tilt(before) + 0.3, `${tilt(before)} -> ${tilt(after)}`);
 });

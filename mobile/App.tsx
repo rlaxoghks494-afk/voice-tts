@@ -9,8 +9,8 @@ import { installSelftestModels, runSelftest, SELFTEST } from './src/selftest';
 import { Button, Card, colors, styles } from './src/ui';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
-import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadMyPitch, saveMyPitch, MODEL_FILES } from './src/voice/model';
-import { convertToFile, medianPitch, pitchMatchSemitones } from './src/voice/pipeline';
+import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, MODEL_FILES } from './src/voice/model';
+import { convertToFile, measureProfile } from './src/voice/pipeline';
 import { useRealtime } from './src/voice/useRealtime';
 import { load16k } from './src/voice/load';
 
@@ -27,8 +27,7 @@ export default function App() {
   const [progress, setProgress] = useState<number | null>(null);
   const [semitones, setSemitones] = useState(0);
   const [indexRate, setIndexRate] = useState(DEFAULT_INDEX_RATE);
-  const [myPitch, setMyPitch] = useState(() => { try { return loadMyPitch(); } catch { return 0; } });
-  const [ttsNote, setTtsNote] = useState<string | null>(null);
+  const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
 
   const [source, setSource] = useState<AudioFile | null>(null);
   const [text, setText] = useState('안녕하세요, 제 목소리로 읽어 주는 TTS입니다.');
@@ -71,17 +70,17 @@ export default function App() {
     try { await fn(); } catch (e: any) { Alert.alert('문제가 생겼어요', e?.message ?? String(e)); } finally { setBusy(null); setProgress(null); }
   }, []);
 
-  const convertAndSave = useCallback(async (wav16k: Float32Array, prefix: string, extraSemitones = 0) => {
+  const convertAndSave = useCallback(async (wav16k: Float32Array, prefix: string) => {
     if (!engine) return;
     const t0 = Date.now();
-    const r = await convertToFile(engine, wav16k, semitones + extraSemitones, prefix, setProgress, indexRate);
+    const r = await convertToFile(engine, wav16k, semitones, prefix, setProgress, indexRate, profile);
     setResultUri(r.uri);
     console.log(`변환 ${(wav16k.length / SR_16K).toFixed(1)}초 → ${((Date.now() - t0) / 1000).toFixed(1)}초 걸림`);
-  }, [engine, semitones, indexRate]);
+  }, [engine, semitones, indexRate, profile]);
 
   const ready = modelState === 'ready' && !!engine;
   // 실시간 도중에 조절해도 바로 반영
-  useEffect(() => { realtime.setParams(semitones, indexRate, myPitch); }, [realtime.setParams, semitones, indexRate, myPitch]);
+  useEffect(() => { realtime.setParams(semitones, indexRate, profile); }, [realtime.setParams, semitones, indexRate, profile]);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -138,14 +137,9 @@ export default function App() {
             onPress={() => run('tts', async () => {
               const { synthesizeToFile } = require('./modules/phone-tts') as typeof import('./modules/phone-tts');
               const wavUri = await synthesizeToFile(text.trim());
-              const x = await load16k(wavUri);
-              // 폰 TTS 목소리 높이를 내 평소 목소리 높이로 맞춥니다 (변환은 원래 높이를 그대로 따라가기 때문)
-              const ttsHz = await medianPitch(engine!, x);
-              const shift = pitchMatchSemitones(ttsHz, myPitch);
-              setTtsNote(myPitch ? `TTS 목소리 ${Math.round(ttsHz)}Hz → 내 목소리 ${myPitch}Hz에 맞춰 ${shift > 0 ? '+' : ''}${shift}반음` : null);
-              await convertAndSave(x, 'tts', shift);
+              await convertAndSave(await load16k(wavUri), 'tts');
             })} />
-          <Text style={styles.small}>{ttsNote ?? (myPitch ? `내 목소리 높이 ${myPitch}Hz에 맞춰 읽어요.` : '아래 2번에서 "녹음하기"로 한 번 말해 두면, TTS 높이를 내 목소리 높이에 자동으로 맞춰요.')}</Text>
+          <Text style={styles.small}>{profile ? `내 목소리(높이 ${profile.pitchHz}Hz, 억양 폭, 음색)에 맞춰 읽어요.` : '아래 2번에서 "녹음하기"로 10초쯤 말해 두면, 누가 말하든 내 높이·억양·음색에 자동으로 맞춰요.'}</Text>
         </Card>
 
         <Card title="2. 녹음·음성 파일을 내 목소리로" hint="원래 말투와 억양은 그대로 두고 목소리만 바꿉니다.">
@@ -155,8 +149,8 @@ export default function App() {
               // 내가 직접 녹음한 목소리라서, 평소 목소리 높이를 재 둡니다 (TTS 높이 맞추기용)
               if (engine) {
                 try {
-                  const hz = await medianPitch(engine, await load16k(f.uri));
-                  if (hz > 0) { saveMyPitch(hz); setMyPitch(Math.round(hz)); }
+                  const p = await measureProfile(engine, await load16k(f.uri), profile);
+                  if (p) { saveProfile(p); setProfile(p); }
                 } catch { /* 못 재도 변환에는 문제없음 */ }
               }
             }} /></View>
@@ -166,10 +160,7 @@ export default function App() {
           <Button title={busy === 'convert' && progress !== null ? `변환 중… ${Math.round(progress * 100)}%` : '내 목소리로 변환'}
             disabled={!ready || !source} busy={busy === 'convert' && progress === null}
             onPress={() => run('convert', async () => {
-              const x = await load16k(source!.uri);
-              // 다른 사람 목소리여도 내 평소 높이로 맞춥니다 (내 녹음이면 거의 0반음)
-              const shift = pitchMatchSemitones(await medianPitch(engine!, x), myPitch);
-              await convertAndSave(x, 'converted', shift);
+              await convertAndSave(await load16k(source!.uri), 'converted');
             })} />
         </Card>
 
@@ -189,7 +180,7 @@ export default function App() {
           </Text>
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
-            : <Button title="실시간 변환 시작" disabled={!ready} onPress={() => realtime.start(engine!, semitones, indexRate, myPitch)} />}
+            : <Button title="실시간 변환 시작" disabled={!ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile)} />}
         </Card>
       </ScrollView>
     </SafeAreaView>

@@ -7,7 +7,7 @@ import { encodeWav } from './voice/wav';
 
 import type { VoiceEngine } from './voice/engine';
 import { modelDir } from './voice/model';
-import { convertToFile, rms } from './voice/pipeline';
+import { convertToFile, measureProfile, rms } from './voice/pipeline';
 
 export const SELFTEST = process.env.EXPO_PUBLIC_SELFTEST === '1';
 
@@ -81,6 +81,13 @@ export async function runSelftest(engine: VoiceEngine) {
     const tr = await convertToFile(engine, tx, 0, 'selftest-tts', () => {}, 0.75);
     console.log(`SELFTEST tts convert rms ${tr.rms.toFixed(3)}`);
     if (tr.rms < 0.01) fail('tts convert silent');
+    // 내 목소리 특징(200Hz 목소리로 잼)에 맞추면, TTS도 200Hz 근처로 나와야 합니다 (테스트 모델은 음높이/1000을 소리로 냄)
+    const prof = await measureProfile(engine, x, null);
+    console.log(`SELFTEST profile ${prof ? `${prof.pitchHz} Hz sd ${prof.sd.toFixed(3)} bands ${prof.bands.length}` : 'none'}`);
+    if (!prof || Math.abs(prof.pitchHz - 200) > 20) fail('profile wrong');
+    const tm = await convertToFile(engine, tx, 0, 'selftest-tts-matched', () => {}, 0.75, prof);
+    console.log(`SELFTEST tts matched rms ${tm.rms.toFixed(3)} (expect ~0.2 x voiced share)`);
+    if (tm.rms < 0.01) fail('tts matched silent');
     console.log('SELFTEST OK all');
   } catch (e: any) {
     console.log(`SELFTEST FAIL ${e?.message ?? e}`);

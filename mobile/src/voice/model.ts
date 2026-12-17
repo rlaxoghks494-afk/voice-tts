@@ -3,6 +3,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 
 import { VoiceEngine, VoiceMeta } from './engine';
 import { matchModelFile, MODEL_FILES } from './match';
+import type { VoiceProfile } from './timbre';
 
 export { MODEL_FILES };
 
@@ -104,18 +105,18 @@ export async function loadEngine(): Promise<VoiceEngine> {
   return new VoiceEngine(Tensor, vec, f0, voice, meta, index);
 }
 
-/** 내 평소 목소리 높이(Hz). 녹음하기로 녹음할 때마다 재서 저장합니다. TTS 높이를 맞추는 데 씁니다. */
-export function loadMyPitch(): number {
-  const f = new File(modelDir(), 'my_pitch.txt');
-  if (!f.exists) return 0;
-  try { return Number(f.textSync()) || 0; } catch { return 0; }
+/** 내 목소리 특징(평소 높이, 억양 폭, 평균 음색). 녹음하기로 녹음할 때마다 재서 쌓아 둡니다. */
+export function loadProfile(): VoiceProfile | null {
+  const f = new File(modelDir(), 'my_profile.json');
+  if (!f.exists) return null;
+  try { const p = JSON.parse(f.textSync()) as VoiceProfile; return p.mu ? p : null; } catch { return null; }
 }
 
-export function saveMyPitch(hz: number) {
+export function saveProfile(p: VoiceProfile) {
   const dir = modelDir();
   if (!dir.exists) dir.create({ intermediates: true });
-  const f = new File(dir, 'my_pitch.txt');
+  const f = new File(dir, 'my_profile.json');
   if (f.exists) f.delete();
   f.create();
-  f.write(String(Math.round(hz)));
+  f.write(JSON.stringify(p));
 }

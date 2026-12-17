@@ -4,6 +4,7 @@ import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 're
 
 import { resample, SR_16K } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
+import { EqMatcher, type VoiceProfile } from './timbre';
 import { StreamProcessor } from './stream';
 
 export type RealtimeStatus = 'idle' | 'starting' | 'live' | 'error';
@@ -23,12 +24,13 @@ export function useRealtime() {
     setStatus((s) => (s === 'error' ? s : 'idle'));
   }, []);
 
-  const params = useRef({ semitones: 0, indexRate: undefined as number | undefined, targetHz: 0 });
+  const params = useRef({ semitones: 0, indexRate: undefined as number | undefined, profile: null as VoiceProfile | null });
   /** 실시간 도중에 음높이·닮은 정도를 바꾸면 다음 조각부터 바로 반영됩니다 */
-  const setParams = useCallback((semitones: number, indexRate?: number, targetHz = 0) => { params.current = { semitones, indexRate, targetHz }; }, []);
+  const setParams = useCallback((semitones: number, indexRate?: number, profile: VoiceProfile | null = null) => { params.current = { semitones, indexRate, profile }; }, []);
 
-  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, targetHz = 0) => {
-    params.current = { semitones, indexRate, targetHz };
+  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null) => {
+    params.current = { semitones, indexRate, profile };
+    const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
     const pitchState = new PitchTracker();
     setError(null);
     setStatus('starting');
@@ -45,13 +47,14 @@ export function useRealtime() {
     queue.connect(ctx.destination);
     queue.start();
 
-    const proc = new StreamProcessor((w, t) => engine.convert(w, { ...params.current, tailFrames: t, pitchTracker: pitchState }), engine.outHop, {
+    const proc = new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState }), engine.outHop, {
       blockFrames: 40, // 0.4초씩
       contextFrames: 120, // 앞쪽 1.2초를 같이 봐서 음높이·말소리가 덜 흔들리게
     });
     const play = (blocks: Float32Array[]) => {
-      for (const b of blocks) {
+      for (let b of blocks) {
         if (!b.length) continue;
+        if (eq) { eq.observe(b); b = eq.process(b); }
         const buf = ctx.createBuffer(1, b.length, engine.sr);
         buf.copyToChannel(b as Float32Array<ArrayBuffer>, 0);
         queue.enqueueBuffer(buf);

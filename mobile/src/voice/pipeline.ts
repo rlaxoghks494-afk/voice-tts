@@ -4,6 +4,7 @@ import { File, Paths } from 'expo-file-system';
 import { normalize } from './dsp';
 import type { VoiceEngine } from './engine';
 import { convertLong } from './stream';
+import { bandPower, EqMatcher, pitchStats, type VoiceProfile } from './timbre';
 import { encodeWav } from './wav';
 
 export function rms(x: Float32Array): number {
@@ -18,12 +19,50 @@ export function sanitize(x: Float32Array): Float32Array {
   return x;
 }
 
+/** 학습 도구처럼 입력 크기를 맞춥니다 (아주 큰 0.1%를 빼고 가장 큰 값이 0.95가 되게) */
+export function normalizeInput(x: Float32Array): Float32Array {
+  const a = Float32Array.from(x, Math.abs).sort();
+  const q = a[Math.min(a.length - 1, Math.floor(a.length * 0.999))];
+  if (!(q > 1e-4)) return x;
+  const g = 0.95 / q;
+  return Float32Array.from(x, (v) => Math.max(-1, Math.min(1, v * g)));
+}
+
+/** 녹음에서 내 목소리 특징을 잽니다. 이전 값이 있으면 섞어서 점점 정확하게 */
+export async function measureProfile(engine: VoiceEngine, wav16k: Float32Array, prev: VoiceProfile | null): Promise<VoiceProfile | null> {
+  const x = normalizeInput(wav16k);
+  const st = pitchStats(await engine.pitch(x, Math.floor(x.length / 160)));
+  if (st.n < 50) return null; // 말소리가 너무 적음 (0.5초 미만)
+  const { bands, frames } = bandPower(x, 16000);
+  if (!frames) return null;
+  const w = prev ? 0.5 : 1;
+  const mix = (a: number, b: number) => (1 - w) * a + w * b;
+  const mu = prev ? mix(prev.mu, st.mu) : st.mu;
+  return {
+    mu, sd: prev ? mix(prev.sd, st.sd) : st.sd, pitchHz: Math.round(Math.pow(2, mu)),
+    bands: Array.from(bands, (v, i) => (prev?.bands?.[i] ? Math.pow(10, mix(Math.log10(prev.bands[i] + 1e-12), Math.log10(v + 1e-12))) : v)),
+  };
+}
+
 export async function convertToFile(
-  engine: VoiceEngine, wav16k: Float32Array, semitones: number, prefix: string,
-  onProgress: (p: number) => void = () => {}, indexRate?: number,
+  engine: VoiceEngine, wav16kIn: Float32Array, semitones: number, prefix: string,
+  onProgress: (p: number) => void = () => {}, indexRate?: number, profile: VoiceProfile | null = null,
 ): Promise<{ uri: string; rms: number; samples: number }> {
-  if (rms(wav16k) < 1e-4) throw new Error('입력 소리가 비어 있어요 (무음).');
-  const y = sanitize(await convertLong((w, t) => engine.convert(w, { semitones, indexRate, tailFrames: t }), engine.outHop, wav16k, onProgress));
+  if (rms(wav16kIn) < 1e-4) throw new Error('입력 소리가 비어 있어요 (무음).');
+  const wav16k = normalizeInput(wav16kIn);
+  // 누가 말하든 내 높이·억양 폭으로: 파일 전체에서 말하는 사람의 높이를 한 번 잽니다
+  let source: { mu: number; sd: number } | undefined;
+  if (profile) {
+    const st = pitchStats(await engine.pitch(wav16k, Math.floor(wav16k.length / 160)));
+    if (st.n >= 20) source = st;
+  }
+  const target = profile && source ? profile : undefined;
+  let y = sanitize(await convertLong((w, t) => engine.convert(w, { semitones, indexRate, tailFrames: t, source, target }), engine.outHop, wav16k, onProgress));
+  if (profile?.bands?.length) {
+    const eq = new EqMatcher(profile.bands, engine.sr);
+    eq.observe(y);
+    y = sanitize(eq.process(y));
+  }
   const level = rms(y);
   if (level < 1e-4) throw new Error('변환 결과가 무음으로 나왔어요. 모델 파일을 다시 확인해 주세요.');
   const file = new File(Paths.document, `${prefix}-${Date.now()}.wav`);
