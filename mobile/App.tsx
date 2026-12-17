@@ -176,7 +176,7 @@ export default function App() {
 
         <Card title="3. 실시간 변환" hint="말하면 0.5~1초 뒤에 내 목소리로 나옵니다. 꼭 이어폰을 쓰세요. 일반 전화 통화 안으로는 넣을 수 없습니다(안드로이드 제한).">
           <Text style={styles.small}>
-            {realtime.status === 'live' ? `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (400ms보다 작아야 끊기지 않음)` : ''}` : realtime.status === 'starting' ? '시작하는 중…' : realtime.error ?? '대기 중'}
+            {realtime.status === 'live' ? `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (500ms보다 작아야 끊기지 않음)` : ''}` : realtime.status === 'starting' ? '시작하는 중…' : realtime.error ?? '대기 중'}
           </Text>
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />

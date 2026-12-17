@@ -9,6 +9,9 @@ import { StreamProcessor } from './stream';
 
 export type RealtimeStatus = 'idle' | 'starting' | 'live' | 'error';
 
+/** 실시간 블록 길이 (10ms 단위) */
+export const BLOCK_FRAMES = 50;
+
 export function useRealtime() {
   const [status, setStatus] = useState<RealtimeStatus>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -48,12 +51,21 @@ export function useRealtime() {
     queue.start();
 
     const proc = new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState }), engine.outHop, {
-      blockFrames: 40, // 0.4초씩
-      contextFrames: 120, // 앞쪽 1.2초를 같이 봐서 음높이·말소리가 덜 흔들리게
+      blockFrames: BLOCK_FRAMES,
+      // 앞쪽 문맥 0.5초. 1.2초일 때는 0.4초 소리마다 1.6초를 계산해야 해서 폰이 못 따라가 끊겼습니다.
+      // 음높이 흔들림은 PitchTracker가 따로 잡아 줍니다.
+      contextFrames: 50,
     });
+    let primed = false;
     const play = (blocks: Float32Array[]) => {
       for (let b of blocks) {
         if (!b.length) continue;
+        if (!primed) {
+          // 처음에 0.3초 여유를 두고 재생: 계산 시간이 조금 들쭉날쭉해도 소리가 끊기지 않게
+          primed = true;
+          const pad = ctx.createBuffer(1, Math.round(0.3 * engine.sr), engine.sr);
+          queue.enqueueBuffer(pad);
+        }
         if (eq) { eq.observe(b); b = eq.process(b); }
         const buf = ctx.createBuffer(1, b.length, engine.sr);
         buf.copyToChannel(b as Float32Array<ArrayBuffer>, 0);
