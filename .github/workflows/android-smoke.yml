@@ -48,7 +48,8 @@ jobs:
           ls -la test/fixtures
           python3 -c "import onnxruntime as o; [o.InferenceSession('test/fixtures/'+f) for f in ('contentvec.onnx','voice.onnx')]; print('models load ok')"
       - run: npx expo prebuild --platform android --no-install
-      - run: ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
+      # 큰 테스트 모델(500MB)을 리소스로 합치다 Java 힙이 부족해 실패한 적이 있어 힙을 늘립니다
+      - run: ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g"
         working-directory: mobile/android
       - name: Keep only the APK, drop build caches
         run: |
