@@ -67,8 +67,7 @@ export async function loadEngine(): Promise<VoiceEngine> {
   const dir = modelDir();
   const mark = (stage: string) => {
     const m = marker();
-    if (m.exists) m.delete();
-    m.create();
+    m.create({ overwrite: true });
     m.write(stage);
   };
   // 네이티브 모듈은 필요할 때 불러옵니다. 불러오다 꺼져도 알 수 있게 먼저 적어 둡니다.
@@ -116,7 +115,6 @@ export function saveProfile(p: VoiceProfile) {
   const dir = modelDir();
   if (!dir.exists) dir.create({ intermediates: true });
   const f = new File(dir, 'my_profile.json');
-  if (f.exists) f.delete();
-  f.create();
+  f.create({ overwrite: true });
   f.write(JSON.stringify(p));
 }
