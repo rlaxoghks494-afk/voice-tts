@@ -3,7 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 'react-native-audio-api';
 
 import { resample, SR_16K } from './dsp';
-import type { VoiceEngine } from './engine';
+import { PitchTracker, type VoiceEngine } from './engine';
 import { StreamProcessor } from './stream';
 
 export type RealtimeStatus = 'idle' | 'starting' | 'live' | 'error';
@@ -23,7 +23,13 @@ export function useRealtime() {
     setStatus((s) => (s === 'error' ? s : 'idle'));
   }, []);
 
+  const params = useRef({ semitones: 0, indexRate: undefined as number | undefined });
+  /** 실시간 도중에 음높이·닮은 정도를 바꾸면 다음 조각부터 바로 반영됩니다 */
+  const setParams = useCallback((semitones: number, indexRate?: number) => { params.current = { semitones, indexRate }; }, []);
+
   const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number) => {
+    params.current = { semitones, indexRate };
+    const pitchState = new PitchTracker();
     setError(null);
     setStatus('starting');
     const { AudioContext, AudioManager, AudioRecorder } = require('react-native-audio-api') as typeof import('react-native-audio-api');
@@ -39,9 +45,9 @@ export function useRealtime() {
     queue.connect(ctx.destination);
     queue.start();
 
-    const proc = new StreamProcessor((w, t) => engine.convert(w, { semitones, indexRate, tailFrames: t }), engine.outHop, {
+    const proc = new StreamProcessor((w, t) => engine.convert(w, { ...params.current, tailFrames: t, pitchTracker: pitchState }), engine.outHop, {
       blockFrames: 40, // 0.4초씩
-      contextFrames: 80,
+      contextFrames: 120, // 앞쪽 1.2초를 같이 봐서 음높이·말소리가 덜 흔들리게
     });
     const play = (blocks: Float32Array[]) => {
       for (const b of blocks) {
@@ -83,5 +89,5 @@ export function useRealtime() {
     setStatus('live');
   }, [stop]);
 
-  return { status, error, lagMs, start, stop };
+  return { status, error, lagMs, start, stop, setParams };
 }

@@ -78,6 +78,8 @@ export default function App() {
   }, [engine, semitones, indexRate]);
 
   const ready = modelState === 'ready' && !!engine;
+  // 실시간 도중에 조절해도 바로 반영
+  useEffect(() => { realtime.setParams(semitones, indexRate); }, [realtime.setParams, semitones, indexRate]);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>

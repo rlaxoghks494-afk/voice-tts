@@ -12,12 +12,43 @@ export type TensorCtor = new (type: any, data: any, dims: readonly number[]) => 
 
 export const DEFAULT_INDEX_RATE = 0.5;
 
+/** 실시간 조각 사이 음높이를 이어 줍니다. 짧은 조각에서는 음높이가 한 옥타브(또는 1/3) 낮게
+ *  잡히는 일이 잦아서, 앞 조각들의 평균 높이와 비교해 그런 조각을 원래 높이로 되돌립니다. */
+export class PitchTracker {
+  private ref = 0; // 최근 유성음 음높이 (로그2, 지수 평균)
+
+  fix(f0: Float32Array, from = 0): void {
+    const v: number[] = [];
+    for (let i = from; i < f0.length; i++) if (f0[i] > 0) v.push(Math.log2(f0[i]));
+    if (v.length < 5) return;
+    v.sort((a, b) => a - b);
+    let med = v[v.length >> 1];
+    if (this.ref) {
+      for (const k of [1, Math.log2(3)]) {        // 한 옥타브 / 1/3 아래로 떨어진 경우
+        if (Math.abs(this.ref - med - k) < 1 / 6) {
+          const m = Math.pow(2, k);
+          for (let i = 0; i < f0.length; i++) f0[i] *= m;
+          med += k;
+          break;
+        }
+      }
+      if (Math.abs(med - this.ref - 1) < 1 / 6) {  // 한 옥타브 위로 튄 경우
+        for (let i = 0; i < f0.length; i++) f0[i] /= 2;
+        med -= 1;
+      }
+    }
+    this.ref = this.ref ? 0.8 * this.ref + 0.2 * med : med;
+  }
+}
+
 export type ConvertOptions = {
   semitones?: number;
   /** 뒤쪽 이 개수의 프레임(10ms)만 만들어 계산을 줄입니다 (실시간용) */
   tailFrames?: number;
   /** 0~1: 내 녹음에서 찾은 소리 조각을 얼마나 섞을지 (index.onnx가 있을 때) */
   indexRate?: number;
+  /** 실시간: 조각 사이 음높이 이어 주기 */
+  pitchTracker?: PitchTracker;
 };
 
 export class VoiceEngine {
@@ -84,6 +115,7 @@ export class VoiceEngine {
     const t = t50 * 2;
     const f0 = await this.pitch(wav16k, t, opts.semitones ?? 0);
     const tail = Math.min(t, opts.tailFrames ?? t);
+    opts.pitchTracker?.fix(f0, t - tail);
     // voice.onnx는 뒤쪽 rate 비율만 만듭니다: head = floor(t * (1 - rate))
     const rate = Math.min(1, (tail + 0.5) / t);
     const out = await this.voice.run({

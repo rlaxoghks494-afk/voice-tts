@@ -56,3 +56,15 @@ test('index.onnx가 있으면 섞어서 변환합니다 (길이는 같음)', asy
   const b = await withIdx.convert(x, { indexRate: 0.75 });
   assert.equal(a.length, b.length);
 });
+
+test('실시간 음높이 이어 주기: 한 옥타브 떨어진 조각을 되돌립니다', async () => {
+  const { PitchTracker } = await import('../src/voice/engine');
+  const pt = new PitchTracker();
+  pt.fix(new Float32Array(20).fill(200));
+  const low = new Float32Array(20).fill(100);
+  pt.fix(low);
+  assert.ok(Math.abs(low[0] - 200) < 1e-3);
+  const ok = new Float32Array(20).fill(210);
+  pt.fix(ok);
+  assert.ok(Math.abs(ok[0] - 210) < 1e-3);
+});
