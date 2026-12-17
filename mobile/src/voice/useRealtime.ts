@@ -57,15 +57,20 @@ export function useRealtime() {
       contextFrames: 50,
     });
     let primed = false;
+    let queuedUntil = 0; // 재생 대기열이 끝나는 시각 (초)
     const play = (blocks: Float32Array[]) => {
       for (let b of blocks) {
         if (!b.length) continue;
-        if (!primed) {
-          // 처음에 0.3초 여유를 두고 재생: 계산 시간이 조금 들쭉날쭉해도 소리가 끊기지 않게
+        // 재생할 소리가 바닥났으면 (처음 포함) 0.3초 여유를 두고 다시 시작:
+        // 계산이 조금 늦을 때 단어 중간마다 뚝뚝 끊기지 않고, 잠깐 쉬었다가 이어지게
+        const now = ctx.currentTime;
+        if (!primed || now >= queuedUntil - 0.02) {
           primed = true;
           const pad = ctx.createBuffer(1, Math.round(0.3 * engine.sr), engine.sr);
           queue.enqueueBuffer(pad);
+          queuedUntil = now + 0.3;
         }
+        queuedUntil += b.length / engine.sr;
         if (eq) { eq.observe(b); b = eq.process(b); }
         const buf = ctx.createBuffer(1, b.length, engine.sr);
         buf.copyToChannel(b as Float32Array<ArrayBuffer>, 0);
