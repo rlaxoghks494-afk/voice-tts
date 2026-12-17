@@ -100,3 +100,12 @@ test('음색 맞추기: 고음이 약한 소리를 고음이 강한 목표에 �
   const tilt = (b: Float64Array) => Math.log10(b[22] / b[4]);
   assert.ok(tilt(after) > tilt(before) + 0.3, `${tilt(before)} -> ${tilt(after)}`);
 });
+
+test('WAV 직접 읽기: 만든 WAV를 다시 읽으면 같은 소리', async () => {
+  const { encodeWav, decodeWav } = await import('../src/voice/wav');
+  const x = tone(1600);
+  const w = decodeWav(encodeWav(x, 40000))!;
+  assert.equal(w.sr, 40000);
+  assert.equal(w.data.length, x.length);
+  assert.ok(Math.abs(w.data[100] - x[100]) < 1e-3);
+});
