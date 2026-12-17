@@ -23,12 +23,12 @@ export function useRealtime() {
     setStatus((s) => (s === 'error' ? s : 'idle'));
   }, []);
 
-  const params = useRef({ semitones: 0, indexRate: undefined as number | undefined });
+  const params = useRef({ semitones: 0, indexRate: undefined as number | undefined, targetHz: 0 });
   /** 실시간 도중에 음높이·닮은 정도를 바꾸면 다음 조각부터 바로 반영됩니다 */
-  const setParams = useCallback((semitones: number, indexRate?: number) => { params.current = { semitones, indexRate }; }, []);
+  const setParams = useCallback((semitones: number, indexRate?: number, targetHz = 0) => { params.current = { semitones, indexRate, targetHz }; }, []);
 
-  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number) => {
-    params.current = { semitones, indexRate };
+  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, targetHz = 0) => {
+    params.current = { semitones, indexRate, targetHz };
     const pitchState = new PitchTracker();
     setError(null);
     setStatus('starting');

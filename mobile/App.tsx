@@ -81,7 +81,7 @@ export default function App() {
 
   const ready = modelState === 'ready' && !!engine;
   // 실시간 도중에 조절해도 바로 반영
-  useEffect(() => { realtime.setParams(semitones, indexRate); }, [realtime.setParams, semitones, indexRate]);
+  useEffect(() => { realtime.setParams(semitones, indexRate, myPitch); }, [realtime.setParams, semitones, indexRate, myPitch]);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -165,7 +165,12 @@ export default function App() {
           {source ? <Text style={styles.small}>🎧 {source.name}</Text> : null}
           <Button title={busy === 'convert' && progress !== null ? `변환 중… ${Math.round(progress * 100)}%` : '내 목소리로 변환'}
             disabled={!ready || !source} busy={busy === 'convert' && progress === null}
-            onPress={() => run('convert', async () => convertAndSave(await load16k(source!.uri), 'converted'))} />
+            onPress={() => run('convert', async () => {
+              const x = await load16k(source!.uri);
+              // 다른 사람 목소리여도 내 평소 높이로 맞춥니다 (내 녹음이면 거의 0반음)
+              const shift = pitchMatchSemitones(await medianPitch(engine!, x), myPitch);
+              await convertAndSave(x, 'converted', shift);
+            })} />
         </Card>
 
         {resultUri ? (
@@ -184,7 +189,7 @@ export default function App() {
           </Text>
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
-            : <Button title="실시간 변환 시작" disabled={!ready} onPress={() => realtime.start(engine!, semitones, indexRate)} />}
+            : <Button title="실시간 변환 시작" disabled={!ready} onPress={() => realtime.start(engine!, semitones, indexRate, myPitch)} />}
         </Card>
       </ScrollView>
     </SafeAreaView>

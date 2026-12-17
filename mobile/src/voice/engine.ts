@@ -39,6 +39,16 @@ export class PitchTracker {
     }
     this.ref = this.ref ? 0.8 * this.ref + 0.2 * med : med;
   }
+
+  /** 지금까지 들은 말소리의 평소 높이 (Hz). 아직 모르면 0 */
+  get level() { return this.ref ? Math.pow(2, this.ref) : 0; }
+}
+
+/** 실시간: 누가 말하든 평소 높이를 targetHz로 옮깁니다 */
+export function shiftToTarget(f0: Float32Array, levelHz: number, targetHz: number) {
+  if (!(levelHz > 0) || !(targetHz > 0)) return;
+  const k = Math.max(0.5, Math.min(2, targetHz / levelHz));
+  for (let i = 0; i < f0.length; i++) f0[i] *= k;
 }
 
 export type ConvertOptions = {
@@ -49,6 +59,8 @@ export type ConvertOptions = {
   indexRate?: number;
   /** 실시간: 조각 사이 음높이 이어 주기 */
   pitchTracker?: PitchTracker;
+  /** 실시간: 말하는 사람의 평소 높이를 이 높이(Hz, 내 목소리)로 자동으로 옮기기 */
+  targetHz?: number;
 };
 
 export class VoiceEngine {
@@ -115,7 +127,10 @@ export class VoiceEngine {
     const t = t50 * 2;
     const f0 = await this.pitch(wav16k, t, opts.semitones ?? 0);
     const tail = Math.min(t, opts.tailFrames ?? t);
-    opts.pitchTracker?.fix(f0, t - tail);
+    if (opts.pitchTracker) {
+      opts.pitchTracker.fix(f0, t - tail);
+      if (opts.targetHz) shiftToTarget(f0, opts.pitchTracker.level, opts.targetHz);
+    }
     // voice.onnx는 뒤쪽 rate 비율만 만듭니다: head = floor(t * (1 - rate))
     const rate = Math.min(1, (tail + 0.5) / t);
     const out = await this.voice.run({

@@ -75,3 +75,12 @@ test('TTS 높이 맞추기: 312Hz TTS → 245Hz 내 목소리면 −4반음', as
   assert.equal(pitchMatchSemitones(0, 245), 0);
   assert.equal(pitchMatchSemitones(100, 1000), 12);
 });
+
+test('실시간 자동 높이: 평소 높이를 내 목소리 높이로 옮깁니다', async () => {
+  const { PitchTracker, shiftToTarget } = await import('../src/voice/engine');
+  const pt = new PitchTracker();
+  const f = new Float32Array(20).fill(120);
+  pt.fix(f);
+  shiftToTarget(f, pt.level, 240);
+  assert.ok(Math.abs(f[0] - 240) < 1e-2);
+});

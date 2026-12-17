@@ -28,7 +28,8 @@ jobs:
 
   apk:
     needs: test
-    if: github.event_name != 'pull_request'
+    # APK는 하린님이 만들어 달라고 할 때만 만듭니다 (Actions에서 수동 실행)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write
