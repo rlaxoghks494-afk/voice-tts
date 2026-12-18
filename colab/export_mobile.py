@@ -71,7 +71,8 @@ def collect_features(extracted: Path | None, wav_dir: Path | None) -> "np.ndarra
     model = load_embedding("contentvec").to(dev).eval().float()
     out = []
     files = sorted(p for p in wav_dir.rglob("*") if p.suffix.lower() in (".wav", ".flac", ".mp3", ".m4a", ".ogg"))
-    for f in files:
+    for k, f in enumerate(files, 1):
+        print(f"  특징 뽑는 중 {k}/{len(files)}: {f.name}", flush=True)
         wav, _ = librosa.load(str(f), sr=16000, mono=True)
         peak = np.quantile(np.abs(wav), 0.999) if len(wav) else 0
         if peak <= 0:
@@ -88,7 +89,10 @@ def collect_features(extracted: Path | None, wav_dir: Path | None) -> "np.ndarra
             frame_rms = np.sqrt((seg[: n * 320].reshape(n, 320) ** 2).mean(1))
             keep = frame_rms > max(1e-3, 0.05 * np.quantile(frame_rms, 0.95))
             out.append(feats[:n][keep])
-    print(f"  녹음 {len(files)}개에서 특징을 새로 뽑음")
+    del model
+    if dev == "cuda":
+        torch.cuda.empty_cache()
+    print(f"  녹음 {len(files)}개에서 특징을 새로 뽑음", flush=True)
     if not out:
         raise SystemExit("녹음에서 목소리를 찾지 못했어요.")
     return np.concatenate(out, 0).astype(np.float32)
@@ -107,6 +111,7 @@ def export_index(out: Path, feats: "np.ndarray", n_clusters: int = 10000) -> Pat
     if len(feats) > n_clusters:
         from sklearn.cluster import MiniBatchKMeans
 
+        print(f"  특징 {len(feats)}개를 묶는 중 (몇 분 걸려요)", flush=True)
         centers = MiniBatchKMeans(n_clusters=n_clusters, batch_size=256 * cpu_count(), compute_labels=False,
                                   init="random", random_state=0, n_init=1).fit(feats).cluster_centers_
     else:
@@ -167,8 +172,13 @@ def main() -> None:
     ap.add_argument("--extracted", type=Path, help="학습 때 뽑은 특징 폴더 (logs/<모델>/extracted)")
     ap.add_argument("--wav-dir", type=Path, help="특징 폴더가 없을 때 쓸 녹음 폴더")
     ap.add_argument("--no-index", action="store_true")
+    ap.add_argument("--only-index", action="store_true", help="index.onnx만 만들기 (나머지는 이미 있을 때)")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
+    if args.only_index:
+        export_index(args.out, collect_features(args.extracted, args.wav_dir))
+        print(f"✓ index.onnx: {(args.out / 'index.onnx').stat().st_size / 1e6:.1f} MB")
+        return
 
     meta = export_voice(args.pth, args.out)
     if meta["embedder"] not in ("contentvec", "None", None):

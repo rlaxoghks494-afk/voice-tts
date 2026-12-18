@@ -185,7 +185,27 @@ if not weights:
 print("사용할 모델:", weights[-1])
 %cd /content/Applio
 _ext = f"/content/Applio/logs/{model_name}/extracted"
-!{PY} /content/export_mobile.py --pth {shlex.quote(weights[-1])} --out {shlex.quote(str(MODEL_OUT))} --extracted {shlex.quote(_ext)} --wav-dir {shlex.quote(str(WAV_DIR))}
+# 1) 목소리·말 분석 파일 먼저 (인덱스 만들다 멈춰도 이건 남도록)
+!{PY} -u /content/export_mobile.py --pth {shlex.quote(weights[-1])} --out {shlex.quote(str(MODEL_OUT))} --no-index
+# 2) 닮은 정도를 높이는 index.onnx (따로 실행)
+!{PY} -u /content/export_mobile.py --pth {shlex.quote(weights[-1])} --out {shlex.quote(str(MODEL_OUT))} --extracted {shlex.quote(_ext)} --wav-dir {shlex.quote(str(WAV_DIR))} --only-index
+print("\n끝! 드라이브 voice-tts/model 의 voice.onnx, contentvec.onnx, index.onnx 를 앱에서 불러오세요.")
+""", title=True),
+    code("""
+# @title 4-1. (4번이 index.onnx를 만들다 멈췄을 때) index.onnx만 다시 만들기 — 1, 2번 다음 이 칸
+import glob, shlex
+if "ROOT" not in globals():
+    raise SystemExit("먼저 1번 칸(구글 드라이브 연결)부터 실행해 주세요.")
+if "model_name" not in globals():
+    _dirs = sorted((d for d in (ROOT / "train_backup").glob("*") if d.is_dir()), key=os.path.getmtime)
+    model_name = _dirs[-1].name if _dirs else "my_voice"
+print("모델 이름:", model_name)
+PY = "/content/Applio/.venv/bin/python"
+weights = sorted(glob.glob(str(ROOT / "train_backup" / model_name / f"{model_name}_*e_*s.pth")), key=os.path.getmtime)
+if not weights:
+    raise SystemExit("학습 결과를 찾지 못했어요.")
+%cd /content/Applio
+!{PY} -u /content/export_mobile.py --pth {shlex.quote(weights[-1])} --out {shlex.quote(str(MODEL_OUT))} --extracted /nonexistent --wav-dir {shlex.quote(str(WAV_DIR))} --only-index
 """, title=True),
     code("""
 # @title 5. 폰과 같은 방식으로 미리 들어보기
