@@ -2,7 +2,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 'react-native-audio-api';
 
-import { resample, SR_16K } from './dsp';
+import { resample, rms, SR_16K } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
 import { EqMatcher, type VoiceProfile } from './timbre';
 import { StreamProcessor } from './stream';
@@ -27,12 +27,12 @@ export function useRealtime() {
     setStatus((s) => (s === 'error' ? s : 'idle'));
   }, []);
 
-  const params = useRef({ semitones: 0, indexRate: undefined as number | undefined, profile: null as VoiceProfile | null });
+  const params = useRef({ semitones: 0, indexRate: undefined as number | undefined, profile: null as VoiceProfile | null, speakerMode: false });
   /** 실시간 도중에 음높이·닮은 정도를 바꾸면 다음 조각부터 바로 반영됩니다 */
-  const setParams = useCallback((semitones: number, indexRate?: number, profile: VoiceProfile | null = null) => { params.current = { semitones, indexRate, profile }; }, []);
+  const setParams = useCallback((semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false) => { params.current = { semitones, indexRate, profile, speakerMode }; }, []);
 
-  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null) => {
-    params.current = { semitones, indexRate, profile };
+  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false) => {
+    params.current = { semitones, indexRate, profile, speakerMode };
     const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
     const pitchState = new PitchTracker();
     setError(null);
@@ -58,6 +58,7 @@ export function useRealtime() {
     });
     let primed = false;
     let queuedUntil = 0; // 재생 대기열이 끝나는 시각 (초)
+    let voicedUntil = 0; // 변환된 말소리가 스피커에서 끝나는 시각 (초)
     const play = (blocks: Float32Array[]) => {
       for (let b of blocks) {
         if (!b.length) continue;
@@ -71,6 +72,8 @@ export function useRealtime() {
           queuedUntil = now + 0.3;
         }
         queuedUntil += b.length / engine.sr;
+        // 스피커 모드: 소리가 실제로 나오는 동안은 마이크를 무시 (스피커 소리가 다시 들어가 울리지 않게)
+        if (rms(b) > 0.01) voicedUntil = queuedUntil;
         if (eq) { eq.observe(b); b = eq.process(b); }
         const buf = ctx.createBuffer(1, b.length, engine.sr);
         buf.copyToChannel(b as Float32Array<ArrayBuffer>, 0);
@@ -84,7 +87,9 @@ export function useRealtime() {
     const recorder = new AudioRecorder();
     recorder.onAudioReady({ sampleRate: SR_16K, bufferLength: 1600, channelCount: 1 }, ({ buffer }) => {
       const data = buffer.getChannelData(0);
-      const x = buffer.sampleRate === SR_16K ? Float32Array.from(data) : resample(data, buffer.sampleRate, SR_16K);
+      let x = buffer.sampleRate === SR_16K ? Float32Array.from(data) : resample(data, buffer.sampleRate, SR_16K);
+      // 스피커 모드: 내 목소리가 스피커로 나오는 중(+ 방 울림 0.3초)이면 이 마이크 소리는 무음으로
+      if (params.current.speakerMode && ctx.currentTime < voicedUntil + 0.3) x = new Float32Array(x.length);
       busy = busy.then(async () => {
         if (session.stopped) return;
         const t0 = Date.now();

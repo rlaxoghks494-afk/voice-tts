@@ -27,6 +27,7 @@ export default function App() {
   const [progress, setProgress] = useState<number | null>(null);
   const [semitones, setSemitones] = useState(0);
   const [indexRate, setIndexRate] = useState(DEFAULT_INDEX_RATE);
+  const [speakerMode, setSpeakerMode] = useState(false);
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
 
   const [source, setSource] = useState<AudioFile | null>(null);
@@ -80,7 +81,7 @@ export default function App() {
 
   const ready = modelState === 'ready' && !!engine;
   // 실시간 도중에 조절해도 바로 반영
-  useEffect(() => { realtime.setParams(semitones, indexRate, profile); }, [realtime.setParams, semitones, indexRate, profile]);
+  useEffect(() => { realtime.setParams(semitones, indexRate, profile, speakerMode); }, [realtime.setParams, semitones, indexRate, profile, speakerMode]);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -174,13 +175,18 @@ export default function App() {
           </Card>
         ) : null}
 
-        <Card title="3. 실시간 변환" hint="말하면 0.5~1초 뒤에 내 목소리로 나옵니다. 꼭 이어폰을 쓰세요. 일반 전화 통화 안으로는 넣을 수 없습니다(안드로이드 제한).">
+        <Card title="3. 실시간 변환" hint="말하면 0.5~1초 뒤에 내 목소리로 나옵니다. 이어폰을 쓰거나, 이어폰이 없으면 스피커 모드를 켜세요. 일반 전화 통화 안으로는 넣을 수 없습니다(안드로이드 제한).">
           <Text style={styles.small}>
             {realtime.status === 'live' ? `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (500ms보다 작아야 끊기지 않음)` : ''}` : realtime.status === 'starting' ? '시작하는 중…' : realtime.error ?? '대기 중'}
           </Text>
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
-            : <Button title="실시간 변환 시작" disabled={!ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile)} />}
+            : <Button title="실시간 변환 시작" disabled={!ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, speakerMode)} />}
+          <Button
+            title={speakerMode ? '스피커 모드 켜짐 (말하고 → 나오면 → 다시 말하기)' : '스피커 모드 꺼짐 (이어폰용)'}
+            kind={speakerMode ? undefined : 'secondary'}
+            onPress={() => setSpeakerMode((v) => !v)}
+          />
         </Card>
       </ScrollView>
     </SafeAreaView>
