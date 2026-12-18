@@ -125,3 +125,15 @@ test('실시간: 짧은 조각으로도 억양 폭을 제대로 재서, 내가 �
   }
   assert.ok(maxErr < 1.5, `반음 오차 ${maxErr.toFixed(2)}`);
 });
+
+test('목소리 밝기: 0이면 그대로, +6이면 높은 소리만 커짐', async () => {
+  const { Brightness } = await import('../src/voice/timbre');
+  const sr = 40000;
+  const sine = (f: number) => Float32Array.from({ length: sr }, (_, i) => Math.sin((2 * Math.PI * f * i) / sr));
+  const level = (x: Float32Array) => Math.sqrt(x.subarray(sr / 2).reduce((a, v) => a + v * v, 0) / (sr / 2));
+  const lo = sine(200), hi = sine(6000);
+  assert.ok(Math.abs(level(new Brightness(sr).process(lo, 0)) - level(lo)) < 1e-6);
+  assert.ok(level(new Brightness(sr).process(lo, 6)) / level(lo) < 1.1);
+  assert.ok(level(new Brightness(sr).process(hi, 6)) / level(hi) > 1.7);
+  assert.ok(level(new Brightness(sr).process(hi, -6)) / level(hi) < 0.6);
+});

@@ -9,6 +9,7 @@ import { installSelftestModels, runSelftest, SELFTEST } from './src/selftest';
 import { Button, Card, colors, styles } from './src/ui';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
+import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
 import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, MODEL_FILES } from './src/voice/model';
 import { convertToFile, measureProfile } from './src/voice/pipeline';
 import { useRealtime } from './src/voice/useRealtime';
@@ -28,6 +29,8 @@ export default function App() {
   const [semitones, setSemitones] = useState(0);
   const [indexRate, setIndexRate] = useState(DEFAULT_INDEX_RATE);
   const [speakerMode, setSpeakerMode] = useState(false);
+  const [tone, setTone] = useState<Tone>(DEFAULT_TONE);
+  const [ttsRate, setTtsRate] = useState(1);
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
 
   const [source, setSource] = useState<AudioFile | null>(null);
@@ -74,14 +77,14 @@ export default function App() {
   const convertAndSave = useCallback(async (wav16k: Float32Array, prefix: string) => {
     if (!engine) return;
     const t0 = Date.now();
-    const r = await convertToFile(engine, wav16k, semitones, prefix, setProgress, indexRate, profile);
+    const r = await convertToFile(engine, wav16k, semitones, prefix, setProgress, indexRate, profile, tone);
     setResultUri(r.uri);
     console.log(`변환 ${(wav16k.length / SR_16K).toFixed(1)}초 → ${((Date.now() - t0) / 1000).toFixed(1)}초 걸림`);
   }, [engine, semitones, indexRate, profile]);
 
   const ready = modelState === 'ready' && !!engine;
   // 실시간 도중에 조절해도 바로 반영
-  useEffect(() => { realtime.setParams(semitones, indexRate, profile, speakerMode); }, [realtime.setParams, semitones, indexRate, profile, speakerMode]);
+  useEffect(() => { realtime.setParams(semitones, indexRate, profile, speakerMode, tone); }, [realtime.setParams, semitones, indexRate, profile, speakerMode, tone]);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -121,6 +124,16 @@ export default function App() {
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setSemitones((s) => Math.max(-12, s - 1))} /></View>
             <View style={{ width: 56 }}><Button title="+" kind="secondary" onPress={() => setSemitones((s) => Math.min(12, s + 1))} /></View>
           </View>
+          <View style={[styles.row, { alignItems: 'center' }]}>
+            <Text style={[styles.small, { flex: 1 }]}>억양 크기: {Math.round(tone.expression * 100)}%{'\n'}(낮추면 차분하고 밋밋하게, 높이면 오르내림이 크게)</Text>
+            <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setTone((t) => ({ ...t, expression: Math.max(0.5, Math.round((t.expression - 0.1) * 10) / 10) }))} /></View>
+            <View style={{ width: 56 }}><Button title="+" kind="secondary" onPress={() => setTone((t) => ({ ...t, expression: Math.min(1.5, Math.round((t.expression + 0.1) * 10) / 10) }))} /></View>
+          </View>
+          <View style={[styles.row, { alignItems: 'center' }]}>
+            <Text style={[styles.small, { flex: 1 }]}>목소리 밝기: {tone.brightness > 0 ? `+${tone.brightness}` : tone.brightness}{'\n'}(낮추면 굵고 따뜻하게, 높이면 맑고 또렷하게)</Text>
+            <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setTone((t) => ({ ...t, brightness: Math.max(-6, t.brightness - 1) }))} /></View>
+            <View style={{ width: 56 }}><Button title="+" kind="secondary" onPress={() => setTone((t) => ({ ...t, brightness: Math.min(6, t.brightness + 1) }))} /></View>
+          </View>
           {ready && (engine!.hasIndex ? (
             <View style={[styles.row, { alignItems: 'center' }]}>
               <Text style={[styles.small, { flex: 1 }]}>닮은 정도(인덱스): {Math.round(indexRate * 100)}%{'\n'}(높일수록 내 녹음에 가깝게, 너무 높으면 발음이 뭉개질 수 있어요)</Text>
@@ -134,10 +147,15 @@ export default function App() {
 
         <Card title="1. 글자를 내 목소리로 (TTS)" hint="폰에 들어 있는 한국어 TTS로 먼저 읽은 뒤, 그 소리를 내 목소리로 바꿉니다.">
           <TextInput style={[styles.input, { minHeight: 90, textAlignVertical: 'top' }]} multiline value={text} onChangeText={setText} />
+          <View style={[styles.row, { alignItems: 'center' }]}>
+            <Text style={[styles.small, { flex: 1 }]}>읽는 빠르기: {ttsRate.toFixed(1)}배</Text>
+            <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setTtsRate((r) => Math.max(0.5, Math.round((r - 0.1) * 10) / 10))} /></View>
+            <View style={{ width: 56 }}><Button title="+" kind="secondary" onPress={() => setTtsRate((r) => Math.min(2, Math.round((r + 0.1) * 10) / 10))} /></View>
+          </View>
           <Button title="내 목소리로 읽기" disabled={!ready || !text.trim() || Platform.OS !== 'android'} busy={busy === 'tts'}
             onPress={() => run('tts', async () => {
               const { synthesizeToFile } = require('./modules/phone-tts') as typeof import('./modules/phone-tts');
-              const wavUri = await synthesizeToFile(text.trim());
+              const wavUri = await synthesizeToFile(text.trim(), { rate: ttsRate });
               await convertAndSave(await load16k(wavUri), 'tts');
             })} />
           <Text style={styles.small}>{profile ? `내 목소리(높이 ${profile.pitchHz}Hz, 억양 폭, 음색)에 맞춰 읽어요.` : '아래 2번에서 "녹음하기"로 10초쯤 말해 두면, 누가 말하든 내 높이·억양·음색에 자동으로 맞춰요.'}</Text>
@@ -181,7 +199,7 @@ export default function App() {
           </Text>
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
-            : <Button title="실시간 변환 시작" disabled={!ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, speakerMode)} />}
+            : <Button title="실시간 변환 시작" disabled={!ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, speakerMode, tone)} />}
           <Button
             title={speakerMode ? '스피커 모드 켜짐 (말하고 → 나오면 → 다시 말하기)' : '스피커 모드 꺼짐 (이어폰용)'}
             kind={speakerMode ? undefined : 'secondary'}

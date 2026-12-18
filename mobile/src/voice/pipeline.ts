@@ -4,7 +4,7 @@ import { File, Paths } from 'expo-file-system';
 import { normalize } from './dsp';
 import type { VoiceEngine } from './engine';
 import { convertLong } from './stream';
-import { bandPower, EqMatcher, pitchStats, type VoiceProfile } from './timbre';
+import { bandPower, Brightness, DEFAULT_TONE, EqMatcher, pitchStats, type Tone, type VoiceProfile } from './timbre';
 import { encodeWav } from './wav';
 
 export function rms(x: Float32Array): number {
@@ -47,6 +47,7 @@ export async function measureProfile(engine: VoiceEngine, wav16k: Float32Array, 
 export async function convertToFile(
   engine: VoiceEngine, wav16kIn: Float32Array, semitones: number, prefix: string,
   onProgress: (p: number) => void = () => {}, indexRate?: number, profile: VoiceProfile | null = null,
+  tone: Tone = DEFAULT_TONE,
 ): Promise<{ uri: string; rms: number; samples: number }> {
   if (rms(wav16kIn) < 1e-4) throw new Error('입력 소리가 비어 있어요 (무음).');
   const wav16k = normalizeInput(wav16kIn);
@@ -57,12 +58,13 @@ export async function convertToFile(
     if (st.n >= 20) source = st;
   }
   const target = profile && source ? profile : undefined;
-  let y = sanitize(await convertLong((w, t) => engine.convert(w, { semitones, indexRate, tailFrames: t, source, target }), engine.outHop, wav16k, onProgress));
+  let y = sanitize(await convertLong((w, t) => engine.convert(w, { semitones, indexRate, tailFrames: t, source, target, expression: tone.expression }), engine.outHop, wav16k, onProgress));
   if (profile?.bands?.length) {
     const eq = new EqMatcher(profile.bands, engine.sr);
     eq.observe(y);
     y = sanitize(eq.process(y));
   }
+  if (tone.brightness) y = sanitize(new Brightness(engine.sr).process(y, tone.brightness));
   const level = rms(y);
   if (level < 1e-4) throw new Error('변환 결과가 무음으로 나왔어요. 모델 파일을 다시 확인해 주세요.');
   const file = new File(Paths.document, `${prefix}-${Date.now()}.wav`);

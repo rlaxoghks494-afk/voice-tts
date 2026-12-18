@@ -4,7 +4,7 @@ import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 're
 
 import { resample, rms, SR_16K } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
-import { EqMatcher, type VoiceProfile } from './timbre';
+import { Brightness, DEFAULT_TONE, EqMatcher, type Tone, type VoiceProfile } from './timbre';
 import { StreamProcessor } from './stream';
 
 export type RealtimeStatus = 'idle' | 'starting' | 'live' | 'error';
@@ -27,12 +27,13 @@ export function useRealtime() {
     setStatus((s) => (s === 'error' ? s : 'idle'));
   }, []);
 
-  const params = useRef({ semitones: 0, indexRate: undefined as number | undefined, profile: null as VoiceProfile | null, speakerMode: false });
+  const params = useRef({ semitones: 0, indexRate: undefined as number | undefined, profile: null as VoiceProfile | null, speakerMode: false, tone: DEFAULT_TONE as Tone });
   /** 실시간 도중에 음높이·닮은 정도를 바꾸면 다음 조각부터 바로 반영됩니다 */
-  const setParams = useCallback((semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false) => { params.current = { semitones, indexRate, profile, speakerMode }; }, []);
+  const setParams = useCallback((semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false, tone: Tone = DEFAULT_TONE) => { params.current = { semitones, indexRate, profile, speakerMode, tone }; }, []);
 
-  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false) => {
-    params.current = { semitones, indexRate, profile, speakerMode };
+  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false, tone: Tone = DEFAULT_TONE) => {
+    params.current = { semitones, indexRate, profile, speakerMode, tone };
+    const bright = new Brightness(engine.sr);
     const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
     const pitchState = new PitchTracker();
     setError(null);
@@ -50,7 +51,7 @@ export function useRealtime() {
     queue.connect(ctx.destination);
     queue.start();
 
-    const proc = new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState }), engine.outHop, {
+    const proc = new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, expression: params.current.tone.expression }), engine.outHop, {
       blockFrames: BLOCK_FRAMES,
       // 앞쪽 문맥 0.5초. 1.2초일 때는 0.4초 소리마다 1.6초를 계산해야 해서 폰이 못 따라가 끊겼습니다.
       // 음높이 흔들림은 PitchTracker가 따로 잡아 줍니다.
@@ -75,6 +76,7 @@ export function useRealtime() {
         // 스피커 모드: 소리가 실제로 나오는 동안은 마이크를 무시 (스피커 소리가 다시 들어가 울리지 않게)
         if (rms(b) > 0.01) voicedUntil = queuedUntil;
         if (eq) { eq.observe(b); b = eq.process(b); }
+        b = bright.process(b, params.current.tone.brightness);
         const buf = ctx.createBuffer(1, b.length, engine.sr);
         buf.copyToChannel(b as Float32Array<ArrayBuffer>, 0);
         queue.enqueueBuffer(buf);

@@ -178,3 +178,26 @@ export class EqMatcher {
     return out;
   }
 }
+
+/** 목소리 밝기: 약 1.5kHz 위 소리를 dB만큼 올리거나 내립니다 (실시간 조각에도 이어서 씀) */
+export class Brightness {
+  private lp = 0;
+  private a: number;
+  constructor(sr: number, cutoff = 1500) {
+    this.a = 1 - Math.exp((-2 * Math.PI * cutoff) / sr);
+  }
+  process(x: Float32Array, db: number): Float32Array {
+    const g = Math.pow(10, db / 20) - 1;
+    const y = new Float32Array(x.length);
+    let lp = this.lp;
+    for (let i = 0; i < x.length; i++) {
+      lp += this.a * (x[i] - lp);
+      y[i] = x[i] + g * (x[i] - lp);
+    }
+    this.lp = lp;
+    return y;
+  }
+}
+
+export type Tone = { expression: number; brightness: number };
+export const DEFAULT_TONE: Tone = { expression: 1, brightness: 0 };

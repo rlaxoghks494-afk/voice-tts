@@ -79,6 +79,8 @@ export type ConvertOptions = {
   target?: { mu: number; sd: number };
   /** 파일 전체에서 잰 말하는 사람의 높이·억양 폭 (없으면 pitchTracker 값을 씀) */
   source?: { mu: number; sd: number };
+  /** 억양 크기 배율 (1 = 그대로, 0.5 = 밋밋하게, 1.5 = 크게) */
+  expression?: number;
 };
 
 export class VoiceEngine {
@@ -148,6 +150,12 @@ export class VoiceEngine {
     opts.pitchTracker?.fix(f0, t - tail);
     const src = opts.source ?? (opts.pitchTracker?.mu ? { mu: opts.pitchTracker.mu, sd: opts.pitchTracker.sd } : null);
     if (opts.target && src) mapPitch(f0, src, opts.target);
+    const ex = opts.expression ?? 1;
+    if (ex !== 1) {
+      // 억양 크기: 평소 높이를 중심으로 오르내림을 키우거나 줄입니다
+      const center = opts.target && src ? opts.target.mu : src?.mu ?? pitchStats(f0).mu;
+      if (center) for (let i = 0; i < f0.length; i++) if (f0[i] > 0) f0[i] = Math.pow(2, center + (Math.log2(f0[i]) - center) * ex);
+    }
     if (opts.semitones) {
       const k = Math.pow(2, opts.semitones / 12);
       for (let i = 0; i < f0.length; i++) f0[i] *= k;
