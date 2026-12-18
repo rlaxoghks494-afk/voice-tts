@@ -1,0 +1,139 @@
+// 가짜 ONNX 모델(test/make_fake_models.py)로 엔진 배선을 onnxruntime-node에서 검사
+import { mapPitch } from '../src/voice/timbre';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as path from 'node:path';
+import { InferenceSession, Tensor } from 'onnxruntime-node';
+
+import { VoiceEngine, PitchTracker } from '../src/voice/engine';
+import { StreamProcessor } from '../src/voice/stream';
+
+const dir = path.join(__dirname, 'fixtures');
+const tone = (n: number) => Float32Array.from({ length: n }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 220 * i) / 16000));
+
+async function engine() {
+  const open = (f: string) => InferenceSession.create(path.join(dir, f));
+  return new VoiceEngine(Tensor as any, await open('contentvec.onnx'), await open('swift.onnx'), await open('voice.onnx'), { name: 't', sr: 40000 });
+}
+
+test('1초 입력 → 40kHz 1초 출력, 음높이 전달', async () => {
+  const e = await engine();
+  const y = await e.convert(tone(16000));
+  assert.equal(y.length, 40000); // 50프레임 x2 = 100프레임 x 400
+  // 가짜 voice 모델은 nsff0/1000 을 그대로 내보냄 → 200Hz = 0.2 (앞뒤 끝 프레임 제외)
+  assert.ok(Math.abs(y[20000] - 0.2) < 1e-3, `got ${y[20000]}`);
+});
+
+test('반음 +12 = 음높이 2배', async () => {
+  const e = await engine();
+  const y = await e.convert(tone(16000), { semitones: 12 });
+  assert.ok(Math.abs(y[20000] - 0.4) < 1e-3);
+});
+
+test('tailFrames만큼만 생성', async () => {
+  const e = await engine();
+  const y = await e.convert(tone(16000), { tailFrames: 44 });
+  assert.equal(y.length, 44 * 400);
+});
+
+test('실시간 처리기와 함께: 길이 보존', async () => {
+  const e = await engine();
+  const proc = new StreamProcessor((w, t) => e.convert(w, { tailFrames: t }), e.outHop, { blockFrames: 40, contextFrames: 100 });
+  const x = tone(16000 * 3);
+  const out: Float32Array[] = [];
+  for (let i = 0; i < x.length; i += 1600) out.push(...(await proc.feed(x.subarray(i, i + 1600))));
+  out.push(...(await proc.flush()));
+  const n = out.reduce((s, b) => s + b.length, 0);
+  assert.equal(n, 3 * 40000);
+});
+
+test('index.onnx가 있으면 섞어서 변환합니다 (길이는 같음)', async () => {
+  const open = (f: string) => InferenceSession.create(path.join(dir, f));
+  const base = await engine();
+  const withIdx = new VoiceEngine(Tensor as any, await open('contentvec.onnx'), await open('swift.onnx'), await open('voice.onnx'), { name: 't', sr: 40000 }, await open('index.onnx'));
+  assert.ok(withIdx.hasIndex && !base.hasIndex);
+  const x = tone(16000);
+  const a = await base.convert(x);
+  const b = await withIdx.convert(x, { indexRate: 0.75 });
+  assert.equal(a.length, b.length);
+});
+
+test('실시간 음높이 이어 주기: 한 옥타브 떨어진 조각을 되돌립니다', async () => {
+  const { PitchTracker } = await import('../src/voice/engine');
+  const pt = new PitchTracker();
+  pt.fix(new Float32Array(20).fill(200));
+  const low = new Float32Array(20).fill(100);
+  pt.fix(low);
+  assert.ok(Math.abs(low[0] - 200) < 1e-3);
+  const ok = new Float32Array(20).fill(210);
+  pt.fix(ok);
+  assert.ok(Math.abs(ok[0] - 210) < 1e-3);
+});
+
+test('TTS 높이 맞추기: 312Hz TTS → 245Hz 내 목소리면 −4반음', async () => {
+  const { pitchMatchSemitones } = await import('../src/voice/pitchmatch');
+  assert.equal(pitchMatchSemitones(312, 245), -4);
+  assert.equal(pitchMatchSemitones(0, 245), 0);
+  assert.equal(pitchMatchSemitones(100, 1000), 12);
+});
+
+test('높이·억양 폭 맞추기: 120Hz 남자 목소리를 245Hz로', async () => {
+  const { mapPitch, pitchStats } = await import('../src/voice/timbre');
+  const f = Float32Array.from({ length: 50 }, (_, i) => 120 * Math.pow(2, 0.1 * Math.sin(i / 3)));
+  const to = { mu: Math.log2(245), sd: 0.1 };
+  mapPitch(f, pitchStats(f), to);
+  const st = pitchStats(f);
+  assert.ok(Math.abs(Math.pow(2, st.mu) - 245) < 2);
+  assert.ok(Math.abs(st.sd - 0.1) < 0.01);
+});
+
+test('음색 맞추기: 고음이 약한 소리를 고음이 강한 목표에 맞추면 고음이 커집니다', async () => {
+  const { bandPower, EqMatcher } = await import('../src/voice/timbre');
+  const sr = 40000;
+  const noise = (n: number, seed: number) => { let s = seed; return Float32Array.from({ length: n }, () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648 - 0.5)); };
+  // 저역 통과(1차)로 고음을 줄인 소리
+  const x = noise(sr, 1); for (let i = 1; i < x.length; i++) x[i] = 0.9 * x[i - 1] + 0.1 * x[i];
+  const target = bandPower(noise(16000, 2), 16000).bands; // 평탄한 음색
+  const eq = new EqMatcher(target, sr);
+  eq.observe(x);
+  const y = eq.process(x);
+  const before = bandPower(x, sr).bands, after = bandPower(y, sr).bands;
+  const tilt = (b: Float64Array) => Math.log10(b[22] / b[4]);
+  assert.ok(tilt(after) > tilt(before) + 0.3, `${tilt(before)} -> ${tilt(after)}`);
+});
+
+test('WAV 직접 읽기: 만든 WAV를 다시 읽으면 같은 소리', async () => {
+  const { encodeWav, decodeWav } = await import('../src/voice/wav');
+  const x = tone(1600);
+  const w = decodeWav(encodeWav(x, 40000))!;
+  assert.equal(w.sr, 40000);
+  assert.equal(w.data.length, x.length);
+  assert.ok(Math.abs(w.data[100] - x[100]) < 1e-3);
+});
+
+test('실시간: 짧은 조각으로도 억양 폭을 제대로 재서, 내가 말하면 억양이 그대로', () => {
+  const tr = new PitchTracker();
+  const target = { mu: Math.log2(245), sd: 0.15 };
+  let maxErr = 0;
+  for (let c = 0; c < 60; c++) {
+    // 0.4초 조각, 천천히 오르내리는 억양 (sd ≈ 0.15 옥타브)
+    const f0 = Float32Array.from({ length: 40 }, (_, i) => 245 * Math.pow(2, 0.21 * Math.sin((c * 40 + i) / 60)));
+    const orig = Float32Array.from(f0);
+    tr.fix(f0, 0);
+    mapPitch(f0, { mu: tr.mu, sd: tr.sd }, target);
+    if (c >= 10) for (let i = 0; i < 40; i++) maxErr = Math.max(maxErr, Math.abs(12 * Math.log2(f0[i] / orig[i])));
+  }
+  assert.ok(maxErr < 1.5, `반음 오차 ${maxErr.toFixed(2)}`);
+});
+
+test('목소리 밝기: 0이면 그대로, +6이면 높은 소리만 커짐', async () => {
+  const { Brightness } = await import('../src/voice/timbre');
+  const sr = 40000;
+  const sine = (f: number) => Float32Array.from({ length: sr }, (_, i) => Math.sin((2 * Math.PI * f * i) / sr));
+  const level = (x: Float32Array) => Math.sqrt(x.subarray(sr / 2).reduce((a, v) => a + v * v, 0) / (sr / 2));
+  const lo = sine(200), hi = sine(6000);
+  assert.ok(Math.abs(level(new Brightness(sr).process(lo, 0)) - level(lo)) < 1e-6);
+  assert.ok(level(new Brightness(sr).process(lo, 6)) / level(lo) < 1.1);
+  assert.ok(level(new Brightness(sr).process(hi, 6)) / level(hi) > 1.7);
+  assert.ok(level(new Brightness(sr).process(hi, -6)) / level(hi) < 0.6);
+});

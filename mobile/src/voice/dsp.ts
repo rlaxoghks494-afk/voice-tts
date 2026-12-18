@@ -1,0 +1,192 @@
+// 소리 계산 도우미. colab/rvc_onnx.py 와 똑같은 계산을 합니다.
+
+export const SR_16K = 16000;
+export const FRAME_HOP = 160; // RVC 프레임 간격: 16kHz에서 10ms
+export const SWIFT_HOP = 256; // SWIFT 음높이 프레임 간격: 16ms
+export const F0_MIN = 50;
+export const F0_MAX = 1100;
+const F0_MEL_MIN = 1127 * Math.log(1 + F0_MIN / 700);
+const F0_MEL_MAX = 1127 * Math.log(1 + F0_MAX / 700);
+export const VOICED_THRESHOLD = 0.5;
+
+/** Hz 음높이 → RVC 1~255 단계 (int64 텐서용 BigInt64Array) */
+export function f0ToCoarse(f0: Float32Array): BigInt64Array {
+  const out = new BigInt64Array(f0.length);
+  for (let i = 0; i < f0.length; i++) {
+    let mel = 1127 * Math.log(1 + f0[i] / 700);
+    if (mel > 0) mel = ((mel - F0_MEL_MIN) * 254) / (F0_MEL_MAX - F0_MEL_MIN) + 1;
+    mel = Math.min(255, Math.max(1, mel));
+    out[i] = BigInt(roundHalfEven(mel));
+  }
+  return out;
+}
+
+// numpy.rint 와 같은 반올림 (0.5는 짝수 쪽으로)
+function roundHalfEven(x: number): number {
+  const r = Math.round(x);
+  return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
+}
+
+/** np.interp 와 같은 1차 보간 (xs는 오름차순) */
+export function interp(x: number, xs: ArrayLike<number>, ys: ArrayLike<number>, left: number, right: number): number {
+  const n = xs.length;
+  if (n === 0) return left;
+  if (x < xs[0]) return left;
+  if (x > xs[n - 1]) return right;
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid] <= x) lo = mid; else hi = mid;
+  }
+  if (xs[hi] === xs[lo]) return ys[hi];
+  const t = (x - xs[lo]) / (xs[hi] - xs[lo]);
+  return ys[lo] + (ys[hi] - ys[lo]) * t;
+}
+
+/** 16ms 간격 SWIFT 음높이를 10ms 간격 nFrames개로 맞춥니다. 무성음은 0. */
+const cents = (x: number) => Math.abs(1200 * Math.log2(x));
+
+/** SWIFT가 가끔 한 옥타브(또는 1/3) 낮게 잡는 구간을 바로잡습니다. Applio Swift.py, colab/rvc_onnx.py와 같은 규칙. */
+export function repairSubharmonics(pitchIn: ArrayLike<number>, confIn: ArrayLike<number>, framePeriod = SWIFT_HOP / SR_16K): { pitch: Float64Array; confidence: Float64Array } {
+  const n = pitchIn.length;
+  const pitch = Float64Array.from(pitchIn as ArrayLike<number>);
+  const confidence = Float64Array.from(confIn as ArrayLike<number>);
+  const corrected = Float64Array.from(pitch);
+  const repaired = new Uint8Array(n);
+  const ok = (v: number) => Number.isFinite(v) && v > 0;
+  let i = 1;
+  while (i < n - 1) {
+    const a = pitch[i - 1], b = pitch[i];
+    if (!ok(a) || !ok(b) || confidence[i - 1] < 0.5 || !(confidence[i] >= 0.3 && confidence[i] < 0.95)) { i++; continue; }
+    const ratio = a / b;
+    const factor = Math.abs(Math.log2(ratio / 2)) <= Math.abs(Math.log2(ratio / 3)) ? 2 : 3;
+    if (cents(ratio / factor) > 100) { i++; continue; }
+    let j = i;
+    while (j < n && (j - i) * framePeriod < 1.0) {
+      if (!ok(pitch[j]) || !(confidence[j] >= 0.3 && confidence[j] < 0.95)) break;
+      const prev = j === i ? pitch[i - 1] : pitch[j - 1] * factor;
+      if (cents((pitch[j] * factor) / prev) > 100) break;
+      j++;
+    }
+    if (j > i && j < n && ok(pitch[j]) && confidence[j] >= 0.5) {
+      const ret = cents(pitch[j] / (pitch[j - 1] * factor));
+      const anc = cents(pitch[j] / pitch[i - 1]);
+      if (ret <= 100 && anc <= 150) {
+        for (let k = i; k < j; k++) { corrected[k] *= factor; repaired[k] = 1; }
+        i = j + 1;
+        continue;
+      }
+    }
+    i++;
+  }
+  for (let k = 0; k < n; k++) {
+    if (repaired[k] && corrected[k] >= F0_MIN && corrected[k] <= F0_MAX) {
+      pitch[k] = corrected[k];
+      confidence[k] = Math.max(confidence[k], VOICED_THRESHOLD);
+    }
+  }
+  return { pitch, confidence };
+}
+
+export function alignF0(pitch: ArrayLike<number>, confidence: ArrayLike<number>, nFrames: number, threshold = VOICED_THRESHOLD): Float32Array {
+  const out = new Float32Array(Math.max(0, nFrames));
+  const srcT: number[] = [];
+  const conf: number[] = [];
+  const vT: number[] = [];
+  const vLog: number[] = [];
+  for (let i = 0; i < pitch.length; i++) {
+    const t = (i * SWIFT_HOP) / SR_16K;
+    srcT.push(t);
+    conf.push(confidence[i]);
+    const p = pitch[i];
+    if (confidence[i] >= threshold && Number.isFinite(p) && p > 0) {
+      vT.push(t);
+      vLog.push(Math.log2(p));
+    }
+  }
+  if (vT.length === 0) return out;
+  for (let i = 0; i < out.length; i++) {
+    const t = (i * FRAME_HOP) / SR_16K;
+    const c = interp(t, srcT, conf, 0, 0);
+    out[i] = c < threshold ? 0 : Math.pow(2, interp(t, vT, vLog, vLog[0], vLog[vLog.length - 1]));
+  }
+  return out;
+}
+
+/** [T, C] 특징을 시간축 2배로 (50fps → 100fps) */
+export function repeatFrames(feats: Float32Array, t: number, c: number): Float32Array {
+  const out = new Float32Array(t * 2 * c);
+  for (let i = 0; i < t; i++) {
+    const row = feats.subarray(i * c, (i + 1) * c);
+    out.set(row, 2 * i * c);
+    out.set(row, (2 * i + 1) * c);
+  }
+  return out;
+}
+
+/** 샘플레이트 변환. 낮출 때는 먼저 저역 통과 필터로 찢어지는 소리(에일리어싱)를 막습니다. */
+export function resample(x: Float32Array, from: number, to: number): Float32Array {
+  if (from === to) return x;
+  const src = to < from ? lowpass(x, (0.45 * to) / from) : x;
+  const n = Math.floor((x.length * to) / from);
+  const out = new Float32Array(n);
+  const step = from / to;
+  for (let i = 0; i < n; i++) {
+    const t = i * step;
+    const j = Math.floor(t);
+    const f = t - j;
+    const a = src[j] ?? 0;
+    const b = src[j + 1] ?? a;
+    out[i] = a + (b - a) * f;
+  }
+  return out;
+}
+
+// 윈도우드 싱크 FIR 저역 통과 (cutoff는 샘플레이트 대비 비율, 0~0.5)
+function lowpass(x: Float32Array, cutoff: number, taps = 63): Float32Array {
+  const h = new Float32Array(taps);
+  const m = (taps - 1) / 2;
+  let sum = 0;
+  for (let i = 0; i < taps; i++) {
+    const k = i - m;
+    const sinc = k === 0 ? 2 * cutoff : Math.sin(2 * Math.PI * cutoff * k) / (Math.PI * k);
+    const win = 0.54 - 0.46 * Math.cos((2 * Math.PI * i) / (taps - 1));
+    h[i] = sinc * win;
+    sum += h[i];
+  }
+  for (let i = 0; i < taps; i++) h[i] /= sum;
+  const out = new Float32Array(x.length);
+  for (let n = 0; n < x.length; n++) {
+    let acc = 0;
+    for (let i = 0; i < taps; i++) {
+      const j = n + i - m;
+      if (j >= 0 && j < x.length) acc += x[j] * h[i];
+    }
+    out[n] = acc;
+  }
+  return out;
+}
+
+export function rms(x: Float32Array): number {
+  let s = 0;
+  for (let i = 0; i < x.length; i++) s += x[i] * x[i];
+  return x.length ? Math.sqrt(s / x.length) : 0;
+}
+
+export function normalize(x: Float32Array, peak = 0.95): Float32Array {
+  let m = 0;
+  for (let i = 0; i < x.length; i++) if (Number.isFinite(x[i])) m = Math.max(m, Math.abs(x[i]));
+  if (m < 1e-6) return x;
+  const g = peak / m;
+  const out = new Float32Array(x.length);
+  for (let i = 0; i < x.length; i++) out[i] = x[i] * g;
+  return out;
+}
+
+export function concat(parts: Float32Array[]): Float32Array {
+  const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
