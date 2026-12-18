@@ -170,7 +170,12 @@ try:
 except NameError:
     pass
 import shlex
-model_name = globals().get("model_name", "my_voice")
+if "ROOT" not in globals():
+    raise SystemExit("먼저 1번 칸(구글 드라이브 연결)부터 실행해 주세요. Colab을 새로 열면 1 → 2번을 다시 해야 해요.")
+if "model_name" not in globals():  # 3번을 안 돌렸으면 드라이브에서 가장 최근에 학습한 모델을 씁니다
+    _dirs = sorted((d for d in (ROOT / "train_backup").glob("*") if d.is_dir()), key=os.path.getmtime)
+    model_name = _dirs[-1].name if _dirs else "my_voice"
+print("모델 이름:", model_name)
 PY = "/content/Applio/.venv/bin/python"
 weights = sorted(glob.glob(f"/content/Applio/logs/{model_name}/{model_name}_*e_*s.pth"), key=os.path.getmtime)
 if not weights:  # Colab을 새로 열었으면 드라이브에 저장해 둔 학습 결과를 씁니다
@@ -207,7 +212,12 @@ display(Audio("/content/preview.wav"))
 # @markdown 같은 녹음을 4가지 방식으로 바꿔 들려줍니다. 어느 것이 깨끗하고 어느 것부터 지지직거리는지 알려 주세요. (3~5분)
 import glob, subprocess
 from IPython.display import Audio, display
-model_name = globals().get("model_name", "my_voice")
+if "ROOT" not in globals():
+    raise SystemExit("먼저 1번 칸(구글 드라이브 연결)부터 실행해 주세요. Colab을 새로 열면 1 → 2번을 다시 해야 해요.")
+if "model_name" not in globals():  # 3번을 안 돌렸으면 드라이브에서 가장 최근에 학습한 모델을 씁니다
+    _dirs = sorted((d for d in (ROOT / "train_backup").glob("*") if d.is_dir()), key=os.path.getmtime)
+    model_name = _dirs[-1].name if _dirs else "my_voice"
+print("모델 이름:", model_name)
 weights = sorted(glob.glob(f"/content/Applio/logs/{model_name}/{model_name}_*e_*s.pth"), key=os.path.getmtime)
 if not weights:  # Colab을 새로 열었으면 드라이브에 저장해 둔 학습 결과를 씁니다
     weights = sorted(glob.glob(str(ROOT / "train_backup" / model_name / f"{model_name}_*e_*s.pth")), key=os.path.getmtime)
