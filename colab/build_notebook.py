@@ -82,6 +82,7 @@ if total < 60:
     code(f"""
 # @title 2. 학습 도구 설치 (5~10분)
 import subprocess, os
+from pathlib import Path
 os.chdir("/content")
 if not Path("/content/Applio").exists():
     !git clone -q https://github.com/IAHispano/Applio
