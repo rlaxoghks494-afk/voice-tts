@@ -190,7 +190,7 @@ _ext = f"/content/Applio/logs/{model_name}/extracted"
 !{PY} -u /content/export_mobile.py --pth {shlex.quote(weights[-1])} --out {shlex.quote(str(MODEL_OUT))} --no-index
 # 2) 닮은 정도를 높이는 index.onnx (따로 실행)
 !{PY} -u /content/export_mobile.py --pth {shlex.quote(weights[-1])} --out {shlex.quote(str(MODEL_OUT))} --extracted {shlex.quote(_ext)} --wav-dir {shlex.quote(str(WAV_DIR))} --only-index
-print("\n끝! 드라이브 voice-tts/model 의 voice.onnx, contentvec.onnx, index.onnx 를 앱에서 불러오세요.")
+print("\\n끝! 드라이브 voice-tts/model 의 voice.onnx, contentvec.onnx, index.onnx 를 앱에서 불러오세요.")
 """, title=True),
     code("""
 # @title 4-1. (4번이 index.onnx를 만들다 멈췄을 때) index.onnx만 다시 만들기 — 1, 2번 다음 이 칸
