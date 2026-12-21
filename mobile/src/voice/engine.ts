@@ -83,24 +83,9 @@ export type ConvertOptions = {
   expression?: number;
 };
 
-export class VoiceEngine {
-  /** 출력 1프레임(10ms)당 샘플 수 */
-  readonly outHop: number;
-
-  constructor(
-    private Tensor: TensorCtor,
-    private vec: SessionLike,
-    private f0: SessionLike,
-    private voice: SessionLike,
-    readonly meta: VoiceMeta,
-    private index: SessionLike | null = null,
-  ) {
-    this.outHop = meta.sr / 100;
-  }
-
-  get sr() { return this.meta.sr; }
-
-  get hasIndex() { return !!this.index; }
+/** 녹음 파일을 등록할 때는 음성 변환 모델 없이 음높이만 분석할 수 있습니다. */
+export class PitchReader {
+  constructor(protected Tensor: TensorCtor, private f0: SessionLike) {}
 
   async pitch(wav16k: Float32Array, nFrames: number, semitones = 0): Promise<Float32Array> {
     const T = this.Tensor;
@@ -126,6 +111,27 @@ export class VoiceEngine {
     }
     return f0;
   }
+}
+
+export class VoiceEngine extends PitchReader {
+  /** 출력 1프레임(10ms)당 샘플 수 */
+  readonly outHop: number;
+
+  constructor(
+    Tensor: TensorCtor,
+    private vec: SessionLike,
+    f0: SessionLike,
+    private voice: SessionLike,
+    readonly meta: VoiceMeta,
+    private index: SessionLike | null = null,
+  ) {
+    super(Tensor, f0);
+    this.outHop = meta.sr / 100;
+  }
+
+  get sr() { return this.meta.sr; }
+
+  get hasIndex() { return !!this.index; }
 
   /** 16kHz 모노 → 내 목소리 (this.sr). tailFrames를 주면 뒤쪽 그만큼만 돌려줍니다. */
   async convert(wav16k: Float32Array, opts: ConvertOptions = {}): Promise<Float32Array> {

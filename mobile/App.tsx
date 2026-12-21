@@ -1,5 +1,6 @@
 import { useAudioPlayer } from 'expo-audio';
 import * as DocumentPicker from 'expo-document-picker';
+import { Directory, File, Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
@@ -10,8 +11,9 @@ import { Button, Card, colors, styles } from './src/ui';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
-import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, MODEL_FILES } from './src/voice/model';
+import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, withPitchReader } from './src/voice/model';
 import { convertToFile, measureProfile } from './src/voice/pipeline';
+import { profileFromFile } from './src/voice/profile';
 import { useRealtime } from './src/voice/useRealtime';
 import { load16k } from './src/voice/load';
 
@@ -20,6 +22,19 @@ async function pickAudio(): Promise<AudioFile | null> {
   return res.canceled ? null : { uri: res.assets[0].uri, name: res.assets[0].name, mimeType: res.assets[0].mimeType };
 }
 
+// 선택한 원본은 그대로 두고 등록용 캐시 사본만 해제합니다.
+async function readRegistrationAudio(uri: string) {
+  try {
+    return await load16k(uri);
+  } catch {
+    throw new Error('녹음 파일을 읽지 못했어요. 재생할 수 있는 음성 파일인지 확인해 주세요.');
+  } finally {
+    try {
+      const copy = new File(uri);
+      if (copy.uri.startsWith(new Directory(Paths.cache, 'DocumentPicker').uri.replace(/\/?$/, '/')) && copy.exists) copy.delete();
+    } catch { /* 캐시 정리가 등록을 막지 않게 합니다. */ }
+  }
+}
 
 export default function App() {
   const [engine, setEngine] = useState<VoiceEngine | null>(null);
@@ -33,11 +48,13 @@ export default function App() {
   const [ttsRate, setTtsRate] = useState(1);
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
 
+  const [recording, setRecording] = useState(false);
   const [source, setSource] = useState<AudioFile | null>(null);
   const [text, setText] = useState('안녕하세요, 제 목소리로 읽어 주는 TTS입니다.');
   const [resultUri, setResultUri] = useState<string | null>(null);
   const player = useAudioPlayer(resultUri ? { uri: resultUri } : null);
   const realtime = useRealtime();
+  const { setParams } = realtime;
 
   const openModel = useCallback(async () => {
     setModelState('loading');
@@ -80,11 +97,31 @@ export default function App() {
     const r = await convertToFile(engine, wav16k, semitones, prefix, setProgress, indexRate, profile, tone);
     setResultUri(r.uri);
     console.log(`변환 ${(wav16k.length / SR_16K).toFixed(1)}초 → ${((Date.now() - t0) / 1000).toFixed(1)}초 걸림`);
-  }, [engine, semitones, indexRate, profile]);
+  }, [engine, semitones, indexRate, profile, tone]);
 
   const ready = modelState === 'ready' && !!engine;
+  const registering = busy === 'register';
+  const registerFile = () => run('register', async () => {
+    const file = await pickAudio();
+    if (!file) return;
+    const samples = await readRegistrationAudio(file.uri);
+    const next = await withPitchReader(ready ? engine : null, (reader) => profileFromFile(reader, samples));
+    if (!next) throw new Error('말소리가 부족해요. 혼자서 평소처럼 10초 정도 말한 파일을 골라 주세요.');
+    if (profile) {
+      const replace = await new Promise<boolean>((resolve) => {
+        Alert.alert('내 목소리 설정을 바꿀까요?', `${file.name}에서 측정한 음높이(${next.pitchHz}Hz), 억양 폭, 음색으로 바꿉니다.`, [
+          { text: '취소', style: 'cancel', onPress: () => resolve(false) },
+          { text: '바꾸기', onPress: () => resolve(true) },
+        ], { cancelable: true, onDismiss: () => resolve(false) });
+      });
+      if (!replace) return;
+    }
+    saveProfile(next);
+    setProfile(next);
+    Alert.alert('내 목소리 등록 완료', `${file.name}의 음높이(${next.pitchHz}Hz), 억양 폭, 음색을 저장했어요.`);
+  });
   // 실시간 도중에 조절해도 바로 반영
-  useEffect(() => { realtime.setParams(semitones, indexRate, profile, speakerMode, tone); }, [realtime.setParams, semitones, indexRate, profile, speakerMode, tone]);
+  useEffect(() => { setParams(semitones, indexRate, profile, speakerMode, tone); }, [setParams, semitones, indexRate, profile, speakerMode, tone]);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -98,7 +135,7 @@ export default function App() {
           <Text style={styles.small}>
             {modelState === 'ready' ? `● 준비됨: ${engine?.meta.name} (${engine!.sr / 1000}kHz)` : modelState === 'loading' ? '불러오는 중…' : modelState === 'error' ? '○ 불러오기 실패' : modelState === 'loaded-not-open' ? '✓ 모델 파일이 들어 있어요. 아래 "모델 열기"를 눌러 주세요.' : '○ 아직 모델이 없습니다'}
           </Text>
-          <Button title={ready ? '다른 모델로 바꾸기' : '모델 파일 불러오기'} kind={ready ? 'secondary' : 'primary'} busy={modelState === 'loading'}
+          <Button title={ready ? '다른 모델로 바꾸기' : '모델 파일 불러오기'} kind={ready ? 'secondary' : 'primary'} disabled={registering} busy={modelState === 'loading'}
             onPress={async () => {
               const res = await DocumentPicker.getDocumentAsync({ type: '*/*', multiple: true, copyToCacheDirectory: false });
               if (res.canceled) return;
@@ -117,7 +154,7 @@ export default function App() {
               setModelState('loaded-not-open');
             }} />
           {(modelState === 'loaded-not-open' || modelState === 'error') && hasModel() && (
-            <Button title="모델 열기" onPress={openModel} />
+            <Button title="모델 열기" disabled={registering} onPress={openModel} />
           )}
           <View style={[styles.row, { alignItems: 'center' }]}>
             <Text style={[styles.small, { flex: 1 }]}>음높이 조절: {semitones > 0 ? `+${semitones}` : semitones} 반음{'\n'}(남자↔여자 목소리를 바꿀 때 ±12 정도)</Text>
@@ -145,6 +182,14 @@ export default function App() {
           ))}
         </Card>
 
+        <Card title="내 목소리 등록" hint="혼자 말한 녹음 파일을 고르세요. 정해진 문장은 없어요. 소리를 분석해 보정값만 이 폰에 저장합니다.">
+          <Button title="녹음 파일로 등록" kind="secondary" busy={registering}
+            disabled={recording || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
+            onPress={registerFile} />
+          <Text style={styles.small}>{registering ? '파일을 선택하면 목소리를 분석합니다.' :
+            profile ? `등록됨 · 음높이 ${profile.pitchHz}Hz · 억양 폭과 음색 반영` : '아래 2번에서 직접 녹음해도 돼요. 직접 녹음할 때는 모델을 먼저 열어 주세요.'}</Text>
+        </Card>
+
         <Card title="1. 글자를 내 목소리로 (TTS)" hint="폰에 들어 있는 한국어 TTS로 먼저 읽은 뒤, 그 소리를 내 목소리로 바꿉니다.">
           <TextInput style={[styles.input, { minHeight: 90, textAlignVertical: 'top' }]} multiline value={text} onChangeText={setText} />
           <View style={[styles.row, { alignItems: 'center' }]}>
@@ -152,18 +197,18 @@ export default function App() {
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setTtsRate((r) => Math.max(0.5, Math.round((r - 0.1) * 10) / 10))} /></View>
             <View style={{ width: 56 }}><Button title="+" kind="secondary" onPress={() => setTtsRate((r) => Math.min(2, Math.round((r + 0.1) * 10) / 10))} /></View>
           </View>
-          <Button title="내 목소리로 읽기" disabled={!ready || !text.trim() || Platform.OS !== 'android'} busy={busy === 'tts'}
+          <Button title="내 목소리로 읽기" disabled={registering || !ready || !text.trim() || Platform.OS !== 'android'} busy={busy === 'tts'}
             onPress={() => run('tts', async () => {
               const { synthesizeToFile } = require('./modules/phone-tts') as typeof import('./modules/phone-tts');
               const wavUri = await synthesizeToFile(text.trim(), { rate: ttsRate });
               await convertAndSave(await load16k(wavUri), 'tts');
             })} />
-          <Text style={styles.small}>{profile ? `내 목소리(높이 ${profile.pitchHz}Hz, 억양 폭, 음색)에 맞춰 읽어요.` : '아래 2번에서 "녹음하기"로 10초쯤 말해 두면, 누가 말하든 내 높이·억양·음색에 자동으로 맞춰요.'}</Text>
+          <Text style={styles.small}>{profile ? `내 목소리(높이 ${profile.pitchHz}Hz, 억양 폭, 음색)에 맞춰 읽어요.` : '위에서 녹음 파일로 등록하면 내 목소리에 맞춰 읽어요.'}</Text>
         </Card>
 
         <Card title="2. 녹음·음성 파일을 내 목소리로" hint="원래 말투와 억양은 그대로 두고 목소리만 바꿉니다.">
           <View style={styles.row}>
-            <View style={{ flex: 1 }}><RecordButton label="녹음하기" onRecorded={async (f) => {
+            <View style={{ flex: 1 }}><RecordButton onActiveChange={setRecording} disabled={registering} label="녹음하기" onRecorded={async (f) => {
               setSource(f);
               // 내가 직접 녹음한 목소리라서, 평소 목소리 높이를 재 둡니다 (TTS 높이 맞추기용)
               if (engine) {
@@ -173,11 +218,11 @@ export default function App() {
                 } catch { /* 못 재도 변환에는 문제없음 */ }
               }
             }} /></View>
-            <View style={{ flex: 1 }}><Button title="파일 선택" kind="secondary" onPress={async () => { const f = await pickAudio(); if (f) setSource(f); }} /></View>
+            <View style={{ flex: 1 }}><Button title="파일 선택" disabled={registering} kind="secondary" onPress={async () => { const f = await pickAudio(); if (f) setSource(f); }} /></View>
           </View>
           {source ? <Text style={styles.small}>🎧 {source.name}</Text> : null}
           <Button title={busy === 'convert' && progress !== null ? `변환 중… ${Math.round(progress * 100)}%` : '내 목소리로 변환'}
-            disabled={!ready || !source} busy={busy === 'convert' && progress === null}
+            disabled={registering || !ready || !source} busy={busy === 'convert' && progress === null}
             onPress={() => run('convert', async () => {
               await convertAndSave(await load16k(source!.uri), 'converted');
             })} />
@@ -199,7 +244,7 @@ export default function App() {
           </Text>
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
-            : <Button title="실시간 변환 시작" disabled={!ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, speakerMode, tone)} />}
+            : <Button title="실시간 변환 시작" disabled={registering || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, speakerMode, tone)} />}
           <Button
             title={speakerMode ? '스피커 모드 켜짐 (말하고 → 나오면 → 다시 말하기)' : '스피커 모드 꺼짐 (이어폰용)'}
             kind={speakerMode ? undefined : 'secondary'}

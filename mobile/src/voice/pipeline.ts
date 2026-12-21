@@ -4,8 +4,11 @@ import { File, Paths } from 'expo-file-system';
 import { normalize } from './dsp';
 import type { VoiceEngine } from './engine';
 import { convertLong } from './stream';
-import { bandPower, Brightness, DEFAULT_TONE, EqMatcher, pitchStats, type Tone, type VoiceProfile } from './timbre';
+import { normalizeInput } from './profile';
+import { Brightness, DEFAULT_TONE, EqMatcher, pitchStats, type Tone, type VoiceProfile } from './timbre';
 import { encodeWav } from './wav';
+
+export { measureProfile, normalizeInput } from './profile';
 
 export function rms(x: Float32Array): number {
   let s = 0;
@@ -17,31 +20,6 @@ export function rms(x: Float32Array): number {
 export function sanitize(x: Float32Array): Float32Array {
   for (let i = 0; i < x.length; i++) if (!Number.isFinite(x[i])) x[i] = 0;
   return x;
-}
-
-/** 학습 도구처럼 입력 크기를 맞춥니다 (아주 큰 0.1%를 빼고 가장 큰 값이 0.95가 되게) */
-export function normalizeInput(x: Float32Array): Float32Array {
-  const a = Float32Array.from(x, Math.abs).sort();
-  const q = a[Math.min(a.length - 1, Math.floor(a.length * 0.999))];
-  if (!(q > 1e-4)) return x;
-  const g = 0.95 / q;
-  return Float32Array.from(x, (v) => Math.max(-1, Math.min(1, v * g)));
-}
-
-/** 녹음에서 내 목소리 특징을 잽니다. 이전 값이 있으면 섞어서 점점 정확하게 */
-export async function measureProfile(engine: VoiceEngine, wav16k: Float32Array, prev: VoiceProfile | null): Promise<VoiceProfile | null> {
-  const x = normalizeInput(wav16k);
-  const st = pitchStats(await engine.pitch(x, Math.floor(x.length / 160)));
-  if (st.n < 50) return null; // 말소리가 너무 적음 (0.5초 미만)
-  const { bands, frames } = bandPower(x, 16000);
-  if (!frames) return null;
-  const w = prev ? 0.5 : 1;
-  const mix = (a: number, b: number) => (1 - w) * a + w * b;
-  const mu = prev ? mix(prev.mu, st.mu) : st.mu;
-  return {
-    mu, sd: prev ? mix(prev.sd, st.sd) : st.sd, pitchHz: Math.round(Math.pow(2, mu)),
-    bands: Array.from(bands, (v, i) => (prev?.bands?.[i] ? Math.pow(10, mix(Math.log10(prev.bands[i] + 1e-12), Math.log10(v + 1e-12))) : v)),
-  };
 }
 
 export async function convertToFile(

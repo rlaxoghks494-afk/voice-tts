@@ -1,7 +1,7 @@
 // 내 목소리 모델 파일(Colab에서 만든 4개)을 앱 폴더로 가져오고 불러옵니다.
 import { Directory, File, Paths } from 'expo-file-system';
 
-import { VoiceEngine, VoiceMeta } from './engine';
+import { PitchReader, VoiceEngine, VoiceMeta } from './engine';
 import { matchModelFile, MODEL_FILES } from './match';
 import type { VoiceProfile } from './timbre';
 
@@ -63,6 +63,26 @@ export function clearCrashMarker() {
   if (m.exists) m.delete();
 }
 
+async function bundledSwift(): Promise<string> {
+  const { Asset } = require('expo-asset') as typeof import('expo-asset');
+  const [a] = await Asset.loadAsync(require('../../assets/swift.onnx'));
+  if (!a.localUri) throw new Error('앱에 들어 있는 음높이 모델을 찾지 못했어요.');
+  return a.localUri;
+}
+
+const ort = () => require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
+
+export async function withPitchReader<T>(engine: VoiceEngine | null, analyze: (reader: PitchReader) => Promise<T>): Promise<T> {
+  if (engine) return analyze(engine);
+  const { Session, Tensor } = ort();
+  const session = await Session.create(toPath(await bundledSwift()));
+  try {
+    return await analyze(new PitchReader(Tensor, session));
+  } finally {
+    session.close();
+  }
+}
+
 export async function loadEngine(): Promise<VoiceEngine> {
   const dir = modelDir();
   const mark = (stage: string) => {
@@ -72,7 +92,7 @@ export async function loadEngine(): Promise<VoiceEngine> {
   };
   // 네이티브 모듈은 필요할 때 불러옵니다. 불러오다 꺼져도 알 수 있게 먼저 적어 둡니다.
   mark('모델 계산 모듈 준비');
-  const { Session, Tensor, fileSize } = require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
+  const { Session, Tensor, fileSize } = ort();
   let meta = DEFAULT_META;
   const json = new File(dir, 'voice.json');
   if (json.exists) {
@@ -81,21 +101,14 @@ export async function loadEngine(): Promise<VoiceEngine> {
       if (m.sr) meta = { ...DEFAULT_META, ...m };
     } catch { /* 기본값 사용 */ }
   }
-  const swiftPath = async () => {
-    const own = new File(dir, 'swift.onnx');
-    if (own.exists) return own.uri;
-    const { Asset } = require('expo-asset') as typeof import('expo-asset');
-    const [a] = await Asset.loadAsync(require('../../assets/swift.onnx'));
-    if (!a.localUri) throw new Error('앱에 들어 있는 음높이 모델을 찾지 못했어요.');
-    return a.localUri;
-  };
   const open = async (name: string, uri?: string) => {
     mark(name);
     return Session.create(toPath(uri ?? new File(dir, name).uri));
   };
   // 하나씩 열어서 메모리를 한꺼번에 쓰지 않게 하고, 어느 파일에서 문제인지 알 수 있게 합니다.
   const vec = await open('contentvec.onnx');
-  const f0 = await open('swift.onnx', await swiftPath());
+  const ownSwift = new File(dir, 'swift.onnx');
+  const f0 = await open('swift.onnx', ownSwift.exists ? ownSwift.uri : await bundledSwift());
   const voice = await open('voice.onnx');
   // index.onnx는 없어도 됩니다 (있으면 더 닮게)
   const idxFile = new File(dir, 'index.onnx');
@@ -115,6 +128,9 @@ export function saveProfile(p: VoiceProfile) {
   const dir = modelDir();
   if (!dir.exists) dir.create({ intermediates: true });
   const f = new File(dir, 'my_profile.json');
-  f.create({ overwrite: true });
-  f.write(JSON.stringify(p));
+  // 쓰기가 끝나기 전에 기존 프로필을 비우지 않습니다.
+  const tmp = new File(dir, 'my_profile.tmp');
+  tmp.create({ overwrite: true });
+  tmp.write(JSON.stringify(p));
+  tmp.move(f, { overwrite: true });
 }
