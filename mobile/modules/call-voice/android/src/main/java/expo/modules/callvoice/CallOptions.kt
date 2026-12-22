@@ -17,9 +17,10 @@ internal object CallOptions {
   @Suppress("DEPRECATION")
   fun apps(c: Context): List<Map<String,String>> {
     val pm = c.packageManager
-    val dialer = c.getSystemService(TelecomManager::class.java)?.defaultDialerPackage
+    val dialer = runCatching { c.getSystemService(TelecomManager::class.java)?.defaultDialerPackage }.getOrNull()
+    val label = dialer?.let { runCatching { pm.getApplicationLabel(pm.getApplicationInfo(it,0)).toString() }.getOrNull() }
     val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    return pm.queryIntentActivities(query,0).distinctBy { it.activityInfo.packageName }.mapNotNull {
+    val otherApps = pm.queryIntentActivities(query,0).distinctBy { it.activityInfo.packageName }.mapNotNull {
       val info = it.activityInfo.applicationInfo
       val pkg = info.packageName
       if (pkg == c.packageName || pkg == dialer || info.uid < 10000) return@mapNotNull null
@@ -29,6 +30,7 @@ internal object CallOptions {
           mapOf("pkg" to pkg,"name" to info.loadLabel(pm).toString()) else null
       }.getOrNull()
     }.sortedBy { it["name"] }
+    return phoneChoices(label,otherApps)
   }
 
   fun overlay(c: Context): Boolean {
@@ -39,7 +41,7 @@ internal object CallOptions {
   }
 
   fun start(c: Context): String {
-    val list = ArrayList(selected(c).filter { it != PHONE })
+    val list = ArrayList(selected(c))
     if (list.isEmpty()) return "통화 앱을 선택하세요."
     if (Build.VERSION.SDK_INT < 31) return "안드로이드 12 이상이 필요합니다."
     if (!Settings.canDrawOverlays(c)) return "다른 앱 위에 표시를 허용하세요."

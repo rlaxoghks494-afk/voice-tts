@@ -29,7 +29,7 @@ class CallWatch : Service(), ServiceConnection {
   private var apps = arrayListOf<String>()
   private val args by lazy {
     Shizuku.UserServiceArgs(ComponentName(this,VoiceWorker::class.java)).daemon(false)
-      .processNameSuffix("voice_calls").debuggable(false).version(1)
+      .processNameSuffix("voice_calls").debuggable(false).version(2)
   }
   private val popup by lazy {
     VoicePopup(this) { id,enable ->

@@ -15,7 +15,6 @@ internal const val STATE = 5
 internal const val INPUT = 6
 internal const val ERROR = 7
 internal const val READY = 8
-internal const val PHONE = "@phone"
 
 /** 사용자 승인으로 시작한 Shizuku와 앱 사이의 전용 바인더. */
 class VoiceWorker(private val app: Context) : Binder() {
@@ -27,6 +26,7 @@ class VoiceWorker(private val app: Context) : Binder() {
   private lateinit var audio: AudioManager
   private var phone = false
   private var route: MicRoute? = null
+  private var probe: PhoneRoute? = null
   private var capturing = false
   private var failed = false
   private var sent = 0
@@ -45,7 +45,7 @@ class VoiceWorker(private val app: Context) : Binder() {
         when (code) {
           START -> start(packet)
           SELECT -> select(packet.getInt("epoch"),packet.getBoolean("enable"))
-          OUTPUT -> if (gate.accepts(packet.getInt("epoch")) && !failed) {
+          OUTPUT -> if (gate.target != PHONE && gate.accepts(packet.getInt("epoch")) && !failed) {
             val bytes = packet.getByteArray("audio")
             if (packet.getInt("seq") != received || bytes == null || route?.offer(bytes) != true)
               fail("변환 지연 또는 오류")
@@ -102,6 +102,8 @@ class VoiceWorker(private val app: Context) : Binder() {
   }, if (gate.converting) 1 else 0)
 
   private fun reset() {
+    probe?.close()
+    probe = null
     route?.close()
     route = null
     capturing = false
@@ -118,9 +120,14 @@ class VoiceWorker(private val app: Context) : Binder() {
 
   private fun select(epoch: Int, enable: Boolean) {
     val pkg = gate.target ?: return
-    if (pkg == PHONE || !gate.select(epoch,enable)) return
+    if (!gate.select(epoch,enable)) return
     reset()
     if (!enable) { status("내 목소리"); return }
+    if (pkg == PHONE) {
+      probe = PhoneRoute(context,audio)
+      status("송신 경로 검사 중 · 내 목소리가 들립니다")
+      return
+    }
     status("경로 확인 중 · 원음 주의")
     try {
       val id = selected.entries.single { it.value == pkg }.key
@@ -165,17 +172,26 @@ class VoiceWorker(private val app: Context) : Binder() {
     } catch (_: Throwable) { fail("마이크 연결 실패") }
   }
 
+  private fun inspect(test: PhoneRoute) {
+    val result = try { test.step() ?: return }
+      catch (e: PhoneProblem) { e.label }
+      catch (_: Throwable) { "전화 경로 확인 불가" }
+    reset()
+    gate.select(gate.epoch,false)
+    status("$result · 원음 차단 안 함")
+  }
+
   private fun poll() {
     try {
       val mode = audio.mode
       val voip = mode == AudioManager.MODE_IN_COMMUNICATION
-      val active = if (voip) inputs() else emptyList()
-      val pkg = if (phone && mode == AudioManager.MODE_IN_CALL) PHONE
-        else communicationTarget(voip,selected,active.map { it.first to it.second })
+      val active = if (voip && selected.isNotEmpty()) inputs() else emptyList()
+      val pkg = callTarget(phone,mode == AudioManager.MODE_IN_CALL,voip,selected,active.map { it.first to it.second })
       if (gate.detect(pkg,active.map { it.third.clientAudioSessionId }.toSet())) {
         reset()
-        status(if (pkg == PHONE) "내 목소리 · 일반 전화 변환 미지원" else "내 목소리")
+        status(if (pkg == PHONE) "내 목소리 · 수화기에서 경로 검사만 가능" else "내 목소리")
       }
+      probe?.let { inspect(it) }
       val link = route
       if (link != null && !failed) {
         val elapsed = SystemClock.elapsedRealtime() - mark
@@ -188,7 +204,7 @@ class VoiceWorker(private val app: Context) : Binder() {
           elapsed > 4000 -> fail("변환 응답 없음")
         }
       }
-      handler.postDelayed({ poll() },if (gate.target == null) 450L else 180L)
+      handler.postDelayed({ poll() },if (probe != null) 40L else if (gate.target == null) 450L else 180L)
     } catch (_: Throwable) { shutdown(true) }
   }
 
