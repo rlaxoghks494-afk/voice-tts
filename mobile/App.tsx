@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
 
+import { CallCard } from './src/CallCard';
 import { AudioFile, RecordButton } from './src/Recorder';
 import { installSelftestModels, runSelftest, SELFTEST } from './src/selftest';
 import { Button, Card, colors, styles } from './src/ui';
@@ -48,6 +49,7 @@ export default function App() {
   const [ttsRate, setTtsRate] = useState(1);
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
 
+  const [callWatch, setCallWatch] = useState(false);
   const [recording, setRecording] = useState(false);
   const [source, setSource] = useState<AudioFile | null>(null);
   const [text, setText] = useState('안녕하세요, 제 목소리로 읽어 주는 TTS입니다.');
@@ -135,7 +137,7 @@ export default function App() {
           <Text style={styles.small}>
             {modelState === 'ready' ? `● 준비됨: ${engine?.meta.name} (${engine!.sr / 1000}kHz)` : modelState === 'loading' ? '불러오는 중…' : modelState === 'error' ? '○ 불러오기 실패' : modelState === 'loaded-not-open' ? '✓ 모델 파일이 들어 있어요. 아래 "모델 열기"를 눌러 주세요.' : '○ 아직 모델이 없습니다'}
           </Text>
-          <Button title={ready ? '다른 모델로 바꾸기' : '모델 파일 불러오기'} kind={ready ? 'secondary' : 'primary'} disabled={registering} busy={modelState === 'loading'}
+          <Button title={ready ? '다른 모델로 바꾸기' : '모델 파일 불러오기'} kind={ready ? 'secondary' : 'primary'} disabled={registering || callWatch} busy={modelState === 'loading'}
             onPress={async () => {
               const res = await DocumentPicker.getDocumentAsync({ type: '*/*', multiple: true, copyToCacheDirectory: false });
               if (res.canceled) return;
@@ -184,11 +186,15 @@ export default function App() {
 
         <Card title="내 목소리 등록" hint="혼자 말한 녹음 파일을 고르세요. 정해진 문장은 없어요. 소리를 분석해 보정값만 이 폰에 저장합니다.">
           <Button title="녹음 파일로 등록" kind="secondary" busy={registering}
-            disabled={recording || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
+            disabled={callWatch || recording || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
             onPress={registerFile} />
           <Text style={styles.small}>{registering ? '파일을 선택하면 목소리를 분석합니다.' :
             profile ? `등록됨 · 음높이 ${profile.pitchHz}Hz · 억양 폭과 음색 반영` : '아래 2번에서 직접 녹음해도 돼요. 직접 녹음할 때는 모델을 먼저 열어 주세요.'}</Text>
         </Card>
+
+        <CallCard settings={{ engine: ready ? engine : null, profile, tone, indexRate, semitones }}
+          blocked={recording || !!busy || realtime.status === 'live' || realtime.status === 'starting'}
+          onActive={setCallWatch} />
 
         <Card title="1. 글자를 내 목소리로 (TTS)" hint="폰에 들어 있는 한국어 TTS로 먼저 읽은 뒤, 그 소리를 내 목소리로 바꿉니다.">
           <TextInput style={[styles.input, { minHeight: 90, textAlignVertical: 'top' }]} multiline value={text} onChangeText={setText} />
@@ -197,7 +203,7 @@ export default function App() {
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setTtsRate((r) => Math.max(0.5, Math.round((r - 0.1) * 10) / 10))} /></View>
             <View style={{ width: 56 }}><Button title="+" kind="secondary" onPress={() => setTtsRate((r) => Math.min(2, Math.round((r + 0.1) * 10) / 10))} /></View>
           </View>
-          <Button title="내 목소리로 읽기" disabled={registering || !ready || !text.trim() || Platform.OS !== 'android'} busy={busy === 'tts'}
+          <Button title="내 목소리로 읽기" disabled={callWatch || registering || !ready || !text.trim() || Platform.OS !== 'android'} busy={busy === 'tts'}
             onPress={() => run('tts', async () => {
               const { synthesizeToFile } = require('./modules/phone-tts') as typeof import('./modules/phone-tts');
               const wavUri = await synthesizeToFile(text.trim(), { rate: ttsRate });
@@ -208,7 +214,7 @@ export default function App() {
 
         <Card title="2. 녹음·음성 파일을 내 목소리로" hint="원래 말투와 억양은 그대로 두고 목소리만 바꿉니다.">
           <View style={styles.row}>
-            <View style={{ flex: 1 }}><RecordButton onActiveChange={setRecording} disabled={registering} label="녹음하기" onRecorded={async (f) => {
+            <View style={{ flex: 1 }}><RecordButton onActiveChange={setRecording} disabled={callWatch || registering} label="녹음하기" onRecorded={async (f) => {
               setSource(f);
               // 내가 직접 녹음한 목소리라서, 평소 목소리 높이를 재 둡니다 (TTS 높이 맞추기용)
               if (engine) {
@@ -222,7 +228,7 @@ export default function App() {
           </View>
           {source ? <Text style={styles.small}>🎧 {source.name}</Text> : null}
           <Button title={busy === 'convert' && progress !== null ? `변환 중… ${Math.round(progress * 100)}%` : '내 목소리로 변환'}
-            disabled={registering || !ready || !source} busy={busy === 'convert' && progress === null}
+            disabled={callWatch || registering || !ready || !source} busy={busy === 'convert' && progress === null}
             onPress={() => run('convert', async () => {
               await convertAndSave(await load16k(source!.uri), 'converted');
             })} />
@@ -238,13 +244,13 @@ export default function App() {
           </Card>
         ) : null}
 
-        <Card title="3. 실시간 변환" hint="말하면 0.5~1초 뒤에 내 목소리로 나옵니다. 이어폰을 쓰거나, 이어폰이 없으면 스피커 모드를 켜세요. 일반 전화 통화 안으로는 넣을 수 없습니다(안드로이드 제한).">
+        <Card title="3. 실시간 변환" hint="말하면 0.5~1초 뒤에 내 목소리로 나옵니다. 이어폰을 쓰거나, 이어폰이 없으면 스피커 모드를 켜세요. 이 기능은 폰에서 미리 듣는 용도입니다.">
           <Text style={styles.small}>
             {realtime.status === 'live' ? `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (500ms보다 작아야 끊기지 않음)` : ''}` : realtime.status === 'starting' ? '시작하는 중…' : realtime.error ?? '대기 중'}
           </Text>
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
-            : <Button title="실시간 변환 시작" disabled={registering || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, speakerMode, tone)} />}
+            : <Button title="실시간 변환 시작" disabled={callWatch || registering || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, speakerMode, tone)} />}
           <Button
             title={speakerMode ? '스피커 모드 켜짐 (말하고 → 나오면 → 다시 말하기)' : '스피커 모드 꺼짐 (이어폰용)'}
             kind={speakerMode ? undefined : 'secondary'}

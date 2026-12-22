@@ -1,0 +1,70 @@
+import { fromByteArray, toByteArray } from 'base64-js';
+import { resample } from './dsp';
+import { PitchTracker, type VoiceEngine } from './engine';
+import { StreamProcessor } from './stream';
+import { Brightness, EqMatcher, type Tone, type VoiceProfile } from './timbre';
+
+export type Packet = { key: string; seq: number; pcm: string };
+export type CallSettings = {
+  engine: VoiceEngine | null; profile: VoiceProfile | null;
+  tone: Tone; indexRate: number; semitones: number;
+};
+
+function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
+  const pitchTracker = new PitchTracker();
+  const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
+  const bright = new Brightness(engine.sr);
+  let params: CallSettings;
+  const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, {
+    tailFrames, pitchTracker, indexRate: params.indexRate, semitones: params.semitones,
+    target: profile ?? undefined, expression: params.tone.expression,
+  }), engine.outHop, { blockFrames: 50, contextFrames: 50 });
+  return async (pcm: string, settings: CallSettings, seq: number) => {
+    params = settings;
+    const bytes = toByteArray(pcm);
+    if (bytes.length !== 16000) throw new Error('입력 길이 오류');
+    const input = Float32Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, 8000), v => v / 32768);
+    let [out] = await proc.feed(input);
+    if (eq) { eq.observe(out); out = eq.process(out); }
+    const y = resample(bright.process(out, params.tone.brightness), engine.sr, 48000);
+    // 첫 조각에서 다음 연결을 위해 남긴 40ms만큼 앞에 무음을 둔다.
+    const offset = seq === 0 ? 1920 : 0;
+    if (y.length + offset !== 24000 || !y.every(Number.isFinite)) throw new Error('출력 오류');
+    const audio = new Int16Array(24000);
+    for (let i = 0; i < y.length; i++) audio[offset + i] = Math.round(Math.max(-1, Math.min(1, y[i])) * 32767);
+    return fromByteArray(new Uint8Array(audio.buffer));
+  };
+}
+
+export class CallPipe {
+  private key = '';
+  private convert?: ReturnType<typeof converter>;
+  private queue = Promise.resolve();
+  private next = 0;
+
+  constructor(private deliver: (key: string, seq: number, pcm: string) => void) {}
+
+  reset(key: string) {
+    this.key = key;
+    this.convert = undefined;
+    this.next = 0;
+  }
+
+  push({ key, seq, pcm }: Packet, settings: CallSettings) {
+    this.queue = this.queue.then(async () => {
+      if (!key || key !== this.key) return;
+      try {
+        if (!settings.engine || seq !== this.next++) throw new Error('통화 전환 중단');
+        this.convert ??= converter(settings.engine, settings.profile);
+        const result = await this.convert(pcm, settings, seq);
+        if (key === this.key) this.deliver(key, seq, result);
+      } catch {
+        if (key === this.key) {
+          this.reset('');
+          this.deliver(key, seq, '');
+        }
+      }
+    });
+    return this.queue;
+  }
+}

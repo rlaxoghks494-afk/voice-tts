@@ -1,0 +1,121 @@
+import { NativeModule, requireOptionalNativeModule } from 'expo-modules-core';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, FlatList, Modal, PermissionsAndroid, Platform, Pressable, SafeAreaView, Text, TextInput, View } from 'react-native';
+import { Button, Card, colors, styles } from './ui';
+import { CallPipe, type CallSettings, type Packet } from './voice/callPipe';
+
+type Choice = { pkg: string; name: string };
+type State = { active: boolean; text: string };
+declare class Calls extends NativeModule<{
+  callInput: (p: Packet) => void;
+  callReset: (e: { key: string }) => void;
+  callStatus: (s: State) => void;
+}> {
+  apps(): Promise<Choice[]>;
+  selected(): string[];
+  save(apps: string[]): void;
+  state(): State;
+  overlay(): Promise<boolean>;
+  start(): Promise<string>;
+  stop(): void;
+  deliver(key: string, seq: number, pcm: string): void;
+}
+
+const api = Platform.OS === 'android' ? requireOptionalNativeModule<Calls>('CallVoice') : null;
+const showError = () => Alert.alert('통화 팝업', '권한과 Shizuku 연결을 확인하고 다시 시도해 주세요.');
+
+export function CallCard({ settings, blocked, onActive }: {
+  settings: CallSettings; blocked: boolean; onActive: (active: boolean) => void;
+}) {
+  const [state, setState] = useState(() => api?.state());
+  const [selected, setSelected] = useState(() => api?.selected() ?? []);
+  const [apps, setApps] = useState<Choice[] | null>(null);
+  const [draft, setDraft] = useState<string[]>([]);
+  const [search, setSearch] = useState('');
+  const [waiting, setWaiting] = useState(false);
+  const latest = useRef(settings);
+  useEffect(() => { latest.current = settings; }, [settings]);
+  useEffect(() => {
+    if (!api) return;
+    const pipe = new CallPipe((key, seq, pcm) => api.deliver(key, seq, pcm));
+    const subs = [
+      api.addListener('callReset', e => pipe.reset(e.key)),
+      api.addListener('callInput', p => { void pipe.push(p, latest.current); }),
+      api.addListener('callStatus', setState),
+    ];
+    return () => {
+      pipe.reset('');
+      subs.forEach(s => s.remove());
+      api.stop();
+    };
+  }, []);
+  useEffect(() => { onActive(!!state?.active || waiting); }, [state?.active, waiting, onActive]);
+
+  if (!api || !state || Number(Platform.Version) < 31) return null;
+  const choose = async () => {
+    try {
+      const choices = await api.apps();
+      setDraft(selected.filter(pkg => choices.some(a => a.pkg === pkg)));
+      setSearch('');
+      setApps(choices);
+    } catch { showError(); }
+  };
+  const start = async () => {
+    setWaiting(true);
+    try {
+      const permissions: (typeof PermissionsAndroid.PERMISSIONS)[keyof typeof PermissionsAndroid.PERMISSIONS][] = [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
+      if (Number(Platform.Version) >= 33) permissions.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+      const granted = await PermissionsAndroid.requestMultiple(permissions);
+      if (permissions.some(p => granted[p] !== PermissionsAndroid.RESULTS.GRANTED)) {
+        Alert.alert('통화 팝업', '마이크와 알림 권한이 필요합니다.');
+        return;
+      }
+      if (!await api.overlay()) {
+        Alert.alert('통화 팝업', '다른 앱 위에 표시를 허용한 뒤 다시 시작하세요.');
+        return;
+      }
+      const reason = await api.start();
+      if (reason) Alert.alert('통화 팝업', reason);
+    } catch { showError(); }
+    finally { setWaiting(false); }
+  };
+  return (
+    <Card title="통화 목소리 · 실험 기능" hint="선택한 앱의 인터넷 통화를 감지하면 내 목소리로 시작합니다. 팝업에서 변환 목소리를 누르면 전환을 시도합니다.">
+      <Button title={selected.length ? '통화 앱 선택 · ' + selected.length + '개' : '통화 앱 선택'} kind="secondary"
+        disabled={state.active || waiting} onPress={choose} />
+      <Text style={styles.hint}>무선 디버깅으로 시작한 Shizuku가 필요합니다. 기본 전화는 지원하지 않습니다.</Text>
+      <Text style={[styles.hint, { color: colors.danger }]}>전환 중이거나 연결이 끊기면 원래 목소리가 들릴 수 있습니다. 상대방과 먼저 테스트하세요.</Text>
+      <Text style={styles.small}>{state.text}</Text>
+      {state.active ? <Button title="통화 팝업 끄기" kind="danger" onPress={() => api.stop()} />
+        : <Button title={settings.engine ? '통화 팝업 켜기' : '먼저 모델을 열어 주세요'} busy={waiting}
+          disabled={blocked || !settings.engine || !selected.length} onPress={start} />}
+      <Modal visible={apps !== null} animationType="slide" onRequestClose={() => setApps(null)}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.card }}>
+          <View style={{ flex: 1, gap: 12, padding: 20, paddingVertical: 38 }}>
+            <Text style={styles.title}>통화 앱 선택</Text>
+            <Text style={styles.hint}>마이크 권한을 요청하는 앱입니다. 일부 앱은 통화 감지나 변환을 지원하지 않을 수 있습니다.</Text>
+            <TextInput style={styles.input} value={search} onChangeText={setSearch} placeholder="앱 이름 검색" placeholderTextColor={colors.sub} />
+            <FlatList data={(apps ?? []).filter(a => a.name.toLowerCase().includes(search.trim().toLowerCase()))}
+              keyExtractor={item => item.pkg} keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={<Text style={styles.small}>일치하는 앱이 없습니다.</Text>}
+              renderItem={({ item }) => {
+                const checked = draft.includes(item.pkg);
+                return <Pressable accessibilityRole="checkbox" accessibilityState={{ checked }}
+                  style={{ paddingVertical: 15, borderBottomWidth: 1, borderColor: colors.border }}
+                  onPress={() => setDraft(d => d.includes(item.pkg) ? d.filter(p => p !== item.pkg) : [...d, item.pkg])}>
+                  <Text style={{ fontSize: 16, color: checked ? colors.primary : colors.text }}>{checked ? '✓   ' : '○   '}{item.name}</Text>
+                  <Text style={styles.small}>{item.pkg}</Text>
+                </Pressable>;
+              }} />
+            <View style={styles.row}>
+              <View style={{ flex: 1 }}><Button title="취소" kind="secondary" onPress={() => setApps(null)} /></View>
+              <View style={{ flex: 1 }}><Button title={'저장 · ' + draft.length + '개'} onPress={() => {
+                api.save(draft); setSelected(draft); setApps(null);
+              }} /></View>
+            </View>
+          </View>
+        </SafeAreaView>
+      </Modal>
+    </Card>
+  );
+}
