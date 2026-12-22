@@ -82,7 +82,8 @@ class VoiceWorker(private val app: Context) : Binder() {
     val at = Class.forName("android.app.ActivityThread")
     at.getDeclaredField("mInitialApplication").apply { isAccessible = true }
       .set(at.getMethod("currentActivityThread").invoke(null),application)
-    audio = AudioManager::class.java.getConstructor(Context::class.java).newInstance(context)
+    check(context.checkSelfPermission("android.permission.MODIFY_AUDIO_ROUTING") == 0)
+    audio = checkNotNull(context.getSystemService(AudioManager::class.java))
     val pm = context.packageManager
     for (pkg in packet.getStringArrayList("apps").orEmpty()) {
       if (pkg == PHONE) { phone = true; continue }
@@ -123,9 +124,14 @@ class VoiceWorker(private val app: Context) : Binder() {
     status("경로 확인 중 · 원음 주의")
     try {
       val id = selected.entries.single { it.value == pkg }.key
-      check(audio.mode == AudioManager.MODE_IN_COMMUNICATION)
+      check(audio.mode == AudioManager.MODE_IN_COMMUNICATION && !audio.isMicrophoneMute)
+      check(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == 0)
       val active = inputs()
       check(active.isNotEmpty() && active.all { it.first == id && it.second == pkg })
+      if (gate.detect(pkg,active.map { it.third.clientAudioSessionId }.toSet())) {
+        status("내 목소리")
+        return
+      }
       check(context.packageManager.getPackagesForUid(id)?.singleOrNull() == pkg)
       val link = MicRoute(context,audio)
       route = link
@@ -166,7 +172,7 @@ class VoiceWorker(private val app: Context) : Binder() {
       val active = if (voip) inputs() else emptyList()
       val pkg = if (phone && mode == AudioManager.MODE_IN_CALL) PHONE
         else communicationTarget(voip,selected,active.map { it.first to it.second })
-      if (gate.detect(pkg)) {
+      if (gate.detect(pkg,active.map { it.third.clientAudioSessionId }.toSet())) {
         reset()
         status(if (pkg == PHONE) "내 목소리 · 일반 전화 변환 미지원" else "내 목소리")
       }
@@ -175,6 +181,7 @@ class VoiceWorker(private val app: Context) : Binder() {
         val elapsed = SystemClock.elapsedRealtime() - mark
         val linked = active.isNotEmpty() && active.all { link.connected(it.third) }
         when {
+          audio.isMicrophoneMute -> fail("마이크 음소거")
           !linked && (capturing || elapsed > 1800) -> fail("가상 마이크 연결 실패")
           !linked -> link.warmup()
           !capturing -> capture(link)

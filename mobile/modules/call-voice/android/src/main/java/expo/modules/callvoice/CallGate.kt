@@ -9,8 +9,12 @@ internal class CallGate {
   var converting = false
     private set
 
-  fun detect(name: String?): Boolean {
-    if (name == target) return false
+  private var sessions: Set<Int> = emptySet()
+
+  fun detect(name: String?, ids: Set<Int> = emptySet()): Boolean {
+    val current = if (name == null) emptySet() else ids
+    if (name == target && sessions == current) return false
+    sessions = current
     target = name
     converting = false
     epoch++

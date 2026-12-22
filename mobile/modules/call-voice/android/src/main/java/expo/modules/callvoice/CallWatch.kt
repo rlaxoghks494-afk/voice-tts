@@ -69,6 +69,7 @@ class CallWatch : Service(), ServiceConnection {
   private fun checkPermissions() {
     if (ending) return
     if (!Settings.canDrawOverlays(this) || !Shizuku.pingBinder() ||
+        runCatching { Shizuku.checkSelfPermission() }.getOrNull() != 0 ||
         checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0)
       finish("권한 또는 연결 해제 · 원음 주의")
     else main.postDelayed({ checkPermissions() },1500)
