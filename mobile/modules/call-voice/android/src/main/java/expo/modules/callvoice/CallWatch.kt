@@ -1,0 +1,146 @@
+package expo.modules.callvoice
+
+import android.app.*
+import android.content.*
+import android.os.*
+import android.provider.Settings
+import android.util.Base64
+import rikka.shizuku.Shizuku
+import java.util.UUID
+
+internal object CallBus {
+  @Volatile var send: ((String,Map<String,Any>) -> Unit)? = null
+  @Volatile var current: CallWatch? = null
+  @Volatile var status = "꺼짐"
+  fun report(text: String, active: Boolean) {
+    status = text
+    send?.invoke("callStatus",mapOf("active" to active,"text" to text))
+  }
+}
+
+class CallWatch : Service(), ServiceConnection {
+  private val main = Handler(Looper.getMainLooper())
+  private val session = UUID.randomUUID().toString()
+  private var epoch = -1
+  private val key get() = session + "/" + epoch
+  private var remote: IBinder? = null
+  private var ending = false
+  private var ready = false
+  private var apps = arrayListOf<String>()
+  private val args by lazy {
+    Shizuku.UserServiceArgs(ComponentName(this,VoiceWorker::class.java)).daemon(false)
+      .processNameSuffix("voice_calls").debuggable(false).version(1)
+  }
+  private val popup by lazy {
+    VoicePopup(this) { id,enable ->
+      if (epoch == id) send(SELECT,Bundle().apply { putInt("epoch",id); putBoolean("enable",enable) })
+    }
+  }
+  private val inbox = Messenger(Handler(Looper.getMainLooper()) { msg ->
+    if (msg.sendingUid == 2000 && !ending) runCatching { receive(msg) }.onFailure { finish("전환 오류 · 원음 주의") }
+    true
+  })
+
+  private fun notice(label: String): Notification {
+    val stop = PendingIntent.getService(this,1,Intent(this,CallWatch::class.java).setAction("stop"),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    return Notification.Builder(this,"calls").setSmallIcon(android.R.drawable.ic_btn_speak_now)
+      .setContentTitle("통화 목소리").setContentText(label).setOnlyAlertOnce(true).setOngoing(true)
+      .addAction(Notification.Action.Builder(null,"종료",stop).build()).build()
+  }
+
+  override fun onBind(intent: Intent?): IBinder? = null
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (intent?.action == "stop" || intent == null) finish()
+    else if (!ending && CallBus.current == null) try {
+      apps = checkNotNull(intent.getStringArrayListExtra("apps"))
+      getSystemService(NotificationManager::class.java).createNotificationChannel(
+        NotificationChannel("calls","통화 목소리",NotificationManager.IMPORTANCE_LOW))
+      startForeground(110,notice("연결 중"))
+      CallBus.current = this
+      CallBus.report("연결 중",true)
+      Shizuku.bindUserService(args,this)
+      main.postDelayed({ if (!ready) finish("Shizuku 연결 시간 초과") },12000)
+      checkPermissions()
+    } catch (_: Throwable) { finish("통화 팝업 시작 실패 · 권한을 확인하세요") }
+    return START_NOT_STICKY
+  }
+
+  private fun checkPermissions() {
+    if (ending) return
+    if (!Settings.canDrawOverlays(this) || !Shizuku.pingBinder() ||
+        checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0)
+      finish("권한 또는 연결 해제 · 원음 주의")
+    else main.postDelayed({ checkPermissions() },1500)
+  }
+
+  override fun onServiceConnected(name: ComponentName, service: IBinder) {
+    if (ending) return
+    remote = service
+    try {
+      service.linkToDeath({ main.post { finish("연결 종료 · 원음 주의") } },0)
+      send(START,Bundle().apply { putBinder("owner",inbox.binder); putStringArrayList("apps",apps) })
+    } catch (_: Throwable) { finish("연결 실패") }
+  }
+  override fun onServiceDisconnected(name: ComponentName) = finish("연결 해제 · 원음 주의")
+
+  private fun send(code: Int, b: Bundle) {
+    if (ending && code != STOP) return
+    val p = Parcel.obtain()
+    try {
+      p.writeBundle(b)
+      check(remote?.transact(code,p,null,IBinder.FLAG_ONEWAY) == true)
+    } catch (_: Throwable) { finish("전환 중단 · 원음 주의") }
+    finally { p.recycle() }
+  }
+
+  private fun receive(msg: Message) {
+    val b = msg.data
+    when (msg.what) {
+      ERROR -> finish("이 기기에서 통화 경로를 확인할 수 없습니다 · 원음 주의")
+      READY, STATE -> {
+        ready = true
+        if (epoch != msg.arg1) {
+          epoch = msg.arg1
+          CallBus.send?.invoke("callReset",mapOf("key" to key))
+        }
+        val target = b.getString("target")
+        val label = b.getString("label") ?: "선택한 앱의 통화 대기 중"
+        if (target == null) popup.hide() else {
+          check(target in apps)
+          popup.show(target,epoch,msg.arg2 == 1,b.getBoolean("failed"),label)
+        }
+        val text = if (target == null) "선택한 앱의 통화 대기 중" else label
+        getSystemService(NotificationManager::class.java).notify(110,notice(text))
+        CallBus.report(text,true)
+      }
+      INPUT -> if (epoch == msg.arg1) CallBus.send?.invoke("callInput",mapOf(
+        "key" to key,"seq" to msg.arg2,"pcm" to Base64.encodeToString(b.getByteArray("audio"),Base64.NO_WRAP)))
+    }
+  }
+
+  fun deliver(token: String, seq: Int, pcm: String) {
+    main.post {
+      if (!ending && token == key) send(OUTPUT,Bundle().apply {
+        putInt("epoch",epoch); putInt("seq",seq); putByteArray("audio",Base64.decode(pcm,Base64.NO_WRAP))
+      })
+    }
+  }
+
+  private fun finish(text: String = "꺼짐") {
+    if (ending) return
+    ending = true
+    main.removeCallbacksAndMessages(null)
+    runCatching { popup.hide() }
+    if (remote != null) send(STOP,Bundle())
+    runCatching { Shizuku.unbindUserService(args,this,true) }
+    if (CallBus.current === this) CallBus.current = null
+    runCatching {
+      CallBus.send?.invoke("callReset",mapOf("key" to ""))
+      CallBus.report(text,false)
+    }
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopSelf()
+  }
+  override fun onDestroy() { finish(); super.onDestroy() }
+}
