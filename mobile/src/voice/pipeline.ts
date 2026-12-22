@@ -2,7 +2,8 @@
 import { File, Paths } from 'expo-file-system';
 
 import { normalize } from './dsp';
-import type { VoiceEngine } from './engine';
+import { stylePitch, type VoiceEngine } from './engine';
+import { readingPitch, shapeEndings, type Ending } from './reading';
 import { convertLong } from './stream';
 import { normalizeInput } from './profile';
 import { Brightness, DEFAULT_TONE, EqMatcher, pitchStats, type Tone, type VoiceProfile } from './timbre';
@@ -25,18 +26,26 @@ export function sanitize(x: Float32Array): Float32Array {
 export async function convertToFile(
   engine: VoiceEngine, wav16kIn: Float32Array, semitones: number, prefix: string,
   onProgress: (p: number) => void = () => {}, indexRate?: number, profile: VoiceProfile | null = null,
-  tone: Tone = DEFAULT_TONE,
+  tone: Tone = DEFAULT_TONE, endings: Ending[] = [],
 ): Promise<{ uri: string; rms: number; samples: number }> {
   if (rms(wav16kIn) < 1e-4) throw new Error('입력 소리가 비어 있어요 (무음).');
   const wav16k = normalizeInput(wav16kIn);
   // 누가 말하든 내 높이·억양 폭으로: 파일 전체에서 말하는 사람의 높이를 한 번 잽니다
+  const pitch = endings.length ? await readingPitch(engine, wav16k) : null;
   let source: { mu: number; sd: number } | undefined;
   if (profile) {
-    const st = pitchStats(await engine.pitch(wav16k, Math.floor(wav16k.length / 160)));
+    const st = pitchStats(pitch ?? await engine.pitch(wav16k, Math.floor(wav16k.length / 160)));
     if (st.n >= 20) source = st;
   }
   const target = profile && source ? profile : undefined;
-  let y = sanitize(await convertLong((w, t) => engine.convert(w, { semitones, indexRate, tailFrames: t, source, target, expression: tone.expression }), engine.outHop, wav16k, onProgress));
+  const options = { semitones, indexRate, source, target, expression: tone.expression };
+  if (pitch) {
+    stylePitch(pitch, options);
+    shapeEndings(pitch, endings, tone.expression);
+  }
+  let y = sanitize(await convertLong((w, t, start) => engine.convert(w, {
+    ...options, tailFrames: t, reading: pitch ? { pitch, start } : undefined,
+  }), engine.outHop, wav16k, onProgress));
   if (profile?.bands?.length) {
     const eq = new EqMatcher(profile.bands, engine.sr);
     eq.observe(y);

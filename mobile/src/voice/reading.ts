@@ -1,0 +1,132 @@
+import { concat, F0_MAX, F0_MIN, FRAME_HOP, SR_16K } from './dsp';
+import type { PitchReader } from './engine';
+
+type Mark = '?' | '!' | '.' | ',' | '…' | '';
+type Phrase = { text: string; mark: Mark };
+export type Ending = { start: number; end: number; mark: Mark }; // 10ms 프레임, end 제외
+
+function markOf(run: string): Mark {
+  if (/[?？]/.test(run)) return '?';
+  if (/[!！]/.test(run)) return '!';
+  if (/…|\.{2}/.test(run)) return '…';
+  if (/[.。．]/.test(run)) return '.';
+  return ',';
+}
+
+/** 문장부호를 TTS에도 그대로 보낸다. 숫자, 버전, 웹 주소 안쪽은 분리하지 않는다. */
+export function phrases(text: string): Phrase[] {
+  const parts: Phrase[] = [];
+  const tokens = /(?:https?:\/\/|www\.)[^\s<>"“”]+|[?？!！.,，。．…]+["'”’」』)\]）]*/gi;
+  let start = 0;
+  let m: RegExpExecArray | null;
+  while ((m = tokens.exec(text)) !== null) {
+    const i = m.index;
+    let run = m[0];
+    if (/^(https?:|www\.)/i.test(run)) {
+      const end = run.match(/[?？!！.,，。．…]+$/);
+      if (!end) continue;
+      run = end[0];
+    }
+    const stop = i + m[0].length;
+    const prev = text[i - 1] ?? '';
+    const next = text[stop] ?? '';
+    if (/^[.,，．]$/.test(run) && /\d/.test(prev) && /\d/.test(next)) continue;
+    if (run === '.' && /[A-Za-z0-9]/.test(prev) && /[A-Za-z0-9]/.test(next)) continue;
+    const part = text.slice(start, stop).trim();
+    if (!/[^?？!！.,，。．…\s"'“”‘’「」『』()\[\]（）]/.test(part)) continue;
+    parts.push({ text: part, mark: markOf(run) });
+    start = stop;
+  }
+  const tail = text.slice(start).trim();
+  if (tail) {
+    if (parts.length && /^[?？!！.,，。．…\s"'”’」』)\]）]+$/.test(tail)) {
+      const last = parts[parts.length - 1];
+      last.text += tail;
+      last.mark = markOf(last.mark + tail);
+    } else parts.push({ text: tail, mark: '' });
+  }
+  return parts;
+}
+
+const gapMs = { ',': 145, '.': 290, '?': 310, '!': 270, '…': 520, '': 0 };
+
+export async function renderReading(text: string, rate: number, synth: (s: string) => Promise<Float32Array>) {
+  const parts = phrases(text);
+  const audio: Float32Array[] = [];
+  const endings: Ending[] = [];
+  let length = 0, pauseLeft = 0;
+  for (const [i, part] of parts.entries()) {
+    const wav = await synth(part.text);
+    // 합성기가 이미 넣은 양쪽 무음을 정리한다. 자음 보호를 위해 양쪽 25ms는 남긴다.
+    let a = 0, b = wav.length;
+    while (a < b && Math.abs(wav[a]) < 0.0005) a++;
+    while (b > a && Math.abs(wav[b - 1]) < 0.0005) b--;
+    if (a === b) throw new Error((i + 1) + '번째 구절에서 음성이 생성되지 않았어요.');
+    const left = i ? Math.max(0, a - 400) : 0;
+    const right = i + 1 === parts.length ? wav.length : Math.min(wav.length, b + 400);
+    if (i) {
+      const pad = Math.max(0, pauseLeft - (a - left));
+      audio.push(new Float32Array(pad));
+      length += pad;
+    }
+    const start = Math.floor(length / FRAME_HOP);
+    audio.push(wav.subarray(left, right));
+    length += right - left;
+    if (part.mark && part.mark !== ',') {
+      endings.push({ start, end: Math.ceil(length / FRAME_HOP), mark: part.mark });
+    }
+    if (i + 1 < parts.length) {
+      const pause = Math.round(SR_16K * gapMs[part.mark] / (1000 * Math.sqrt(rate)));
+      pauseLeft = pause - (right - b);
+    }
+  }
+  return { wav: concat(audio), endings };
+}
+
+// 긴 글에서도 분석기 입력은 약 8초로 제한한다. 겹친 문맥을 제외하고 한 번만 이어 붙인다.
+export async function readingPitch(reader: Pick<PitchReader, 'pitch'>, wav: Float32Array) {
+  const pitch = new Float32Array(Math.ceil(wav.length / FRAME_HOP));
+  for (let i = 0; i < pitch.length; i += 800) {
+    const from = Math.max(0, i - 40), to = Math.min(pitch.length, i + 840);
+    const local = await reader.pitch(wav.subarray(from * FRAME_HOP, to * FRAME_HOP), to - from);
+    pitch.set(local.subarray(i - from, i - from + 800), i);
+  }
+  return pitch;
+}
+
+function median(arr: number[]) {
+  return arr.sort((a, b) => a - b)[arr.length >> 1];
+}
+
+/** 음색·억양 폭을 맞춘 뒤 부족한 변화만 더한다. 무성음과 쉼에는 음높이를 만들지 않는다. */
+export function shapeEndings(f0: Float32Array, endings: Ending[], expression = 1) {
+  for (const { start, end, mark } of endings) {
+    if (!mark || mark === ',') continue;
+    const voiced: number[] = [];
+    for (let i = Math.min(end, f0.length) - 1; i >= start; i--) {
+      if (voiced.length && (voiced[0] - i >= 28 || voiced[voiced.length - 1] - i > 8)) break;
+      if (f0[i] > 0 && Number.isFinite(f0[i])) voiced.push(i);
+    }
+    if (voiced.length < 5) continue;
+    voiced.reverse();
+    const notes = voiced.map(i => 12 * Math.log2(f0[i]));
+    const n = Math.min(5, Math.floor(notes.length / 3));
+    const first = median(notes.slice(0, n));
+    const change = median(notes.slice(-n)) - first;
+    const strength = Math.min(1, voiced.length / 12) * expression;
+    let delta = 0;
+    if (mark === '?') delta = Math.max(0, Math.min(5, 3.2 * strength - change));
+    if (mark === '.' || mark === '…') {
+      const fall = mark === '.' ? 1.6 : 0.8;
+      delta = Math.min(0, Math.max(-2.5, -fall * strength - change));
+    }
+    const emphasis = mark === '!' ? Math.max(0, 2.4 * strength - (Math.max(...notes) - first)) : 0;
+    for (const [j, frame] of voiced.entries()) {
+      const x = j / (voiced.length - 1);
+      const shift = delta * x * x * (3 - 2 * x) + emphasis * Math.sin(Math.PI * x) ** 2;
+      if (shift && f0[frame] >= F0_MIN && f0[frame] <= F0_MAX) {
+        f0[frame] = Math.max(F0_MIN, Math.min(F0_MAX, f0[frame] * 2 ** (shift / 12)));
+      }
+    }
+  }
+}

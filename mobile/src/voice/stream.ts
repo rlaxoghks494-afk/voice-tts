@@ -105,11 +105,16 @@ function fit(x: Float32Array, n: number): Float32Array {
 }
 
 /** 긴 파일을 한 번에 변환 (8초 블록 + 1초 문맥) */
-export async function convertLong(convert: ConvertTail, outHop: number, wav16k: Float32Array,
+export async function convertLong(convert: (window: Float32Array, tail: number, startFrame: number) => Promise<Float32Array>, outHop: number, wav16k: Float32Array,
   onProgress?: (ratio: number) => void): Promise<Float32Array> {
-  const proc = new StreamProcessor(convert, outHop, { blockFrames: 800, contextFrames: 100, fadeFrames: 5, silenceRms: 0 });
+  const blockFrames = 800;
+  let endFrame = 0;
+  const proc = new StreamProcessor((window, tail) => {
+    endFrame += blockFrames;
+    return convert(window, tail, endFrame - window.length / FRAME_HOP);
+  }, outHop, { blockFrames, contextFrames: 100, fadeFrames: 5, silenceRms: 0 });
   const parts: Float32Array[] = [];
-  const step = 800 * FRAME_HOP;
+  const step = blockFrames * FRAME_HOP;
   for (let i = 0; i < wav16k.length; i += step) {
     parts.push(...(await proc.feed(wav16k.subarray(i, i + step))));
     onProgress?.(Math.min(1, (i + step) / wav16k.length));

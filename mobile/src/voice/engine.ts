@@ -68,6 +68,8 @@ export class PitchTracker {
 }
 
 export type ConvertOptions = {
+  /** 글 읽기 전용. 파일 전체에서 이미 말끝과 억양 폭을 조절한 음높이. */
+  reading?: { pitch: Float32Array; start: number };
   semitones?: number;
   /** 뒤쪽 이 개수의 프레임(10ms)만 만들어 계산을 줄입니다 (실시간용) */
   tailFrames?: number;
@@ -82,6 +84,17 @@ export type ConvertOptions = {
   /** 억양 크기 배율 (1 = 그대로, 0.5 = 밋밋하게, 1.5 = 크게) */
   expression?: number;
 };
+
+export function stylePitch(f0: Float32Array, opts: ConvertOptions) {
+  const src = opts.source ?? (opts.pitchTracker?.mu ? { mu: opts.pitchTracker.mu, sd: opts.pitchTracker.sd } : null);
+  if (opts.target && src) mapPitch(f0, src, opts.target);
+  const ex = opts.expression ?? 1;
+  if (ex !== 1) {
+    // 억양 크기: 평소 높이를 중심으로 오르내림을 키우거나 줄입니다
+    const center = opts.target && src ? opts.target.mu : src?.mu ?? pitchStats(f0).mu;
+    if (center) for (let i = 0; i < f0.length; i++) if (f0[i] > 0) f0[i] = Math.pow(2, center + (Math.log2(f0[i]) - center) * ex);
+  }
+}
 
 /** 녹음 파일을 등록할 때는 음성 변환 모델 없이 음높이만 분석할 수 있습니다. */
 export class PitchReader {
@@ -151,17 +164,14 @@ export class VoiceEngine extends PitchReader {
     }
     const feats = repeatFrames(feats50, t50, c);
     const t = t50 * 2;
-    const f0 = await this.pitch(wav16k, t, 0);
+    const f0 = opts.reading ? new Float32Array(t) : await this.pitch(wav16k, t, 0);
+    if (opts.reading) {
+      const { pitch, start } = opts.reading;
+      f0.set(pitch.subarray(start, start + t));
+    }
     const tail = Math.min(t, opts.tailFrames ?? t);
     opts.pitchTracker?.fix(f0, t - tail);
-    const src = opts.source ?? (opts.pitchTracker?.mu ? { mu: opts.pitchTracker.mu, sd: opts.pitchTracker.sd } : null);
-    if (opts.target && src) mapPitch(f0, src, opts.target);
-    const ex = opts.expression ?? 1;
-    if (ex !== 1) {
-      // 억양 크기: 평소 높이를 중심으로 오르내림을 키우거나 줄입니다
-      const center = opts.target && src ? opts.target.mu : src?.mu ?? pitchStats(f0).mu;
-      if (center) for (let i = 0; i < f0.length; i++) if (f0[i] > 0) f0[i] = Math.pow(2, center + (Math.log2(f0[i]) - center) * ex);
-    }
+    if (!opts.reading) stylePitch(f0, opts);
     if (opts.semitones) {
       const k = Math.pow(2, opts.semitones / 12);
       for (let i = 0; i < f0.length; i++) f0[i] *= k;

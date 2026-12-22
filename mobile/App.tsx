@@ -16,6 +16,7 @@ import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, load
 import { convertToFile, measureProfile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
 import { useRealtime } from './src/voice/useRealtime';
+import { renderReading, type Ending } from './src/voice/reading';
 import { load16k } from './src/voice/load';
 
 async function pickAudio(): Promise<AudioFile | null> {
@@ -93,10 +94,10 @@ export default function App() {
     try { await fn(); } catch (e: any) { Alert.alert('문제가 생겼어요', e?.message ?? String(e)); } finally { setBusy(null); setProgress(null); }
   }, []);
 
-  const convertAndSave = useCallback(async (wav16k: Float32Array, prefix: string) => {
+  const convertAndSave = useCallback(async (wav16k: Float32Array, prefix: string, endings?: Ending[]) => {
     if (!engine) return;
     const t0 = Date.now();
-    const r = await convertToFile(engine, wav16k, semitones, prefix, setProgress, indexRate, profile, tone);
+    const r = await convertToFile(engine, wav16k, semitones, prefix, setProgress, indexRate, profile, tone, endings);
     setResultUri(r.uri);
     console.log(`변환 ${(wav16k.length / SR_16K).toFixed(1)}초 → ${((Date.now() - t0) / 1000).toFixed(1)}초 걸림`);
   }, [engine, semitones, indexRate, profile, tone]);
@@ -206,8 +207,14 @@ export default function App() {
           <Button title="내 목소리로 읽기" disabled={callWatch || registering || !ready || !text.trim() || Platform.OS !== 'android'} busy={busy === 'tts'}
             onPress={() => run('tts', async () => {
               const { synthesizeToFile } = require('./modules/phone-tts') as typeof import('./modules/phone-tts');
-              const wavUri = await synthesizeToFile(text.trim(), { rate: ttsRate });
-              await convertAndSave(await load16k(wavUri), 'tts');
+              const { wav, endings } = await renderReading(text.trim(), ttsRate, async part => {
+                const uri = await synthesizeToFile(part, { rate: ttsRate });
+                try { return await load16k(uri); }
+                finally {
+                  try { new File(uri).delete(); } catch { /* 합성이 완료된 임시 파일만 정리 */ }
+                }
+              });
+              await convertAndSave(wav, 'tts', endings);
             })} />
           <Text style={styles.small}>{profile ? `내 목소리(높이 ${profile.pitchHz}Hz, 억양 폭, 음색)에 맞춰 읽어요.` : '위에서 녹음 파일로 등록하면 내 목소리에 맞춰 읽어요.'}</Text>
         </Card>

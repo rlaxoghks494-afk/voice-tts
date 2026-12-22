@@ -137,3 +137,12 @@ test('목소리 밝기: 0이면 그대로, +6이면 높은 소리만 커짐', as
   assert.ok(level(new Brightness(sr).process(hi, 6)) / level(hi) > 1.7);
   assert.ok(level(new Brightness(sr).process(hi, -6)) / level(hi) < 0.6);
 });
+
+test('글 읽기 전용 음높이를 한 번만 적용하고 기존 반음 조절과 원본을 보존한다', async () => {
+  const e = await engine();
+  const pitch = new Float32Array(180).fill(120, 80);
+  const y = await e.convert(tone(16000), { reading: { pitch, start: 80 }, semitones: 12, expression: 1.3,
+    source: { mu: 7, sd: 0.1 }, target: { mu: 8, sd: 0.2 } });
+  assert.ok(Math.abs(y[20000] - 0.24) < 1e-3);
+  assert.equal(pitch[130], 120);
+});
