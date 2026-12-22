@@ -24,6 +24,14 @@
 - [가상 마이크 공개 구현](https://github.com/ys05086/rvc-voice-studio-mobile/tree/1fd3bf56a8ec1923184d49d3e5910702ed641a78/android/app/src/main/java/dev/virtualmic)의 앱별 오디오 정책과 마이크 선택 방식을 검토했다. 참고 구현의 라이선스는 [REFERENCE-LICENSE](modules/call-voice/REFERENCE-LICENSE)에 있다.
 - 앱 선택 및 통화 상태는 `test/CallGateTest.kt`, 변환 길이와 실패·지연 결과 처리는 `test/callPipe.test.ts`에서 검사한다. `npm run typecheck` 및 `npm test`를 mobile 폴더에서 실행한다.
 - 호스트 시험에서 250회 모델과 합성 신호로 0.5초 조각 세 개를 처리해 각 48,000바이트의 48kHz 모노 출력과 0이 아닌 값을 확인했다. 음질·닮음도 평가는 수행하지 않았다.
-- 통합 Gradle 검사는 NDK 27.1.12297006 미설치와 라이선스 승인 단계에서 중단됐다. APK를 만들거나 실기기에 설치하지 않았다.
+- 첫 통합 Gradle 검사는 NDK 27.1.12297006 미설치와 라이선스 승인 단계에서 중단됐다. 이후 아래와 같이 빌드 환경을 구성해 다시 검사했다.
 - 추가 검사에서 독립 Kotlin 컴파일은 API 37과 Shizuku 13.1.5로 Expo 연결 파일을 제외하고 통과했다. 같은 앱이 새 녹음 세션을 열 때 초기화하는 경우도 통과했다. Expo 자동 연결 목록과 안드로이드용 자바스크립트 번들에 통화 모듈이 포함된 것을 확인했다. 타입 검사와 자동 시험 33개가 통과했고 린트는 오류 0개, 기존 경고 14개였다.
 - NDK를 요구하는 앱을 뺀 임시 Gradle 프로젝트에서도 SDK 플랫폼 37.0 설치 승인 문제로 Expo 연결 파일을 포함한 컴파일을 완료하지 못했다. 개발 환경의 라이선스에 대신 동의하지 않았다.
+
+## 폴드8용 APK 빌드 결과
+
+- 소스 커밋 `406ba8f3d571b08cd5f641e2b780ff8ca542a494`에서 Expo 사전 빌드와 Gradle 9.4.1의 `:app:assembleRelease -PreactNativeArchitectures=arm64-v8a`를 실행했다. JDK 17, Android SDK 37.0, NDK 27.1.12297006 및 CMake 3.22.1을 사용했다.
+- SDK 플랫폼의 버전과 설치 경로를 공식 배포본과 맞췄다. Google 저장소 연결이 끊겼던 Kotlin 빌드 도구 2.2.10은 Maven Central에서 같은 버전으로 받았다. 전체 컴파일과 배포용 린트 검사, R8 최적화가 완료됐다.
+- 기존 배포본과 패키지명 `com.voicetts.app`, 버전 1.0.0(1), Expo 기본 디버그 서명 인증서가 일치한다. APK 서명 v2, ZIP 무결성, 16KB 정렬, 통화 서비스와 변환 코드, ONNX 실행 라이브러리 포함 여부를 확인했다.
+- APK는 51,794,001바이트다. SHA-256은 `414886ac8090d663b42cda5602d33c2b2afc7e042e01b6d5e0e0d27780b7c923`이다. 개인 학습 모델은 별도로 불러온다.
+- 실기기 설치, 통화 중 팝업, 상대방에게 들리는 소리와 원음 차단은 미검증이다.
