@@ -49,16 +49,17 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
       }
     }
     box.addView(header)
+    val probeOnly = pkg == PHONE && !supportsPhoneVoice()
     val row = LinearLayout(context)
     for (enable in listOf(false,true)) row.addView(Button(context).apply {
       text = when {
         !enable -> "내 목소리"
-        pkg != PHONE -> "변환 목소리"
+        !probeOnly -> "변환 목소리"
         converting -> "검사 중"
         else -> "송신 경로 검사"
       }
-      isEnabled = !(enable && (failed || (pkg == PHONE && converting)))
-      isSelected = !failed && enable == (converting && pkg != PHONE)
+      isEnabled = !(enable && (failed || (probeOnly && converting)))
+      isSelected = !failed && enable == (converting && !probeOnly)
       setTextColor(if (isEnabled) -1 else 0xff969fab.toInt())
       backgroundTintList = android.content.res.ColorStateList.valueOf(if (isSelected) 0xff2462d3.toInt() else 0xff33445d.toInt())
       setOnClickListener { select(epoch,enable) }

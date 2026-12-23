@@ -7,11 +7,7 @@ import android.os.SystemClock
 import android.os.IBinder
 import java.io.Closeable
 
-/** 무음만 쓰는 일회성 검사. 마이크, 수신 음성, 음소거 설정에는 접근하지 않는다. */
-internal class PhoneRoute(context: Context, private val audio: AudioManager) : Closeable {
-  // VoiceWorker에서 UID를 확인한 셸의 패키지명을 전달한다. TelecomManager는
-  // 서비스 단절 시에도 긴급 여부에 false를 반환하므로 서비스의 응답을 직접 확인한다.
-  private val calls = PhoneCallStatus(context.opPackageName) {
+internal fun phoneStatus(context: Context) = PhoneCallStatus(context.opPackageName) {
     val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
       .invoke(null, Context.TELECOM_SERVICE) as? IBinder
     val api = Class.forName("com.android.internal.telecom.ITelecomService")
@@ -19,10 +15,17 @@ internal class PhoneRoute(context: Context, private val audio: AudioManager) : C
     binder?.let { stub.getMethod("asInterface", IBinder::class.java).invoke(null, it) }
       ?.let { api to it }
   }
+
+/** 무음으로 검사한 트랙을 그대로 쓴다. 수신 오디오는 열지 않는다. */
+internal class PhoneRoute(context: Context, private val audio: AudioManager) : Closeable {
+  private val calls = phoneStatus(context)
   private val state = PhoneProbeState()
   private var out: AudioTrack? = null
   private var outputId = -1
   private var earId = -1
+  @Volatile private var validUntil = 0L
+  fun canWrite(track: AudioTrack) = SystemClock.elapsedRealtime() < validUntil && onPhone(track)
+
   private var start = 0L
   private var head = 0
   private val zeros = ByteArray(3840)
@@ -33,6 +36,18 @@ internal class PhoneRoute(context: Context, private val audio: AudioManager) : C
     requirePhone(ear != null && ear.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE &&
         (earId == -1 || ear.id == earId), "스피커폰·블루투스를 끄고 수화기를 사용하세요")
     earId = checkNotNull(ear).id
+  }
+
+  fun onPhone(track: AudioTrack): Boolean {
+    val route = if (Build.VERSION.SDK_INT >= 36) track.routedDevices.singleOrNull() else track.routedDevice
+    return route?.type == AudioDeviceInfo.TYPE_TELEPHONY && route.id == outputId
+  }
+
+  fun validate(streaming: Boolean) {
+    checkCall()
+    requirePhone(!audio.isMicrophoneMute, "전화 마이크 음소거")
+    if (streaming) requirePhone(onPhone(checkNotNull(out)), "송신 장치 변경")
+    validUntil = if (streaming) SystemClock.elapsedRealtime() + 700 else 0L
   }
 
   private fun open(): AudioTrack {
@@ -57,28 +72,29 @@ internal class PhoneRoute(context: Context, private val audio: AudioManager) : C
   }
 
   /** 한 번에 한 조각만 검사해 취소와 통화 종료를 처리한다. */
-  fun step(): String? {
+  fun step(): AudioTrack? {
     checkCall()
     try {
       val track = out ?: open()
       val wrote = track.write(zeros,0,state.rate * 2 * 40 / 1000,AudioTrack.WRITE_NON_BLOCKING)
       check(wrote >= 0)
-      val route = if (Build.VERSION.SDK_INT >= 36) track.routedDevices.singleOrNull() else track.routedDevice
       val current = track.playbackHeadPosition
-      val onlyPhone = route != null && route.type == AudioDeviceInfo.TYPE_TELEPHONY && route.id == outputId
+      val onlyPhone = onPhone(track)
       if (state.observe(wrote,onlyPhone,current != head)) {
         checkCall()
-        return "전화 송신 경로 확인 (${state.rate / 1000} kHz) · 상대방 수신 미확인"
+        return track
       }
       head = current
       if (SystemClock.elapsedRealtime() - start < 1800) return null
     } catch (e: PhoneProblem) { throw e }
       catch (_: RuntimeException) { /* 현재 형식을 열지 못하면 다음 형식을 검사한다. */ }
     close()
-    return if (state.fallback()) null else "48·16 kHz 송신 경로 확인 실패"
+    requirePhone(state.fallback(), "48·16 kHz 송신 경로 확인 실패")
+    return null
   }
 
   override fun close() {
+    validUntil = 0L
     val track = out ?: return
     out = null
     runCatching { track.pause() }

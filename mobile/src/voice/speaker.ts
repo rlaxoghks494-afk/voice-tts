@@ -55,26 +55,52 @@ export class SpeakerTurn {
   }
 }
 
-/** 마지막 재생 버퍼가 끝난 뒤 방 울림이 가실 때까지 입력을 막는다. */
+/** 스피커 출력 전에 녹음 스트림을 중지한다. 마지막 출력 확인 없이 다시 열지 않는다. */
+type Capture = {
+  pause(): Promise<void>;
+  resume(): Promise<void>;
+  isPaused(): boolean;
+  isRecording(): boolean;
+};
+
 export class SpeakerPlayback {
-  private last: string | undefined;
-  private resume = -1;
+  private last?: string;
+  private timer?: ReturnType<typeof setTimeout>;
+  private complete?: (ok: boolean) => void;
+  private stopped = false;
+  blocked = false;
 
-  begin(id: string, scheduledEnd: number) {
-    this.last = id;
-    // 오디오 이벤트를 못 받더라도 마이크가 계속 막히지 않게 한다.
-    this.resume = scheduledEnd + 0.6;
+  async play(recorder: Capture, enqueue: () => { last: string; duration: number }) {
+    if (this.stopped) return;
+    this.blocked = true;
+    await recorder.pause();
+    if (this.stopped) return;
+    if (!recorder.isPaused()) throw new Error('스피커 재생 전에 녹음을 멈추지 못했습니다.');
+    const { last, duration } = enqueue();
+    this.last = last;
+    const finished = await new Promise<boolean>(resolve => {
+      this.complete = resolve;
+      this.timer = setTimeout(() => resolve(false), Math.ceil(duration * 1000) + 4000);
+    });
+    this.complete = undefined;
+    if (this.stopped) return;
+    if (!finished) throw new Error('재생 종료를 확인할 수 없어 실시간 변환을 멈췄습니다.');
+    await recorder.resume();
+    if (this.stopped) return;
+    if (!recorder.isRecording()) throw new Error('마이크를 다시 시작하지 못했습니다.');
+    this.blocked = false;
   }
 
-  ended(id: string, now: number) {
-    if (this.last !== id) return;
+  ended(id: string, lastInQueue: boolean) {
+    if (this.stopped || !lastInQueue || id !== this.last || !this.complete) return;
     this.last = undefined;
-    this.resume = now + 0.3;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.complete?.(true), 500);
   }
 
-  blocked(now: number) {
-    if (now < this.resume) return true;
-    this.last = undefined;
-    return false;
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.complete?.(false);
   }
 }

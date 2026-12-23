@@ -15,6 +15,23 @@ internal const val STATE = 5
 internal const val INPUT = 6
 internal const val ERROR = 7
 internal const val READY = 8
+internal const val GUARD = 9
+
+internal fun shellContext(app: Context): Context {
+    // 오디오 호출자는 실제 실행 UID 2000의 셸 패키지여야 한다.
+    val context = object : ContextWrapper(app.createPackageContext("com.android.shell",0)) {
+      override fun getApplicationContext(): Context = this
+      override fun getOpPackageName() = "com.android.shell"
+      override fun getAttributionSource(): AttributionSource = AttributionSource.Builder(Process.myUid())
+        .setPid(Process.myPid()).setPackageName(packageName).build()
+    }
+    check(context.applicationInfo.uid == Process.myUid())
+    val application = object : Application() { init { attachBaseContext(context) } }
+    val at = Class.forName("android.app.ActivityThread")
+    at.getDeclaredField("mInitialApplication").apply { isAccessible = true }
+      .set(at.getMethod("currentActivityThread").invoke(null),application)
+    return context
+}
 
 /** 사용자 승인으로 시작한 Shizuku와 앱 사이의 전용 바인더. */
 class VoiceWorker(private val app: Context) : Binder() {
@@ -27,6 +44,8 @@ class VoiceWorker(private val app: Context) : Binder() {
   private var phone = false
   private var route: MicRoute? = null
   private var probe: PhoneRoute? = null
+  private var guardService: IBinder? = null
+  private var guard: GuardLink? = null
   private var capturing = false
   private var failed = false
   private var sent = 0
@@ -45,13 +64,15 @@ class VoiceWorker(private val app: Context) : Binder() {
         when (code) {
           START -> start(packet)
           SELECT -> select(packet.getInt("epoch"),packet.getBoolean("enable"))
-          OUTPUT -> if (gate.target != PHONE && gate.accepts(packet.getInt("epoch")) && !failed) {
+          GUARD -> guardService = packet.getBinder("service")
+          OUTPUT -> if (capturing && gate.accepts(packet.getInt("epoch")) && !failed) {
             val bytes = packet.getByteArray("audio")
-            if (packet.getInt("seq") != received || bytes == null || route?.offer(bytes) != true)
+            if (received >= sent || packet.getInt("seq") != received || bytes == null || route?.offer(bytes) != true)
               fail("변환 지연 또는 오류")
             else {
               mark = SystemClock.elapsedRealtime()
-              if (received++ == 0) status("변환 음성 전달 중 · 상대방 수신 미확인")
+              if (received++ == 0) status(if (gate.target == PHONE)
+                "변환음 송신 시도 중 · 원음 차단과 상대방 수신은 미확인" else "변환 음성 전달 중 · 상대방 수신 미확인")
             }
           }
           STOP -> shutdown()
@@ -70,18 +91,7 @@ class VoiceWorker(private val app: Context) : Binder() {
     val binder = checkNotNull(packet.getBinder("owner"))
     binder.linkToDeath({ handler.post { shutdown() } },0)
     client = Messenger(binder)
-    // 오디오 호출자는 실제 실행 UID 2000의 셸 패키지여야 한다.
-    context = object : ContextWrapper(app.createPackageContext("com.android.shell",0)) {
-      override fun getApplicationContext(): Context = this
-      override fun getOpPackageName() = "com.android.shell"
-      override fun getAttributionSource(): AttributionSource = AttributionSource.Builder(Process.myUid())
-        .setPid(Process.myPid()).setPackageName(packageName).build()
-    }
-    check(context.applicationInfo.uid == Process.myUid())
-    val application = object : Application() { init { attachBaseContext(context) } }
-    val at = Class.forName("android.app.ActivityThread")
-    at.getDeclaredField("mInitialApplication").apply { isAccessible = true }
-      .set(at.getMethod("currentActivityThread").invoke(null),application)
+    context = shellContext(app)
     check(context.checkSelfPermission("android.permission.MODIFY_AUDIO_ROUTING") == 0)
     audio = checkNotNull(context.getSystemService(AudioManager::class.java))
     val pm = context.packageManager
@@ -101,15 +111,19 @@ class VoiceWorker(private val app: Context) : Binder() {
     putBoolean("failed",failed)
   }, if (gate.converting) 1 else 0)
 
-  private fun reset() {
-    probe?.close()
-    probe = null
-    route?.close()
+  private fun reset(): Boolean {
+    val closed = runCatching { route?.close() }.isSuccess
     route = null
+    runCatching { probe?.close() }
+    probe = null
+    val restored = runCatching { guard?.restore() }.isSuccess
+    guard = null
     capturing = false
     failed = false
     sent = 0
     received = 0
+    check(closed)
+    return restored
   }
 
   private fun inputs() = audio.activeRecordingConfigurations.mapNotNull { config ->
@@ -121,11 +135,15 @@ class VoiceWorker(private val app: Context) : Binder() {
   private fun select(epoch: Int, enable: Boolean) {
     val pkg = gate.target ?: return
     if (!gate.select(epoch,enable)) return
-    reset()
+    if (!reset()) {
+      if (enable) gate.select(gate.epoch,false)
+      status("송신 설정 복구 미확인 · 전화 음성을 확인하세요")
+      return
+    }
     if (!enable) { status("내 목소리"); return }
     if (pkg == PHONE) {
       probe = PhoneRoute(context,audio)
-      status("송신 경로 검사 중 · 내 목소리가 들립니다")
+      status("송신 경로 확인 중 · 아직 원음이 들립니다")
       return
     }
     status("경로 확인 중 · 원음 주의")
@@ -151,7 +169,8 @@ class VoiceWorker(private val app: Context) : Binder() {
     if (failed) return
     failed = true
     route?.silence()
-    status("$reason · 원음 주의 · 내 목소리로 복귀 가능")
+    status(if (gate.target == PHONE) "$reason · 변환 중단 · 내 목소리를 눌러 복귀하세요"
+      else "$reason · 원음 주의 · 내 목소리로 복귀 가능")
   }
 
   private fun capture(link: MicRoute) {
@@ -161,24 +180,44 @@ class VoiceWorker(private val app: Context) : Binder() {
         handler.post {
           if (gate.accepts(epoch) && !failed) {
             if (sent - received >= 3) fail("변환 지연")
-            else try { post(INPUT,Bundle().apply { putByteArray("audio",block) },sent++) }
+            else try { post(INPUT,Bundle().apply { putByteArray("audio",block); putInt("rate",link.rate) },sent++) }
             catch (_: Throwable) { shutdown() }
           }
         }
       }, { handler.post { if (gate.accepts(epoch)) fail("마이크 오류") } })
       capturing = true
       mark = SystemClock.elapsedRealtime()
-      status("변환 준비 중 · 원음 주의")
+      status(if (gate.target == PHONE) "변환 준비 중 · 원음 차단 설정 적용 · 실제 수신 미확인"
+        else "변환 준비 중 · 원음 주의")
     } catch (_: Throwable) { fail("마이크 연결 실패") }
   }
 
   private fun inspect(test: PhoneRoute) {
-    val result = try { test.step() ?: return }
-      catch (e: PhoneProblem) { e.label }
-      catch (_: Throwable) { "전화 경로 확인 불가" }
-    reset()
+    val result = try {
+      val activeGuard = guard
+      if (activeGuard != null) {
+        activeGuard.verify()
+        test.validate(!failed)
+        if (!failed && SystemClock.elapsedRealtime() - mark > 4000) fail("변환 응답 없음")
+        return
+      }
+      val track = test.step() ?: return
+      if (!supportsPhoneVoice()) throw PhoneProblem("송신 경로 확인 · 이 기기는 검사만 지원")
+      requirePhone(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == 0, "마이크 권한 없음")
+      val control = GuardLink(guardService ?: throw PhoneProblem("송신 보호 서비스 미연결"))
+      guard = control
+      control.arm()
+      test.validate(true)
+      val link = MicRoute(context,audio)
+      route = link
+      link.usePhoneTrack(track, test)
+      capture(link)
+      return
+    } catch (e: PhoneProblem) { e.label }
+      catch (_: Throwable) { "전화 전환 중단" }
+    val restored = reset()
     gate.select(gate.epoch,false)
-    status("$result · 원음 차단 안 함")
+    status(if (restored) "$result · 원음 주의" else "송신 설정 복구 미확인 · 전화 음성을 확인하세요")
   }
 
   private fun poll() {
@@ -188,12 +227,17 @@ class VoiceWorker(private val app: Context) : Binder() {
       val active = if (voip && selected.isNotEmpty()) inputs() else emptyList()
       val pkg = callTarget(phone,mode == AudioManager.MODE_IN_CALL,voip,selected,active.map { it.first to it.second })
       if (gate.detect(pkg,active.map { it.third.clientAudioSessionId }.toSet())) {
-        reset()
-        status(if (pkg == PHONE) "내 목소리 · 수화기에서 경로 검사만 가능" else "내 목소리")
+        val restored = reset()
+        status(when {
+          !restored -> "송신 설정 복구 미확인 · 전화 음성을 확인하세요"
+          pkg != PHONE -> "내 목소리"
+          supportsPhoneVoice() -> "내 목소리 · 수화기 전용 실험 · 변환 시 원음 노출 또는 무음 가능"
+          else -> "내 목소리 · 수화기에서 경로 검사만 가능"
+        })
       }
       probe?.let { inspect(it) }
       val link = route
-      if (link != null && !failed) {
+      if (pkg != PHONE && link != null && !failed) {
         val elapsed = SystemClock.elapsedRealtime() - mark
         val linked = active.isNotEmpty() && active.all { link.connected(it.third) }
         when {

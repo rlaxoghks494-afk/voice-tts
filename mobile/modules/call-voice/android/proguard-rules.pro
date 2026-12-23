@@ -1,1 +1,2 @@
 -keep class expo.modules.callvoice.VoiceWorker { *; }
+-keep class expo.modules.callvoice.PhoneGuard { *; }

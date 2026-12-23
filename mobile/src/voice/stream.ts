@@ -4,7 +4,10 @@ import { concat, FRAME_HOP, rms } from './dsp';
 /** 16kHz window를 받아, 뒤쪽 tailFrames(10ms 단위) 만큼의 출력(outHop*tailFrames 샘플)을 돌려줍니다. */
 export type ConvertTail = (window: Float32Array, tailFrames: number) => Promise<Float32Array>;
 
+// 마지막 100ms는 다음 창에서 문맥을 확보한 뒤 쓴다. 첫 20ms만 겹친다.
+export const JOIN_FRAMES = 10;
 export type StreamOptions = {
+  stableJoin?: boolean;
   blockFrames?: number;   // 한 번에 변환할 길이 (10ms 단위). 실시간 40 = 0.4초
   contextFrames?: number; // 앞쪽 문맥 길이. 길수록 자연스럽지만 느림
   fadeFrames?: number;    // 크로스페이드 길이
@@ -20,12 +23,15 @@ export class StreamProcessor {
   private fadeIn: number;
   private fadeOut: number;
   private silence: number;
+  private stable: boolean;
 
   constructor(private convert: ConvertTail, private outHop: number, opts: StreamOptions = {}) {
     this.block = (opts.blockFrames ?? 40) * FRAME_HOP;
     this.context = (opts.contextFrames ?? 100) * FRAME_HOP;
-    this.fadeIn = (opts.fadeFrames ?? 4) * FRAME_HOP;
-    this.fadeOut = (opts.fadeFrames ?? 4) * outHop;
+    this.stable = !!opts.stableJoin;
+    const frames = this.stable ? JOIN_FRAMES : opts.fadeFrames ?? 4;
+    this.fadeIn = frames * FRAME_HOP;
+    this.fadeOut = frames * outHop;
     this.silence = opts.silenceRms ?? 0.005;
   }
 
@@ -81,6 +87,20 @@ export class StreamProcessor {
     const head = converted.subarray(0, this.fadeOut);
     const body = converted.subarray(this.fadeOut);
     let result: Float32Array;
+    if (this.tail && this.stable) {
+      // 새 창에서 파형이 가장 잘 맞는 지점을 찾는다. 위치 보정량은 블록마다 새로
+      // 정하고, 이번 블록에서 쓴 만큼 다음 꼬리의 시작을 옮겨 중복 재생을 막는다.
+      const n = 2 * this.outHop;
+      const lag = matchPhase(this.tail, head, n);
+      result = converted.slice(lag, lag + blockOut);
+      for (let i = 0; i < n; i++) {
+        const w = 0.5 - 0.5 * Math.cos(Math.PI * i / (n - 1));
+        result[i] = this.tail[i] * (1 - w) + result[i] * w;
+      }
+      this.tail = new Float32Array(this.fadeOut);
+      this.tail.set(converted.subarray(lag + blockOut));
+      return result;
+    }
     if (this.tail && this.fadeOut) {
       const mixed = new Float32Array(this.fadeOut);
       for (let i = 0; i < this.fadeOut; i++) {
@@ -94,6 +114,36 @@ export class StreamProcessor {
     this.tail = body.slice(body.length - this.fadeOut);
     return result;
   }
+}
+
+// 정규화 상호상관으로 14ms 이내만 탐색한다. 무음이나 관련 없는 소리는 이동하지 않는다.
+function matchPhase(a: Float32Array, b: Float32Array, n: number) {
+  const stride = Math.max(1, Math.floor(n / 160));
+  let energy = 0;
+  for (let i = 0; i < n; i += stride) energy += a[i] * a[i];
+  if (energy < 1e-6 * n / stride) return 0;
+  const score = (shift: number) => {
+    let dot = 0, power = 0;
+    for (let i = 0; i < n; i += stride) {
+      const v = b[i + shift];
+      dot += a[i] * v;
+      power += v * v;
+    }
+    return dot / Math.sqrt(energy * power + 1e-12) - 0.04 * shift / n;
+  };
+  let best = 0, peak = Math.max(0.42, score(0));
+  if (peak > 0.99) return 0;
+  const limit = Math.floor(n * 0.7);
+  for (let j = stride; j <= limit; j += stride) {
+    const c = score(j);
+    if (c > peak) { best = j; peak = c; }
+  }
+  const center = best;
+  for (let j = Math.max(1, center - stride + 1); j <= Math.min(limit, center + stride - 1); j++) {
+    const c = score(j);
+    if (c > peak) { best = j; peak = c; }
+  }
+  return best;
 }
 
 function fit(x: Float32Array, n: number): Float32Array {

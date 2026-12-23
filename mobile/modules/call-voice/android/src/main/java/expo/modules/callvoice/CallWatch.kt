@@ -29,7 +29,24 @@ class CallWatch : Service(), ServiceConnection {
   private var apps = arrayListOf<String>()
   private val args by lazy {
     Shizuku.UserServiceArgs(ComponentName(this,VoiceWorker::class.java)).daemon(false)
-      .processNameSuffix("voice_calls").debuggable(false).version(2)
+      .processNameSuffix("voice_calls").debuggable(false).version(3)
+  }
+  private val guardArgs by lazy {
+    Shizuku.UserServiceArgs(ComponentName(this, PhoneGuard::class.java)).daemon(false)
+      .processNameSuffix("voice_restore").debuggable(false).version(1)
+  }
+  private var boundGuard = false
+  private var guardBinder: IBinder? = null
+  private fun attachGuard() {
+    if (!ending && remote != null && guardBinder != null)
+      send(GUARD,Bundle().apply { putBinder("service",guardBinder) })
+  }
+  private val guardConnection = object : ServiceConnection {
+    override fun onServiceConnected(name: ComponentName, service: IBinder) {
+      guardBinder = service
+      attachGuard()
+    }
+    override fun onServiceDisconnected(name: ComponentName) { guardBinder = null }
   }
   private val popup by lazy {
     VoicePopup(this) { id,enable ->
@@ -59,6 +76,10 @@ class CallWatch : Service(), ServiceConnection {
       startForeground(110,notice("연결 중"))
       CallBus.current = this
       CallBus.report("연결 중",true)
+      if (PHONE in apps && supportsPhoneVoice()) runCatching {
+        Shizuku.bindUserService(guardArgs,guardConnection)
+        boundGuard = true
+      }
       Shizuku.bindUserService(args,this)
       main.postDelayed({ if (!ready) finish("Shizuku 연결 시간 초과") },12000)
       checkPermissions()
@@ -81,6 +102,7 @@ class CallWatch : Service(), ServiceConnection {
     try {
       service.linkToDeath({ main.post { finish("연결 종료 · 원음 주의") } },0)
       send(START,Bundle().apply { putBinder("owner",inbox.binder); putStringArrayList("apps",apps) })
+      attachGuard()
     } catch (_: Throwable) { finish("연결 실패") }
   }
   override fun onServiceDisconnected(name: ComponentName) = finish("연결 해제 · 원음 주의")
@@ -116,7 +138,7 @@ class CallWatch : Service(), ServiceConnection {
         CallBus.report(text,true)
       }
       INPUT -> if (epoch == msg.arg1) CallBus.send?.invoke("callInput",mapOf(
-        "key" to key,"seq" to msg.arg2,"pcm" to Base64.encodeToString(b.getByteArray("audio"),Base64.NO_WRAP)))
+        "key" to key,"seq" to msg.arg2,"rate" to b.getInt("rate",48000),"pcm" to Base64.encodeToString(b.getByteArray("audio"),Base64.NO_WRAP)))
     }
   }
 
@@ -135,6 +157,7 @@ class CallWatch : Service(), ServiceConnection {
     runCatching { popup.hide() }
     if (remote != null) send(STOP,Bundle())
     runCatching { Shizuku.unbindUserService(args,this,true) }
+    if (boundGuard) runCatching { Shizuku.unbindUserService(guardArgs,guardConnection,true) }
     if (CallBus.current === this) CallBus.current = null
     runCatching {
       CallBus.send?.invoke("callReset",mapOf("key" to ""))

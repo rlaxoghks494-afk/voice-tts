@@ -48,3 +48,15 @@ test('순서가 잘못된 조각 거부', async () => {
   await pipe.push({ ...packet, seq: 1 }, settings);
   assert.deepEqual(outputs, ['']);
 });
+
+test('기본 전화의 16kHz 송신 형식으로 0.5초씩 변환하고 지원하지 않는 속도는 거부', async () => {
+  const { pipe, settings, outputs } = setup(async () => new Float32Array(24000).fill(0.15));
+  for (let seq = 0; seq < 3; seq++) await pipe.push({ ...packet, seq, rate: 16000 }, settings);
+  for (const pcm of outputs) {
+    const data = Buffer.from(pcm, 'base64');
+    assert.equal(data.length, 16000);
+    assert.ok(data.readInt16LE(12000) > 0);
+  }
+  await pipe.push({ ...packet, seq: 3, rate: 22050 }, settings);
+  assert.equal(outputs[3], '');
+});

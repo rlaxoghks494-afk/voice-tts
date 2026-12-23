@@ -11,7 +11,7 @@ test('스피커에서 10초 연속 발화와 0.5초 미만의 마지막 음절�
   for (const count of [1, 3, 10, 100, 103, 600]) {
     const turn = new SpeakerTurn();
     const proc = new StreamProcessor(async (x, tail) => x.slice(-tail * 160), 160,
-      { blockFrames: 50, contextFrames: 50, silenceRms: 0 });
+      { blockFrames: 50, contextFrames: 50, silenceRms: 0, stableJoin: true });
     const output: Float32Array[] = [];
     for (let i = 0; i < count + 12; i++) {
       const packet = turn.push(frame(i < count ? 0.1 : 0));
@@ -43,19 +43,64 @@ test('약한 첫소리와 말끝, 1.1초 숨 고르기를 보존하고 대기 �
   assert.equal(turn.push(frame(0.1))!.audio.length, 1600);
 });
 
-test('스피커 재생 종료와 방 울림 동안만 입력을 막고, 오래된 종료 알림은 무시', () => {
+test('재생 전에 녹음을 멈추고 마지막 버퍼가 끝난 뒤에만 다시 연다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const gate = new SpeakerPlayback();
-  assert.equal(gate.blocked(0), false);
-  gate.begin('2', 12);
-  gate.ended('1', 2);
-  assert.ok(gate.blocked(11.8));
-  gate.ended('2', 12);
-  assert.ok(gate.blocked(12.2));
-  assert.ok(!gate.blocked(12.31));
-  gate.begin('3', 15);
-  assert.ok(!gate.blocked(15.7));
-  gate.ended('3', 15.8);
-  assert.ok(!gate.blocked(15.9));
+  let paused = false;
+  const recorder = {
+    async pause() { paused = true; }, async resume() { paused = false; },
+    isPaused: () => paused, isRecording: () => !paused,
+  };
+  const job = gate.play(recorder, () => {
+    assert.ok(paused);
+    return { last: '2', duration: 10 };
+  });
+  await Promise.resolve();
+  gate.ended('1', true);
+  gate.ended('2', false);
+  t.mock.timers.tick(12000);
+  assert.ok(paused && gate.blocked);
+  gate.ended('2', true);
+  t.mock.timers.tick(499);
+  assert.ok(paused && gate.blocked);
+  t.mock.timers.tick(1);
+  await job;
+  assert.ok(!paused && !gate.blocked);
+  const lost = gate.play(recorder, () => ({ last: '3', duration: 1 }));
+  await Promise.resolve();
+  t.mock.timers.tick(5001);
+  await assert.rejects(lost, /종료/);
+  assert.ok(paused);
+  gate.stop();
+});
+
+test('재생 도중 정지하면 늦은 종료 알림이 와도 녹음을 재개하지 않는다', async () => {
+  const gate = new SpeakerPlayback();
+  const job = gate.play({
+    async pause() {}, async resume() { assert.fail(); },
+    isPaused: () => true, isRecording: () => false,
+  }, () => ({ last: '1', duration: 5 }));
+  await Promise.resolve();
+  gate.stop();
+  gate.ended('1', true);
+  await job;
+});
+
+test('실시간 변환 경계에서 위상이 반대인 음과 끝의 무성음 오류를 보정한다', async () => {
+  let sign = 1;
+  const proc = new StreamProcessor(async (input, tail) => {
+    const out = input.slice(-tail * 160).map(x => sign * x);
+    out.fill(0, out.length - 800);
+    sign *= -1;
+    return out;
+  }, 160, { blockFrames: 50, contextFrames: 50, stableJoin: true });
+  const x = Float32Array.from({length: 48000}, (_,i) => Math.sin(i * Math.PI / 80));
+  const y = concat([...await proc.feed(x), ...await proc.flush()]);
+  assert.equal(x.length, y.length);
+  for (let i = 480; i < y.length - 1600; i += 160) {
+    const power = y.subarray(i, i+160).reduce((a, v) => a+v*v, 0)/160;
+    assert.ok(power > 0.47 && power < 0.53);
+  }
 });
 
 test('큰 발화 뒤 작은 배경음이 이어져도 끝을 감지하고 다음 발화를 받는다', () => {

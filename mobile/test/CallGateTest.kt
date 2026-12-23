@@ -50,7 +50,43 @@ private fun testPhoneStatus() {
   println("전화 서비스 호출자, 상태 재확인, 권한 거부, 연결 종료, 긴급 통화 검사 통과")
 }
 
+private fun testPhoneMute() {
+  var mode = 0
+  val writes = mutableListOf<Int>()
+  val control = PhoneMute({ mode }, { writes.add(it); mode = it })
+  control.arm(0)
+  check(mode == 1 && control.owned)
+  control.renew(2000)
+  check(!control.expired(4499) && control.expired(4500))
+  check(runCatching { control.renew(4500) }.isFailure)
+  control.restore()
+  control.restore()
+  check(mode == 0 && !control.owned && writes == listOf(1,0))
+  mode = 2
+  check(runCatching { control.arm(5000) }.isFailure && writes.size == 2)
+  mode = 0
+  control.arm(6000)
+  mode = 2
+  check(runCatching { control.verify() }.isFailure)
+  check(runCatching { control.restore() }.isFailure && mode == 2)
+  check(!control.owned && writes == listOf(1,0,1))
+  mode = 0
+  val partial = PhoneMute({ mode }, { mode = it; if (it == 1) error("응답 오류") })
+  check(runCatching { partial.arm(8000) }.isFailure && mode == 0 && !partial.owned)
+  val ignored = PhoneMute({ 0 }, {})
+  check(runCatching { ignored.arm(9000) }.isFailure && !ignored.owned)
+  var restored = false
+  val retry = PhoneMute({ mode }, { if (it == 1 || restored) mode = it })
+  retry.arm(10000)
+  check(runCatching { retry.restore() }.isFailure && retry.owned)
+  restored = true
+  retry.restore()
+  check(!retry.owned && mode == 0)
+  println("송신 설정 충돌, 적용 실패, 연결 만료, 복구 재시도 검사 통과")
+}
+
 fun main() {
+  testPhoneMute()
   testPhoneStatus()
   val apps = mapOf(10001 to "a", 10002 to "b")
   val mic = listOf(10001 to "a")

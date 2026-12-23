@@ -11,7 +11,15 @@ import kotlin.concurrent.thread
 internal class MicRoute(private val context: Context, private val audio: AudioManager) : Closeable {
   private var policy: Any? = null
   private var track: AudioTrack? = null
+  private var phone: PhoneRoute? = null
+  val rate get() = track?.sampleRate ?: 48000
   private var mic: AudioRecord? = null
+
+  fun usePhoneTrack(out: AudioTrack, current: PhoneRoute) {
+    check(current.onPhone(out) && out.sampleRate in listOf(48000,16000))
+    phone = current
+    track = out
+  }
   private var io: Thread? = null
   @Volatile private var paused = false
   private val queue = ArrayBlockingQueue<ByteArray>(3)
@@ -55,11 +63,13 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
       input.audioDevice?.type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX
 
   fun capture(samples: (ByteArray) -> Unit, error: () -> Unit) {
-    val source = AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.MIC)
+    val cellular = phone
+    val kind = if (cellular == null) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.VOICE_COMMUNICATION
+    val source = AudioRecord.Builder().setAudioSource(kind)
       .setAudioFormat(AudioFormat.Builder().setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_IN_MONO)
         .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
       .setBufferSizeInBytes(maxOf(16000, 2 * AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)))
-      .setPrivacySensitive(false).build()
+      .apply { if (cellular == null) setPrivacySensitive(false) }.build()
     mic = source
     val device = audio.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
     check(device != null && source.setPreferredDevice(device))
@@ -70,22 +80,29 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
       try {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
         val input = ByteArray(16000)
-        val silence = ByteArray(960)
+        val silence = ByteArray(rate / 50)
+        var lastCheck = 0L
         var count = 0
         var pending: ByteArray? = null
         var offset = 0
         while (!paused) {
+          if (cellular != null && android.os.SystemClock.elapsedRealtime() >= lastCheck) {
+            check(cellular.canWrite(out))
+            lastCheck = android.os.SystemClock.elapsedRealtime() + 20
+          }
           val read = source.read(input, count, minOf(320, input.size - count), AudioRecord.READ_NON_BLOCKING)
           check(read >= 0)
           count += read
           if (count == input.size) {
-            check(source.routedDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_MIC && source.activeRecordingConfiguration?.isClientSilenced != true)
+            val silenced = source.activeRecordingConfiguration?.isClientSilenced
+            check(source.routedDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_MIC)
+            check(if (cellular == null) silenced != true else silenced == false)
             samples(input.copyOf())
             count = 0
           }
           if (pending == null) pending = queue.poll()
           val block = pending ?: silence
-          val wrote = out.write(block, offset, minOf(960,block.size - offset), AudioTrack.WRITE_NON_BLOCKING)
+          val wrote = out.write(block, offset, minOf(silence.size,block.size - offset), AudioTrack.WRITE_NON_BLOCKING)
           check(wrote >= 0)
           if (pending != null) {
             offset += wrote
@@ -97,7 +114,7 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
     }
   }
 
-  fun offer(data: ByteArray) = !paused && data.size == 48000 && queue.offer(data)
+  fun offer(data: ByteArray) = !paused && data.size == rate && queue.offer(data)
 
   /** 변환 실패 시 원음을 자동으로 재개하지 않고 기존 가상 경로를 유지한다. */
   fun silence() {
@@ -107,13 +124,13 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
     runCatching { io?.join(200) }
     runCatching { mic?.stop() }
     runCatching { mic?.release() }
-    runCatching { track?.pause(); track?.flush(); track?.play() }
+    runCatching { track?.pause(); track?.flush(); if (phone == null) track?.play() }
     queue.clear()
   }
 
   override fun close() {
     silence()
-    runCatching { track?.release() }
+    if (phone == null) runCatching { track?.release() }
     policy?.let { AudioManager::class.java.getMethod("unregisterAudioPolicy", it.javaClass).invoke(audio,it) }
     policy = null
   }
