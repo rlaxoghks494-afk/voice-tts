@@ -1,6 +1,57 @@
 package expo.modules.callvoice
 
+private class TestTelecom {
+  var active = true
+  var denied = false
+  var emergencyReads = 0
+  var urgent: () -> Boolean? = { false }
+  fun isInManagedCall(pkg: String, tag: String?): Boolean {
+    check(pkg == "com.android.shell" && tag == null)
+    if (denied) throw SecurityException("비공개 정보")
+    return active
+  }
+  fun isInEmergencyCall(): Boolean? {
+    emergencyReads++
+    return urgent()
+  }
+}
+
+private fun testPhoneStatus() {
+  fun rejects(label: String, action: () -> Unit) {
+    val problem = runCatching(action).exceptionOrNull()
+    check(problem is PhoneProblem && problem.label == label) { "예상한 중단 사유 $label, 결과 $problem" }
+  }
+  val caller = "com.android.shell"
+  val phone = TestTelecom()
+  var connections = 0
+  val status = PhoneCallStatus(caller) { connections++; TestTelecom::class.java to phone }
+  rejects("기본 전화 통화 모드가 바뀌었습니다") { status.check(false) }
+  check(connections == 0)
+  rejects("전화 서비스 · 응답 없음") { PhoneCallStatus(caller) { null }.check(true) }
+  rejects("전화 서비스 · 권한 거부") { PhoneCallStatus(caller) { throw SecurityException() }.check(true) }
+  rejects("통화 상태 · 기능 접근 불가") { PhoneCallStatus(caller) { Any::class.java to Any() }.check(true) }
+  phone.denied = true
+  rejects("통화 상태 · 권한 거부") { status.check(true) }
+  phone.denied = false
+  phone.active = false
+  rejects("시스템에서 진행 중인 전화를 찾지 못했습니다") { status.check(true) }
+  check(phone.emergencyReads == 0)
+  phone.active = true
+  status.check(true)
+  phone.urgent = { throw java.io.IOException("서비스 연결 종료") }
+  rejects("긴급 통화 여부 · 조회 실패") { status.check(true) }
+  phone.urgent = { throw SecurityException("비공개 정보") }
+  rejects("긴급 통화 여부 · 권한 거부") { status.check(true) }
+  phone.urgent = { null }
+  rejects("긴급 통화 여부 · 응답 없음") { status.check(true) }
+  phone.urgent = { true }
+  rejects("긴급 통화로 확인되어 검사를 중지했습니다") { status.check(true) }
+  check(connections == 1 && phone.emergencyReads == 5)
+  println("전화 서비스 호출자, 상태 재확인, 권한 거부, 연결 종료, 긴급 통화 검사 통과")
+}
+
 fun main() {
+  testPhoneStatus()
   val apps = mapOf(10001 to "a", 10002 to "b")
   val mic = listOf(10001 to "a")
   check(communicationTarget(true, apps, mic) == "a")

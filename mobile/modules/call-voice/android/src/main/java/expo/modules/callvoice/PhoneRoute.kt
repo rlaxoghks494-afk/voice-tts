@@ -4,12 +4,21 @@ import android.content.Context
 import android.media.*
 import android.os.Build
 import android.os.SystemClock
-import android.telecom.TelecomManager
+import android.os.IBinder
 import java.io.Closeable
 
 /** 무음만 쓰는 일회성 검사. 마이크, 수신 음성, 음소거 설정에는 접근하지 않는다. */
-internal class PhoneRoute(private val context: Context, private val audio: AudioManager) : Closeable {
-  private val telecom by lazy { checkNotNull(context.getSystemService(TelecomManager::class.java)) }
+internal class PhoneRoute(context: Context, private val audio: AudioManager) : Closeable {
+  // VoiceWorker에서 UID를 확인한 셸의 패키지명을 전달한다. TelecomManager는
+  // 서비스 단절 시에도 긴급 여부에 false를 반환하므로 서비스의 응답을 직접 확인한다.
+  private val calls = PhoneCallStatus(context.opPackageName) {
+    val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
+      .invoke(null, Context.TELECOM_SERVICE) as? IBinder
+    val api = Class.forName("com.android.internal.telecom.ITelecomService")
+    val stub = Class.forName(api.name + "\$Stub")
+    binder?.let { stub.getMethod("asInterface", IBinder::class.java).invoke(null, it) }
+      ?.let { api to it }
+  }
   private val state = PhoneProbeState()
   private var out: AudioTrack? = null
   private var outputId = -1
@@ -19,11 +28,7 @@ internal class PhoneRoute(private val context: Context, private val audio: Audio
   private val zeros = ByteArray(3840)
 
   private fun checkCall() {
-    val normal = runCatching {
-      audio.mode == AudioManager.MODE_IN_CALL && telecom.isInManagedCall &&
-        TelecomManager::class.java.getMethod("isInEmergencyCall").invoke(telecom) == false
-    }.getOrDefault(false)
-    requirePhone(normal, "긴급 통화이거나 일반 전화 연결 확인 불가")
+    calls.check(phoneQuery("통화 모드") { audio.mode } == AudioManager.MODE_IN_CALL)
     val ear = audio.communicationDevice
     requirePhone(ear != null && ear.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE &&
         (earId == -1 || ear.id == earId), "스피커폰·블루투스를 끄고 수화기를 사용하세요")

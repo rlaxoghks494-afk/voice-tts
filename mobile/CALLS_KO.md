@@ -58,3 +58,10 @@
 - 소스 커밋 `108167a72de5720b71976ff95bb7653c8928baae`에서 arm64-v8a용 배포 APK를 만들었다. [글 읽기 억양](READING_KO.md), [스피커 긴 문장 처리](SPEAKER_KO.md), 기본 전화 선택과 송신 경로 검사 코드를 포함한다. 기본 전화에서 음성을 변환하거나 원음을 차단하지 않는다.
 - 타입 검사, 자동 시험 45개, Gradle 배포 빌드 및 서명 v2, ZIP 무결성, 16KB 정렬 검사를 통과했다. 린트 오류는 0개, 기존 경고는 14개였다. 이전 APK와 패키지명, 버전, 서명 인증서, 요청 권한 목록이 일치한다. APK 안의 자바스크립트 번들과 안드로이드 코드에서 변경 항목도 확인했다.
 - 파일 크기는 51,806,405바이트다. SHA-256은 `6e5d82f711c8e0900192b7407303d4ab7b7112cb2bb9f35807043bf116ad0cfa`이다. 폴드8 설치와 실기기 동작은 확인하지 않았다.
+
+## 2026년 12월 23일 기본 전화 상태 확인 수정
+
+- 폴드8의 사용자 화면에서 기본 전화 팝업과 기존의 복합 오류 문구를 확인했다. 통화 모드, 시스템의 통화 감지, 긴급 여부, 조회 예외가 한 문구로 합쳐져 있었다. 어느 검사에서 중지됐는지, 무음 출력이 시작됐는지, 녹음이나 전사가 영향을 줬는지 화면만으로 확정할 수 없다.
+- 안드로이드 17의 [ContextWrapper](https://android.googlesource.com/platform/frameworks/base/+/android17-release/core/java/android/content/ContextWrapper.java)는 서비스 조회를 내부 컨텍스트에 위임한다. [ContextImpl](https://android.googlesource.com/platform/frameworks/base/+/android17-release/core/java/android/app/ContextImpl.java)은 패키지 컨텍스트를 만들 때 기존 호출 패키지명을 유지할 수 있다. [TelecomServiceImpl](https://android.googlesource.com/platform/packages/services/Telecomm/+/android17-release/src/com/android/server/telecom/TelecomServiceImpl.java)은 호출 UID와 패키지의 일치 여부 및 권한을 확인한다. 이 과정에서 거부됐을 가능성이 있다.
+- [TelecomManager](https://android.googlesource.com/platform/frameworks/base/+/android17-release/telecomm/framework/java/android/telecom/TelecomManager.java)는 서비스가 없거나 원격 오류가 나도 긴급 여부에 false를 반환한다. 이제 [동일한 전화 서비스](https://android.googlesource.com/platform/frameworks/base/+/android17-release/telecomm/framework/java/com/android/internal/telecom/ITelecomService.aidl)에 실행 UID를 확인한 Shizuku 셸의 패키지명으로 통화 상태를 조회하고 매번 긴급 여부를 확인한다. 비공개 인터페이스가 없거나 접근이 거부되거나 응답이 없으면 검사를 중단한다. 팝업은 전화번호와 예외 원문을 표시하지 않는다.
+- 통화 모듈의 배포용 Kotlin 컴파일, 모의 전화 서비스 검사, 타입 검사, 자동 시험 45개가 통과했다. 린트 오류 0개, 기존 경고 14개다. 모의 시험에서 권한 거부, 통화 미감지, 진행 중 연결 종료, 빈 응답, 긴급 통화 시 중단을 확인했다. 새 APK는 빌드하지 않았다. 삼성 기기의 인터페이스 접근 여부와 실제 송신 경로는 미확인이다. 기본 전화의 원음 차단과 음성 변환은 구현하지 않았다.
