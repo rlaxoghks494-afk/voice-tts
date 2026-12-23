@@ -15,6 +15,7 @@ import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
 import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, withPitchReader } from './src/voice/model';
 import { convertToFile, measureProfile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
+import { PAUSE_MS } from './src/voice/speaker';
 import { useRealtime } from './src/voice/useRealtime';
 import { renderReading, type Ending } from './src/voice/reading';
 import { load16k } from './src/voice/load';
@@ -251,9 +252,15 @@ export default function App() {
           </Card>
         ) : null}
 
-        <Card title="3. 실시간 변환" hint="말하면 0.5~1초 뒤에 내 목소리로 나옵니다. 이어폰을 쓰거나, 이어폰이 없으면 스피커 모드를 켜세요. 이 기능은 폰에서 미리 듣는 용도입니다.">
+        <Card title="3. 실시간 변환" hint={speakerMode
+          ? `길게 말한 뒤 약 ${PAUSE_MS / 1000}초 쉬면 변환한 목소리가 나옵니다. 재생이 끝나고 ‘듣는 중’으로 바뀌면 다시 말하세요.`
+          : '이어폰으로 0.5~1초 뒤 변환된 목소리를 듣습니다. 이어폰이 없으면 스피커 모드를 켜세요.'}>
           <Text style={styles.small}>
-            {realtime.status === 'live' ? `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (500ms보다 작아야 끊기지 않음)` : ''}` : realtime.status === 'starting' ? '시작하는 중…' : realtime.error ?? '대기 중'}
+            {realtime.status === 'live'
+              ? speakerMode
+                ? (realtime.playing ? '● 재생 중' : '● 듣는 중')
+                : `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (500ms보다 작아야 끊기지 않음)` : ''}`
+              : realtime.status === 'starting' ? '시작하는 중…' : realtime.error ?? '대기 중'}
           </Text>
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />

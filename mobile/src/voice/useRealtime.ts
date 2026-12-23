@@ -2,9 +2,10 @@
 import { useCallback, useRef, useState } from 'react';
 import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 'react-native-audio-api';
 
-import { resample, rms, SR_16K } from './dsp';
+import { resample, SR_16K } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
 import { Brightness, DEFAULT_TONE, EqMatcher, type Tone, type VoiceProfile } from './timbre';
+import { SpeakerPlayback, SpeakerTurn } from './speaker';
 import { StreamProcessor } from './stream';
 
 export type RealtimeStatus = 'idle' | 'starting' | 'live' | 'error';
@@ -15,6 +16,7 @@ export const BLOCK_FRAMES = 50;
 export function useRealtime() {
   const [status, setStatus] = useState<RealtimeStatus>('idle');
   const [error, setError] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
   const [lagMs, setLagMs] = useState<number | null>(null);
   const refs = useRef<{ recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean } }>({});
 
@@ -23,6 +25,8 @@ export function useRealtime() {
     if (r.session) r.session.stopped = true;
     refs.current = {};
     try { r.recorder?.clearOnAudioReady(); await r.recorder?.stop(); } catch {}
+    setPlaying(false);
+    try { if (r.queue) r.queue.onbufferended = null; } catch {}
     try { r.queue?.stop(); await r.ctx?.close(); } catch {}
     setStatus((s) => (s === 'error' ? s : 'idle'));
   }, []);
@@ -51,35 +55,49 @@ export function useRealtime() {
     queue.connect(ctx.destination);
     queue.start();
 
-    const proc = new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, expression: params.current.tone.expression }), engine.outHop, {
+    const processor = (speaker: boolean) => new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, expression: params.current.tone.expression }), engine.outHop, {
       blockFrames: BLOCK_FRAMES,
       // 앞쪽 문맥 0.5초. 1.2초일 때는 0.4초 소리마다 1.6초를 계산해야 해서 폰이 못 따라가 끊겼습니다.
       // 음높이 흔들림은 PitchTracker가 따로 잡아 줍니다.
       contextFrames: 50,
+      // 스피커는 이미 발화 구간을 골랐다. 0.5초 평균이 작은 첫소리와 말끝도 변환한다.
+      silenceRms: speaker ? 0 : 0.005,
     });
+    const turn = new SpeakerTurn();
+    const playback = new SpeakerPlayback();
+    let mode = speakerMode;
+    let proc = processor(mode);
+    let pending: Float32Array[] = [];
+    let playingNow = false;
     let primed = false;
     let queuedUntil = 0; // 재생 대기열이 끝나는 시각 (초)
-    let voicedUntil = 0; // 변환된 말소리가 스피커에서 끝나는 시각 (초)
-    const play = (blocks: Float32Array[]) => {
+    queue.onbufferended = ({ bufferId }) => playback.ended(bufferId, ctx.currentTime);
+    const play = (blocks: Float32Array[], speaker: boolean) => {
+      let last: string | undefined;
       for (let b of blocks) {
         if (!b.length) continue;
         // 재생할 소리가 바닥났으면 (처음 포함) 0.3초 여유를 두고 다시 시작:
         // 계산이 조금 늦을 때 단어 중간마다 뚝뚝 끊기지 않고, 잠깐 쉬었다가 이어지게
         const now = ctx.currentTime;
-        if (!primed || now >= queuedUntil - 0.02) {
+        if (speaker) {
+          queuedUntil = Math.max(queuedUntil, now);
+        } else if (!primed || now >= queuedUntil - 0.02) {
           primed = true;
           const pad = ctx.createBuffer(1, Math.round(0.3 * engine.sr), engine.sr);
           queue.enqueueBuffer(pad);
           queuedUntil = now + 0.3;
         }
         queuedUntil += b.length / engine.sr;
-        // 스피커 모드: 소리가 실제로 나오는 동안은 마이크를 무시 (스피커 소리가 다시 들어가 울리지 않게)
-        if (rms(b) > 0.01) voicedUntil = queuedUntil;
         if (eq) { eq.observe(b); b = eq.process(b); }
         b = bright.process(b, params.current.tone.brightness);
         const buf = ctx.createBuffer(1, b.length, engine.sr);
         buf.copyToChannel(b as Float32Array<ArrayBuffer>, 0);
-        queue.enqueueBuffer(buf);
+        last = queue.enqueueBuffer(buf);
+      }
+      if (last !== undefined && speaker) {
+        playback.begin(last, queuedUntil);
+        playingNow = true;
+        setPlaying(true);
       }
     };
 
@@ -88,18 +106,44 @@ export function useRealtime() {
     const session = { stopped: false };
     const recorder = new AudioRecorder();
     recorder.onAudioReady({ sampleRate: SR_16K, bufferLength: 1600, channelCount: 1 }, ({ buffer }) => {
+      if (session.stopped) return;
+      const speaker = params.current.speakerMode;
+      if (playingNow && !playback.blocked(ctx.currentTime)) {
+        playingNow = false;
+        setPlaying(false);
+      }
+      if (speaker && playingNow) return;
       const data = buffer.getChannelData(0);
-      let x = buffer.sampleRate === SR_16K ? Float32Array.from(data) : resample(data, buffer.sampleRate, SR_16K);
-      // 스피커 모드: 내 목소리가 스피커로 나오는 중(+ 방 울림 0.3초)이면 이 마이크 소리는 무음으로
-      if (params.current.speakerMode && ctx.currentTime < voicedUntil + 0.3) x = new Float32Array(x.length);
+      const x = buffer.sampleRate === SR_16K ? Float32Array.from(data) : resample(data, buffer.sampleRate, SR_16K);
+      if (!speaker) turn.reset();
+      const packet = speaker ? turn.push(x) : { audio: x, finish: false };
+      if (!packet) return;
       busy = busy.then(async () => {
         if (session.stopped) return;
         const t0 = Date.now();
         try {
-          const out = await proc.feed(x);
+          if (speaker !== mode) {
+            pending.push(...await proc.flush());
+            if (session.stopped) return;
+            mode = speaker;
+            proc = processor(mode);
+          }
+          const out = await proc.feed(packet.audio);
+          if (session.stopped) return;
           if (out.length) setLagMs(Date.now() - t0);
-          play(out);
+          pending.push(...out);
+          if (speaker) {
+            if (!packet.finish) return;
+            pending.push(...await proc.flush());
+            if (session.stopped) return;
+            proc = processor(true);
+            // 느린 기기에서 변환 도중 다시 말하기 시작했다면 재생을 미룬다.
+            if (turn.active) return;
+          }
+          play(pending, speaker);
+          pending = [];
         } catch (e: any) {
+          if (session.stopped) return;
           setError(`변환 중 오류: ${e?.message ?? e}`);
           setStatus('error');
           stop();
@@ -116,5 +160,5 @@ export function useRealtime() {
     setStatus('live');
   }, [stop]);
 
-  return { status, error, lagMs, start, stop, setParams };
+  return { status, error, lagMs, playing, start, stop, setParams };
 }
