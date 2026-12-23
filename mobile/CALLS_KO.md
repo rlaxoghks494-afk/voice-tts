@@ -73,3 +73,13 @@
 - 모의 검사에서 제어 충돌, 변경 직후 예외, 읽기값 불일치, 감시 시간 만료, 복구 재시도와 긴급 통화 중단을 검사했다. 호스트에서 250회 모델로 합성 시험음 세 조각씩을 변환해 48 kHz는 조각당 48,000바이트, 16 kHz는 16,000바이트이고 모두 0이 아닌 출력이 있음을 확인했다.
 - 실기기에서 삼성 비공개 API 접근, 실제 원음 차단, 상대방 수신과 복구는 확인하지 못했다. 이전 APK에는 이 변경이 포함되지 않는다.
 - 최종 코드에서 통화 모듈 배포용 Kotlin 컴파일과 독립 Kotlin 시험, 타입 검사 및 자동 시험 48개를 통과했다. 린트 오류 0개, 기존 경고 14개다. APK는 새로 빌드하지 않았다.
+
+## 2026년 12월 24일 동작 근거 재검토
+
+검토 대상은 `ecc82c3`이다. 이번에는 기기 동작과 소프트웨어 검사를 분리해 확인했다.
+
+- [삼성 국내 사양](https://www.samsung.com/sec/business/smartphones/galaxy-z-fold8-f971/SM-F971NZKPKOO/)에서 갤럭시 Z 폴드8은 퀄컴 스냅드래곤 기종이다. [RVC 공개 사용 기록](https://github.com/ys05086/rvc-voice-studio-mobile/blob/main/docs/USAGE.md#experimental-cellular-phone-calls)은 안드로이드 16의 SM-S916N 수화기에 한정된다. 국내 SM-F971N과 안드로이드 17에서 같은 마이크로 원음을 차단하면서 변환음만 전송한 공개 시험은 찾지 못했다.
+- [Tether A54 시험](https://amirwmr.github.io/tether/devices/galaxy-a54.html)은 안드로이드 17 엑시노스 기기에서 다른 기기 음성을 전송한 사례다. [퀄컴 계열 장애 기록](https://github.com/amirwmr/tether/blob/main/docs/TROUBLESHOOTING.md)은 삼성 제어 또는 통화 리디렉션 사용 뒤 재시작 전까지 무음이 된 경우를 포함한다. 송신 제어 하나가 원인이라고 단정할 수 없다.
+- [안드로이드 입력 정책](https://developer.android.com/media/platform/sharing-audio-input)과 [녹음 차단 상태](https://developer.android.com/reference/android/media/AudioRecordingConfiguration#isClientSilenced())를 대조했다. 전화 출력 경로와 앱 녹음 상태가 정상이어도 상대방이 들은 소리가 무엇인지 확정할 수 없다. 현재 송신 시도 문구는 변환 결과가 대기열에 들어갈 때 표시된다.
+- 참조 앱은 오류 시 통화 종료를 시도한다. 이 앱은 통화를 끊지 않는다. 일반 변환 오류 시 송신 차단을 유지하도록 구현했지만 수화기 이탈, 통화 상태 조회 실패, 워커 연결 해제 또는 2.5초 감시 기한 만료 시 설정 복구를 시도하므로 연결 중 원래 목소리가 다시 들릴 수 있다. 원음 비공개가 필수인 통화에는 사용하지 않는다.
+- 통화와 스피커 자동 시험 11개, Kotlin 모의 상태 시험과 녹음·재생 모의 시험을 다시 실행해 통과했다. 실기기 인증이나 실제 통화 성공의 증거로 보지 않는다.
