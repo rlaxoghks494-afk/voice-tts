@@ -52,6 +52,7 @@ class VoiceWorker(private val app: Context) : Binder() {
   private var failed = false
   private var want: String? = null // 사용자가 변환을 고른 통화 앱 (연결되면 자동 적용)
   private var lastTry = 0L
+  private var lastUsers: String? = null
   private var sent = 0
   private var received = 0
   private var mark = 0L
@@ -270,6 +271,16 @@ class VoiceWorker(private val app: Context) : Binder() {
         lastTry = now
         select(gate.epoch,true)
       }
+      // 진단: 인터넷 통화 중인데 선택한 앱을 못 찾으면, 지금 마이크를 쓰는 앱 이름을 알림에 보여 줍니다
+      if (voip && pkg == null && gate.target == null) {
+        val users = active.map { it.second }.distinct().sorted()
+        val key = users.joinToString(",")
+        if (key != lastUsers) {
+          lastUsers = key
+          val names = users.map { p -> runCatching { context.packageManager.run { getApplicationLabel(getApplicationInfo(p,0)).toString() } }.getOrDefault(p) + " ($p)" }
+          status(if (names.isEmpty()) "통화 앱을 찾지 못함 · 마이크를 쓰는 앱 없음" else "통화 앱을 찾지 못함 · 마이크 사용 중: " + names.joinToString(", "))
+        }
+      } else lastUsers = null
       probe?.let { inspect(it) }
       val link = route
       if (!hold && pkg != PHONE && link != null && !failed) {

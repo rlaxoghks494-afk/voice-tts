@@ -133,7 +133,7 @@ class CallWatch : Service(), ServiceConnection {
           check(target in apps)
           popup.show(target,epoch,msg.arg2 == 1,b.getBoolean("failed"),label)
         }
-        val text = if (target == null) "선택한 앱의 통화 대기 중" else label
+        val text = label // 대기 중이면 기본 문구, 진단 중이면 마이크를 쓰는 앱 이름
         getSystemService(NotificationManager::class.java).notify(110,notice(text))
         CallBus.report(text,true)
       }
