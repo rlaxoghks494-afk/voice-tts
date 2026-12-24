@@ -17,6 +17,7 @@ internal const val ERROR = 7
 internal const val READY = 8
 internal const val GUARD = 9
 internal const val CHOOSE = 10 // 팝업에서 통화 앱을 직접 바꿈
+internal const val BT_MIC = 11 // 앱에서 블루투스 마이크 옵션을 바꿈 (다음 연결부터)
 internal const val WANT_MS = 30000L // 통화가 이만큼 없으면 변환 요청을 지움
 internal const val HOLD_MS = 8000L // 인터넷 통화 앱이 마이크를 잠깐 닫아도 통화가 이어지는 것으로 보는 시간
 
@@ -75,6 +76,7 @@ class VoiceWorker(private val app: Context) : Binder() {
         when (code) {
           START -> start(packet)
           SELECT -> select(packet.getInt("epoch"),packet.getBoolean("enable"))
+          BT_MIC -> btMic = packet.getBoolean("on")
           CHOOSE -> preferred = packet.getString("pkg") // 다음 확인(0.5초 안)에 그 앱으로 바꿈
           GUARD -> guardService = packet.getBinder("service")
           OUTPUT -> if (capturing && gate.accepts(packet.getInt("epoch")) && !failed) {

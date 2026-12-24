@@ -33,6 +33,7 @@ class CallWatch : Service(), ServiceConnection {
   private var btMic = false
   /** 이어폰으로 내 변환 목소리 듣기 (옵션, 통화 중에도 켜고 끌 수 있음). 스피커·수화기에선 메아리 때문에 안 틀어요 */
   @Volatile var monitor = false
+  fun setBtMic(on: Boolean) = main.post { btMic = on; if (!ending) runCatching { send(BT_MIC,Bundle().apply { putBoolean("on",on) }) } }
   private var rate = 48000
   private var ear: AudioTrack? = null
   private fun earphone(): Boolean {

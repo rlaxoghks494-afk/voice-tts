@@ -18,6 +18,7 @@ declare class Calls extends NativeModule<{
   overlay(): Promise<boolean>;
   start(btMic: boolean, monitor: boolean): Promise<string>;
   setMonitor(on: boolean): void;
+  setBtMic(on: boolean): void;
   stop(): void;
   deliver(key: string, seq: number, pcm: string): void;
 }
@@ -31,6 +32,8 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
 }) {
   const [state, setState] = useState(() => api?.state());
   const [waiting, setWaiting] = useState(false);
+  // 블루투스 마이크 옵션을 바꾸면 켜 둔 통화 팝업에도 바로 알려 줍니다 (다음 변환 연결부터 적용)
+  useEffect(() => { try { api?.setBtMic(btMic); } catch {} }, [btMic]);
   const latest = useRef(settings);
   useEffect(() => { latest.current = settings; }, [settings]);
   useEffect(() => {

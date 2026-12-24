@@ -295,10 +295,10 @@ export default function App() {
           <Button
             title={btMic ? '블루투스 이어폰 마이크 쓰기: 켜짐' : '블루투스 이어폰 마이크 쓰기: 꺼짐 (폰 마이크)'}
             kind={btMic ? undefined : 'secondary'}
-            disabled={realtime.status === 'live' || realtime.status === 'starting' || callWatch}
+            disabled={realtime.status === 'live' || realtime.status === 'starting'}
             onPress={() => setBtMic((v) => !v)}
           />
-          <Text style={styles.small}>블루투스 이어폰 마이크는 이어폰마다 음질이 달라요. 발음이 뭉개지면 끄세요. 실시간 변환과 인터넷 통화에 함께 적용돼요(통화 팝업을 다시 켜야 적용).</Text>
+          <Text style={styles.small}>블루투스 이어폰 마이크는 이어폰마다 음질이 달라요. 발음이 뭉개지면 끄세요. 실시간 변환과 인터넷 통화에 함께 적용돼요. 이어폰이 연결돼 있을 때만 쓰고, 없으면 폰 마이크로 받아요.</Text>
         </Card>
       </ScrollView>
     </SafeAreaView>

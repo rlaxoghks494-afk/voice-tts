@@ -28,6 +28,7 @@ class CallVoiceModule : Module() {
       check(appContext.currentActivity != null)
       CallOptions.start(ctx,btMic,monitor)
     }.runOnQueue(Queues.MAIN)
+    Function("setBtMic") { on: Boolean -> CallBus.current?.setBtMic(on); Unit }
     Function("setMonitor") { on: Boolean -> CallBus.current?.monitor = on; Unit }
     Function("stop") { ctx.stopService(Intent(ctx,CallWatch::class.java)); Unit }
     Function("deliver") { key: String, seq: Int, pcm: String ->
