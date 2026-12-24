@@ -2,7 +2,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 'react-native-audio-api';
 
-import { resample, SR_16K } from './dsp';
+import { resample, SR_16K, InputLevel } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
 import { Brightness, DEFAULT_TONE, EqMatcher, type Tone, type VoiceProfile } from './timbre';
 import { SpeakerPlayback, SpeakerTurn } from './speaker';
@@ -99,6 +99,7 @@ export function useRealtime() {
     };
 
     let busy = Promise.resolve();
+    const level = new InputLevel();
     const session = { stopped: false, playback };
     const recorder = new AudioRecorder();
     refs.current = { recorder, ctx, queue, session };
@@ -121,7 +122,7 @@ export function useRealtime() {
             mode = speaker;
             proc = processor(mode);
           }
-          const out = await proc.feed(packet.audio);
+          const out = await proc.feed(level.process(packet.audio));
           if (session.stopped) return;
           if (out.length) setLagMs(Date.now() - t0);
           pending.push(...out);

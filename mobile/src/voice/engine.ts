@@ -17,6 +17,9 @@ export const DEFAULT_INDEX_RATE = 0.8; // 높을수록 누가 말해도 내 목�
  *  잡히는 일이 잦아서, 앞 조각들의 평균 높이와 비교해 그런 조각을 원래 높이로 되돌립니다. */
 const HIST = 1000; // 10초 분량의 유성음 프레임
 
+/** RVC 기본값과 같은 자음 보호 세기 */
+export const DEFAULT_PROTECT = 0.33;
+
 export class PitchTracker {
   private ref = 0; // 최근 유성음 음높이 (로그2, 지수 평균)
 
@@ -83,6 +86,8 @@ export type ConvertOptions = {
   source?: { mu: number; sd: number };
   /** 억양 크기 배율 (1 = 그대로, 0.5 = 밋밋하게, 1.5 = 크게) */
   expression?: number;
+  /** 자음 보호 (0~0.5, 낮을수록 무성 자음을 원래대로). 0.5 = 끔 */
+  protect?: number;
 };
 
 export function stylePitch(f0: Float32Array, opts: ConvertOptions) {
@@ -153,6 +158,7 @@ export class VoiceEngine extends PitchReader {
     const vecOut = (await this.vec.run({ audio: new T('float32', wav16k, [1, wav16k.length]) })).feats;
     const [, t50, c] = vecOut.dims;
     let feats50 = vecOut.data as Float32Array;
+    const orig50 = feats50;
     const indexRate = opts.indexRate ?? DEFAULT_INDEX_RATE;
     if (this.index && indexRate > 0) {
       // 내 녹음에서 가장 가까운 소리 조각을 섞어 더 닮게 (Applio index_rate와 같음)
@@ -175,6 +181,16 @@ export class VoiceEngine extends PitchReader {
     if (opts.semitones) {
       const k = Math.pow(2, opts.semitones / 12);
       for (let i = 0; i < f0.length; i++) f0[i] *= k;
+    }
+    // 자음 보호 (Applio/RVC의 protect): 인덱스로 섞은 소리 조각은 ㅅ·ㅊ·ㅎ 같은 무성 자음을
+    // 뭉개뜨립니다. 음높이가 없는(무성) 프레임은 원래 말 분석 결과를 더 많이 씁니다.
+    const protect = opts.protect ?? DEFAULT_PROTECT;
+    if (feats50 !== orig50 && protect < 0.5) {
+      for (let i = 0; i < t; i++) {
+        if (f0[i] > 0) continue;
+        const src = (i >> 1) * c, dst = i * c;
+        for (let k = 0; k < c; k++) feats[dst + k] = feats[dst + k] * protect + orig50[src + k] * (1 - protect);
+      }
     }
     // voice.onnx는 뒤쪽 rate 비율만 만듭니다: head = floor(t * (1 - rate))
     const rate = Math.min(1, (tail + 0.5) / t);

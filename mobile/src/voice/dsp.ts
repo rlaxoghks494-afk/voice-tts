@@ -190,3 +190,35 @@ export function concat(parts: Float32Array[]): Float32Array {
   for (const p of parts) { out.set(p, o); o += p.length; }
   return out;
 }
+
+/** 실시간 마이크 소리 크기 맞추기. 글 읽기·파일 변환은 소리를 0.95까지 키운 뒤 변환하는데,
+ *  실시간은 마이크 소리가 작은 채로 들어가 말 분석이 흐려지고 발음이 뭉개졌습니다.
+ *  최근 몇 초의 최대 크기를 따라가며 천천히 키웁니다 (조용할 때 잡음은 키우지 않음). */
+export class InputLevel {
+  private env = 0;
+  private gain = 1;
+  private applied = 1;
+  constructor(private target = 0.9, private maxGain = 12, private noise = 0.01, private quietRms = 0.004) {}
+
+  process(x: Float32Array): Float32Array {
+    let peak = 0;
+    for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
+    const decay = Math.pow(0.5, x.length / (16000 * 2)); // 2초마다 절반으로 줄어듦
+    this.env = Math.max(peak, this.env * decay);
+    const want = this.env > this.noise ? Math.max(1, Math.min(this.maxGain, this.target / this.env)) : this.gain;
+    this.gain = want;
+    // 말이 없는 조각(잡음뿐)은 키우지 않음: 키우면 무음 판정을 넘어가 잡음까지 변환됩니다
+    let e = 0;
+    for (let i = 0; i < x.length; i++) e += x[i] * x[i];
+    const quiet = Math.sqrt(e / Math.max(1, x.length)) < this.quietRms;
+    const target = quiet ? 1 : want;
+    const y = new Float32Array(x.length);
+    const g0 = this.applied;
+    for (let i = 0; i < x.length; i++) {
+      const g = g0 + ((target - g0) * (i + 1)) / x.length;
+      y[i] = Math.max(-1, Math.min(1, x[i] * g));
+    }
+    this.applied = target;
+    return y;
+  }
+}

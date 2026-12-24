@@ -146,3 +146,16 @@ test('글 읽기 전용 음높이를 한 번만 적용하고 기존 반음 조�
   assert.ok(Math.abs(y[20000] - 0.24) < 1e-3);
   assert.equal(pitch[130], 120);
 });
+
+test('실시간 소리 크기 맞추기: 작은 말소리는 키우고, 잡음뿐인 조각은 그대로', async () => {
+  const { InputLevel } = await import('../src/voice/dsp');
+  const lv = new InputLevel();
+  const chunk = (a: number) => Float32Array.from({ length: 1600 }, (_, i) => a * Math.sin(i / 5));
+  let y = new Float32Array(0);
+  for (let k = 0; k < 10; k++) y = lv.process(chunk(0.08));
+  const peak = (v: Float32Array) => v.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+  assert.ok(peak(y) > 0.8 && peak(y) <= 1, `말소리 peak ${peak(y)}`);
+  lv.process(chunk(0.003));
+  const n = lv.process(chunk(0.003));
+  assert.ok(peak(n) < 0.01, `잡음 peak ${peak(n)}`);
+});

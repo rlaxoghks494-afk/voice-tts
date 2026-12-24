@@ -1,5 +1,5 @@
 import { fromByteArray, toByteArray } from 'base64-js';
-import { resample } from './dsp';
+import { InputLevel, resample } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
 import { JOIN_FRAMES, StreamProcessor } from './stream';
 import { Brightness, EqMatcher, type Tone, type VoiceProfile } from './timbre';
@@ -14,6 +14,7 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
   const pitchTracker = new PitchTracker();
   const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
   const bright = new Brightness(engine.sr);
+  const level = new InputLevel();
   let params: CallSettings;
   const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, {
     tailFrames, pitchTracker, indexRate: params.indexRate, semitones: params.semitones,
@@ -25,7 +26,7 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
     const bytes = toByteArray(pcm);
     if (bytes.length !== 16000) throw new Error('입력 길이 오류');
     const input = Float32Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, 8000), v => v / 32768);
-    let [out] = await proc.feed(input);
+    let [out] = await proc.feed(level.process(input));
     if (eq) { eq.observe(out); out = eq.process(out); }
     const y = resample(bright.process(out, params.tone.brightness), engine.sr, rate);
     // 첫 조각에서 다음 연결을 위해 남긴 길이만큼 앞에 무음을 둔다.
