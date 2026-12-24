@@ -28,6 +28,24 @@ class CallVoiceModule : Module() {
       check(appContext.currentActivity != null)
       CallOptions.start(ctx,btMic,monitor)
     }.runOnQueue(Queues.MAIN)
+    // 지난번에 앱이 비정상으로 꺼졌으면 그 원인을 알려 줍니다 (안드로이드가 기록한 종료 이유)
+    Function("lastExit") {
+      val am = ctx.getSystemService(android.app.ActivityManager::class.java)
+      val info = am?.getHistoricalProcessExitReasons(ctx.packageName,0,1)?.firstOrNull()
+      if (info == null) null else mapOf(
+        "time" to info.timestamp.toDouble(),
+        "reason" to when (info.reason) {
+          android.app.ApplicationExitInfo.REASON_CRASH -> "오류로 꺼짐"
+          android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "네이티브 오류로 꺼짐"
+          android.app.ApplicationExitInfo.REASON_ANR -> "응답 없음(멈춤)으로 꺼짐"
+          android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "메모리 부족으로 꺼짐"
+          android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "배터리·자원을 너무 많이 써서 꺼짐"
+          else -> ""
+        },
+        "detail" to (info.description ?: ""),
+        "pss" to (info.pss / 1024).toDouble(),
+      )
+    }
     Function("setBtMic") { on: Boolean -> CallBus.current?.setBtMic(on); Unit }
     Function("setMonitor") { on: Boolean -> CallBus.current?.monitor = on; Unit }
     Function("stop") { ctx.stopService(Intent(ctx,CallWatch::class.java)); Unit }

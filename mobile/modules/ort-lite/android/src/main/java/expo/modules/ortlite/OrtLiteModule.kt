@@ -3,6 +3,7 @@ package expo.modules.ortlite
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -25,6 +26,7 @@ class OrtLiteModule : Module() {
   private val inputs = ConcurrentHashMap<Int, MutableMap<String, OnnxTensor>>()
   private val outputs = ConcurrentHashMap<Int, OrtSession.Result>()
   private val nextId = AtomicInteger(1)
+  private val workers = java.util.concurrent.Executors.newCachedThreadPool()
 
   private fun session(id: Int) = sessions[id] ?: throw CodedException("ERR_NO_SESSION", "모델이 열려 있지 않습니다 ($id)", null)
 
@@ -43,6 +45,8 @@ class OrtLiteModule : Module() {
       val opts = OrtSession.SessionOptions()
       opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
       if (threads > 0) opts.setIntraOpNumThreads(threads)
+      // 계산이 없을 때 CPU가 공회전하지 않게 합니다 (발열과 배터리를 줄여 오래 써도 덜 느려짐)
+      runCatching { opts.addConfigEntry("session.intra_op.allow_spinning", "0") }
       val s = env.createSession(path.removePrefix("file://"), opts)
       val id = nextId.getAndIncrement()
       sessions[id] = s
@@ -86,14 +90,24 @@ class OrtLiteModule : Module() {
       map[name] = tensor
     }
 
-    AsyncFunction("run") { id: Int ->
-      val s = session(id)
-      clearOutputs(id)
-      val feeds = inputs[id] ?: throw CodedException("ERR_NO_INPUT", "입력이 없습니다", null)
-      val result = s.run(feeds)
-      clearInputs(id)
-      outputs[id] = result
-      result.map { it.key }
+    // 계산은 세션마다 따로 도는 작업 스레드에서 합니다. 예전엔 모든 계산이 한 줄로 서서
+    // '말 분석'과 '음높이 재기'가 차례로 돌았습니다. 이제 서로 다른 모델은 동시에 돕니다.
+    AsyncFunction("run") { id: Int, promise: Promise ->
+      workers.execute {
+        try {
+          val s = session(id)
+          clearOutputs(id)
+          val feeds = inputs[id] ?: throw CodedException("ERR_NO_INPUT", "입력이 없습니다", null)
+          val result = s.run(feeds)
+          clearInputs(id)
+          outputs[id] = result
+          promise.resolve(result.map { it.key })
+        } catch (e: CodedException) {
+          promise.reject(e)
+        } catch (e: Throwable) {
+          promise.reject(CodedException("ERR_RUN", e.message ?: "계산 실패", e))
+        }
+      }
     }
 
     Function("outputDims") { id: Int, name: String ->

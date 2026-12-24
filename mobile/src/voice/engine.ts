@@ -165,10 +165,15 @@ export class VoiceEngine extends PitchReader {
 
   get hasIndex() { return !!this.index; }
 
-  /** 16kHz 모노 → 내 목소리 (this.sr). tailFrames를 주면 뒤쪽 그만큼만 돌려줍니다. */
+    /** 16kHz 모노 → 내 목소리 (this.sr). tailFrames를 주면 뒤쪽 그만큼만 돌려줍니다. */
   async convert(wav16k: Float32Array, opts: ConvertOptions = {}): Promise<Float32Array> {
     const T = this.Tensor;
     if (wav16k.length < FRAME_HOP * 4) return new Float32Array(0);
+    // 말 분석(contentvec)과 음높이 재기(SWIFT)는 서로 상관없어서 동시에 돌립니다 (블록 처리 시간 단축)
+    // 음높이는 시간 기준(10ms)으로 맞추므로 넉넉히 재 두고, 말 분석 길이에 맞춰 자릅니다
+    const t2 = Math.ceil(wav16k.length / FRAME_HOP) + 2;
+    const pitchJob = opts.reading ? null : this.pitch(wav16k, t2, 0);
+    pitchJob?.catch(() => {}); // 말 분석이 먼저 실패해도 처리 안 된 거부가 남지 않게
     const vecOut = (await this.vec.run({ audio: new T('float32', wav16k, [1, wav16k.length]) })).feats;
     const [, t50, c] = vecOut.dims;
     let feats50 = vecOut.data as Float32Array;
@@ -190,7 +195,7 @@ export class VoiceEngine extends PitchReader {
     }
     const feats = repeatFrames(feats50, t50, c);
     const t = t50 * 2;
-    const f0 = opts.reading ? new Float32Array(t) : await this.pitch(wav16k, t, 0);
+    const f0 = opts.reading ? new Float32Array(t) : fitLength(await pitchJob!, t);
     if (opts.reading) {
       const { pitch, start } = opts.reading;
       f0.set(pitch.subarray(start, start + t));
@@ -227,4 +232,13 @@ export class VoiceEngine extends PitchReader {
     const want = tail * this.outHop;
     return audio.length > want ? audio.slice(audio.length - want) : Float32Array.from(audio);
   }
+}
+
+/** 음높이 배열을 정확히 n 프레임으로 맞춥니다 (말 분석 결과 길이와 1~2프레임 다를 수 있음) */
+export function fitLength(x: Float32Array, n: number): Float32Array {
+  if (x.length === n) return x;
+  const y = new Float32Array(n);
+  y.set(x.subarray(0, n));
+  if (x.length && x.length < n) y.fill(x[x.length - 1], x.length);
+  return y;
 }

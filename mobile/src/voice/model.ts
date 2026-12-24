@@ -75,7 +75,7 @@ const ort = () => require('../../modules/ort-lite') as typeof import('../../modu
 export async function withPitchReader<T>(engine: VoiceEngine | null, analyze: (reader: PitchReader) => Promise<T>): Promise<T> {
   if (engine) return analyze(engine);
   const { Session, Tensor } = ort();
-  const session = await Session.create(toPath(await bundledSwift()));
+  const session = await Session.create(toPath(await bundledSwift()), 2);
   try {
     return await analyze(new PitchReader(Tensor, session));
   } finally {

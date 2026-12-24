@@ -6,7 +6,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Platform, Pressable, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { CallCard } from './src/CallCard';
-import { loadPrefs, savePrefs } from './src/prefs';
+import { checkLastExit, loadPrefs, recordJsErrors, savePrefs } from './src/prefs';
+
+recordJsErrors();
 import { AudioFile, RecordButton } from './src/Recorder';
 import { installSelftestModels, runSelftest, SELFTEST } from './src/selftest';
 import { Button, Card, colors, styles } from './src/ui';
@@ -90,6 +92,8 @@ export default function App() {
     }
     // 앱을 다시 켜거나 업데이트해도 넣어 둔 모델을 자동으로 엽니다.
     // 단, 지난번에 모델을 열다가 앱이 꺼졌다면 자동으로 열지 않습니다 (앱이 계속 꺼지는 일이 없도록).
+    const exited = checkLastExit();
+    if (exited) Alert.alert('지난번에 앱이 꺼졌어요', exited + '\n\n이 화면을 찍어서 보내 주시면 원인을 고칠 수 있어요.');
     const crashed = crashedWhileLoading();
     if (crashed) {
       Alert.alert('지난번에 모델을 열다가 앱이 꺼졌어요', `"${crashed}" 단계에서 꺼졌어요. 이 화면을 찍어서 보내 주세요.`);
