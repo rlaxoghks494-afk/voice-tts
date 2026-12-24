@@ -158,7 +158,9 @@ class VoiceWorker(private val app: Context) : Binder() {
     try {
       val id = selected.entries.single { it.value == pkg }.key
       check(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == 0)
-      val active = inputs().filter { it.first == id } // 다른 앱(예: 삼성 음성 녹음)이 마이크를 같이 써도 통화 앱만 봄
+      val all = inputs()
+      val active = all.filter { it.first == id } // 다른 앱(예: 삼성 음성 녹음)이 마이크를 같이 써도 통화 앱만 봄
+      val recorders = all.filter { it.second in COMPANIONS }.map { it.first }.toSet()
       // 통화 앱이 아직 연결 중이라 마이크가 준비되지 않았으면 실패로 끝내지 않고,
       // 통화가 잡히는 대로 자동으로 변환 목소리로 바꿉니다.
       if (audio.mode != AudioManager.MODE_IN_COMMUNICATION || audio.isMicrophoneMute ||
@@ -176,7 +178,7 @@ class VoiceWorker(private val app: Context) : Binder() {
       step = "가상 마이크 만들기"
       val link = MicRoute(context,audio)
       route = link
-      link.open(id)
+      link.open(id,recorders) // 삼성 음성 녹음에도 변환음을 넣어 녹음본도 변환 목소리로
       mark = SystemClock.elapsedRealtime()
     } catch (e: Throwable) {
       // 어디서 막혔는지 화면에 보여 줍니다 (원인 찾기용)

@@ -96,6 +96,7 @@ fun main() {
   check(communicationTarget(true, apps, listOf(10001 to "b")) == null)
   check(communicationTarget(true, apps, listOf(10003 to "other")) == null)
   check(communicationTarget(true, apps, mic + (10003 to "other")) == "a") // 다른 녹음 앱이 같이 써도 찾음
+  check(communicationTarget(true, apps + (10004 to "com.sec.android.app.voicenote"), mic + (10004 to "com.sec.android.app.voicenote")) == "a")
   val gate = CallGate()
   check(!gate.select(0,true))
   check(gate.detect("a") && !gate.converting)

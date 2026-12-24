@@ -24,7 +24,8 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
   @Volatile private var paused = false
   private val queue = ArrayBlockingQueue<ByteArray>(3)
 
-  fun open(uid: Int) {
+  /** uid: 통화 앱. also: 같은 변환음을 함께 넣어 줄 앱(예: 삼성 음성 녹음 → 녹음에도 변환 목소리) */
+  fun open(uid: Int, also: Collection<Int> = emptyList()) {
     val root = "android.media.audiopolicy."
     val rule = Class.forName(root + "AudioMixingRule")
     val mix = Class.forName(root + "AudioMix")
@@ -34,7 +35,10 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
     val pb = Class.forName(type.name + "\$Builder")
     val rules = rb.getConstructor().newInstance()
     rb.getMethod("setTargetMixRole", Integer.TYPE).invoke(rules, rule.getField("MIX_ROLE_INJECTOR").getInt(null))
-    rb.getMethod("addMixRule", Integer.TYPE, Any::class.java).invoke(rules, rule.getField("RULE_MATCH_UID").getInt(null), uid)
+    val matchUid = rule.getField("RULE_MATCH_UID").getInt(null)
+    rb.getMethod("addMixRule", Integer.TYPE, Any::class.java).invoke(rules, matchUid, uid)
+    for (other in also.filter { it != uid }.distinct())
+      runCatching { rb.getMethod("addMixRule", Integer.TYPE, Any::class.java).invoke(rules, matchUid, other) }
     val mixer = mb.getConstructor(rule).newInstance(rb.getMethod("build").invoke(rules))
     val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
       .setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
