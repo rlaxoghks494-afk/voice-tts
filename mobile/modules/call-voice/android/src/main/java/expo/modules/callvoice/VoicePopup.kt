@@ -60,9 +60,9 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
         setImageResource(android.R.drawable.ic_btn_speak_now)
         imageTintList = android.content.res.ColorStateList.valueOf(-1)
         scaleType = ImageView.ScaleType.CENTER_INSIDE
-        val pad = dp(12)
+        val pad = dp(9)
         setPadding(pad, pad, pad, pad)
-        val size = dp(56)
+        val size = dp(42)
         minimumWidth = size; minimumHeight = size
         contentDescription = if (converting) "변환 목소리" else "내 목소리"
         background = GradientDrawable().apply {

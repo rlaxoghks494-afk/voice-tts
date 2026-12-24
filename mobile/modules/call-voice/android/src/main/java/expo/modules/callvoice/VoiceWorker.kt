@@ -83,7 +83,7 @@ class VoiceWorker(private val app: Context) : Binder() {
             else {
               mark = SystemClock.elapsedRealtime()
               if (received++ == 0) status(if (gate.target == PHONE)
-                "변환음 송신 시도 중 · 원음 차단과 상대방 수신은 미확인" else "변환 음성 전달 중 · 상대방 수신 미확인")
+                "변환음 송신 시도 중 · 원음 차단과 상대방 수신은 미확인" else "변환 목소리 보내는 중 · 통화 앱 연결 확인됨")
             }
           }
           STOP -> shutdown()
