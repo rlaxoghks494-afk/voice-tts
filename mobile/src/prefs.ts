@@ -8,6 +8,8 @@ export type Prefs = {
   tone?: unknown;
   ttsRate?: number;
   text?: string;
+  btMic?: boolean;
+  monitor?: boolean;
 };
 
 const dir = () => new Directory(Paths.document, 'prefs');

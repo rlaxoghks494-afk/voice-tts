@@ -43,6 +43,7 @@ class VoiceWorker(private val app: Context) : Binder() {
   private val gate = CallGate()
   private val selected = mutableMapOf<Int,String>()
   private var auto = false
+  private var btMic = false // 블루투스 이어폰 마이크로 받기 (옵션)
   private var preferred: String? = null // 팝업에서 고른 통화 앱
   private var candidates: List<String> = emptyList() // 지금 통화 모드에서 마이크를 쓰는 통화 앱 후보
   private lateinit var context: Context
@@ -105,6 +106,7 @@ class VoiceWorker(private val app: Context) : Binder() {
     context = shellContext(app)
     check(context.checkSelfPermission("android.permission.MODIFY_AUDIO_ROUTING") == 0)
     audio = checkNotNull(context.getSystemService(AudioManager::class.java))
+    btMic = packet.getBoolean("btMic",false)
     val pm = context.packageManager
     for (pkg in packet.getStringArrayList("apps").orEmpty()) {
       if (pkg == PHONE) { phone = true; continue }
@@ -183,7 +185,7 @@ class VoiceWorker(private val app: Context) : Binder() {
       step = "앱 확인"
       check(context.packageManager.getPackagesForUid(id)?.singleOrNull() == pkg)
       step = "가상 마이크 만들기"
-      val link = MicRoute(context,audio)
+      val link = MicRoute(context,audio,btMic)
       route = link
       link.open(id,recorders) // 삼성 음성 녹음에도 변환음을 넣어 녹음본도 변환 목소리로
       mark = SystemClock.elapsedRealtime()
@@ -238,7 +240,7 @@ class VoiceWorker(private val app: Context) : Binder() {
       guard = control
       control.arm()
       test.validate(true)
-      val link = MicRoute(context,audio)
+      val link = MicRoute(context,audio,btMic)
       route = link
       link.usePhoneTrack(track, test)
       capture(link)

@@ -8,7 +8,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import kotlin.concurrent.thread
 
 /** 선택한 앱 하나의 통화 입력에만 연결한다. 상대방 오디오는 열지 않는다. */
-internal class MicRoute(private val context: Context, private val audio: AudioManager) : Closeable {
+internal class MicRoute(private val context: Context, private val audio: AudioManager, private val btMic: Boolean = false) : Closeable {
   private var policy: Any? = null
   private var track: AudioTrack? = null
   private var phone: PhoneRoute? = null
@@ -66,6 +66,16 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
     track?.routedDevice?.type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX &&
       input.audioDevice?.type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX
 
+  private var micType = AudioDeviceInfo.TYPE_BUILTIN_MIC
+  /** 기본은 폰 내장 마이크. 옵션을 켜면 인터넷 통화에서 블루투스 이어폰 마이크를 씁니다 (이어폰마다 음질이 달라서 옵션) */
+  private fun inputDevice(): AudioDeviceInfo? {
+    val inputs = audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
+    val bt = if (btMic && phone == null) inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET } else null
+    val device = bt ?: inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+    micType = device?.type ?: AudioDeviceInfo.TYPE_BUILTIN_MIC
+    return device
+  }
+
   fun capture(samples: (ByteArray) -> Unit, error: () -> Unit) {
     val cellular = phone
     // 인터넷 통화를 스피커로 하면 상대 목소리가 폰 마이크로 다시 들어가 내 목소리로 바뀌어 돌아갑니다(메아리).
@@ -78,8 +88,7 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
         .setBufferSizeInBytes(maxOf(16000, 2 * AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)))
         .apply { if (cellular == null) setPrivacySensitive(false) }.build()
       try {
-        val device = audio.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
-        check(device != null && source.setPreferredDevice(device))
+        check(source.setPreferredDevice(checkNotNull(inputDevice())))
         if (speaker && android.media.audiofx.AcousticEchoCanceler.isAvailable())
           runCatching { android.media.audiofx.AcousticEchoCanceler.create(source.audioSessionId)?.enabled = true }
         source.startRecording()
@@ -113,7 +122,7 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
           count += read
           if (count == input.size) {
             val silenced = source.activeRecordingConfiguration?.isClientSilenced
-            check(source.routedDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_MIC)
+            check(source.routedDevice?.type == micType)
             check(if (cellular == null) silenced != true else silenced == false)
             samples(input.copyOf())
             count = 0

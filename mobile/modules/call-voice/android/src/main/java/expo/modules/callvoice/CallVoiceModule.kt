@@ -24,10 +24,11 @@ class CallVoiceModule : Module() {
     Function("save") { list: List<String> -> CallOptions.save(ctx,list) }
     Function("state") { mapOf("active" to (CallBus.current != null),"text" to CallBus.status,"inCall" to CallBus.inCall) }
     AsyncFunction("overlay") { CallOptions.overlay(ctx) }.runOnQueue(Queues.MAIN)
-    AsyncFunction("start") {
+    AsyncFunction("start") { btMic: Boolean, monitor: Boolean ->
       check(appContext.currentActivity != null)
-      CallOptions.start(ctx)
+      CallOptions.start(ctx,btMic,monitor)
     }.runOnQueue(Queues.MAIN)
+    Function("setMonitor") { on: Boolean -> CallBus.current?.monitor = on; Unit }
     Function("stop") { ctx.stopService(Intent(ctx,CallWatch::class.java)); Unit }
     Function("deliver") { key: String, seq: Int, pcm: String ->
       CallBus.current?.deliver(key,seq,pcm)

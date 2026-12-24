@@ -40,7 +40,7 @@ internal object CallOptions {
     return false
   }
 
-  fun start(c: Context): String {
+  fun start(c: Context, btMic: Boolean = false, monitor: Boolean = false): String {
     // 통화 앱을 고르지 않아도 됩니다: 기본 전화 + 통화 모드에서 마이크를 연 앱을 자동으로 잡습니다
     val list = arrayListOf(PHONE, AUTO)
     if (Build.VERSION.SDK_INT < 31) return "안드로이드 12 이상이 필요합니다."
@@ -60,7 +60,7 @@ internal object CallOptions {
           .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
       }
     }
-    c.startForegroundService(Intent(c,CallWatch::class.java).putStringArrayListExtra("apps",list))
+    c.startForegroundService(Intent(c,CallWatch::class.java).putStringArrayListExtra("apps",list).putExtra("btMic",btMic).putExtra("monitor",monitor))
     return ""
   }
 }

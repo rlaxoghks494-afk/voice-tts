@@ -44,7 +44,7 @@ export function useRealtime() {
   const releaseTalk = useCallback(() => { talk.current.holding = false; setHolding(false); }, []);
   const setParams = useCallback((semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false, tone: Tone = DEFAULT_TONE) => { params.current = { semitones, indexRate, profile, speakerMode, tone }; }, []);
 
-  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false, tone: Tone = DEFAULT_TONE) => {
+  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false, tone: Tone = DEFAULT_TONE, btMic = false) => {
     params.current = { semitones, indexRate, profile, speakerMode, tone };
     talk.current = { holding: false, talked: false };
     const bright = new Brightness(engine.sr);
@@ -114,9 +114,9 @@ export function useRealtime() {
     const level = new InputLevel();
     const gate = new NoiseGate();
     const session = { stopped: false, playback };
-    // 블루투스 이어폰 마이크는 전화 음질(SCO, 8~16kHz + 잡음 제거)이라 발음이 뭉개집니다.
-    // 듣기는 이어폰으로 하고, 녹음은 폰 내장 마이크로 받습니다.
-    try {
+    // 블루투스 이어폰 마이크는 전화 음질(SCO, 8~16kHz + 잡음 제거)이라 발음이 뭉개질 수 있어
+    // 기본은 폰 내장 마이크로 받습니다. 이어폰마다 달라서 옵션으로 블루투스 마이크를 쓸 수 있어요.
+    if (!btMic) try {
       const info = await AudioManager.getDevicesInfo();
       const builtIn = info.availableInputs.find((d) => d.category === 'Built-in Mic');
       if (builtIn) await AudioManager.setInputDevice(builtIn.id);

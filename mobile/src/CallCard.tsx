@@ -16,7 +16,8 @@ declare class Calls extends NativeModule<{
   save(apps: string[]): void;
   state(): State;
   overlay(): Promise<boolean>;
-  start(): Promise<string>;
+  start(btMic: boolean, monitor: boolean): Promise<string>;
+  setMonitor(on: boolean): void;
   stop(): void;
   deliver(key: string, seq: number, pcm: string): void;
 }
@@ -24,8 +25,9 @@ declare class Calls extends NativeModule<{
 const api = Platform.OS === 'android' ? requireOptionalNativeModule<Calls>('CallVoice') : null;
 const showError = () => Alert.alert('통화 팝업', '권한과 Shizuku 연결을 확인하고 다시 시도해 주세요.');
 
-export function CallCard({ settings, blocked, onActive }: {
-  settings: CallSettings; blocked: boolean; onActive: (active: boolean) => void;
+export function CallCard({ settings, blocked, onActive, btMic = false, monitor = false, setMonitor }: {
+  settings: CallSettings; blocked: boolean; onActive: (active: boolean) => void; btMic?: boolean;
+  monitor?: boolean; setMonitor?: (on: boolean) => void;
 }) {
   const [state, setState] = useState(() => api?.state());
   const [waiting, setWaiting] = useState(false);
@@ -74,7 +76,7 @@ export function CallCard({ settings, blocked, onActive }: {
         Alert.alert('통화 팝업', '다른 앱 위에 표시를 허용한 뒤 다시 시작하세요.');
         return;
       }
-      const reason = await api.start();
+      const reason = await api.start(btMic, monitor);
       if (reason) Alert.alert('통화 팝업', reason);
     } catch { showError(); }
     finally { setWaiting(false); }
@@ -83,6 +85,10 @@ export function CallCard({ settings, blocked, onActive }: {
     <Card title="통화 목소리" hint="기본 전화와, 통화 중 마이크를 쓰는 앱(카톡·디스코드·Session 등)을 자동으로 찾아요. 삼성 음성 녹음도 같이 변환돼요. 처음엔 내 목소리로 시작하고, 팝업에서 변환 목소리를 고르세요.">
       <Text style={styles.hint}>무선 디버깅으로 시작한 Shizuku가 필요해요. 기본 전화는 수화기로 통화할 때 바뀌어요. 통화 통역과 음소거는 꺼 주세요.</Text>
       <Text style={[styles.hint, { color: colors.danger }]}>바꾸는 순간 잠깐 원음이 들리거나 끊길 수 있어요. 소리가 돌아오지 않으면 통화를 끝내고 폰을 다시 시작하세요.</Text>
+      <Button title={monitor ? '이어폰으로 내 변환 목소리 듣기: 켜짐' : '이어폰으로 내 변환 목소리 듣기: 꺼짐'}
+        kind={monitor ? undefined : 'secondary'}
+        onPress={() => { const on = !monitor; setMonitor?.(on); try { api.setMonitor(on); } catch {} }} />
+      <Text style={styles.small}>이어폰(유선·블루투스)으로 통화할 때만 들려요. 스피커·수화기에선 메아리 때문에 틀지 않아요. 통화 중에도 바로 켜고 끌 수 있어요.</Text>
       <Text style={styles.small}>{state.text}</Text>
       {state.active ? <Button title="통화 팝업 끄기" kind="danger" onPress={() => api.stop()} />
         : <Button title={settings.engine ? '통화 팝업 켜기' : '먼저 모델을 열어 주세요'} busy={waiting}

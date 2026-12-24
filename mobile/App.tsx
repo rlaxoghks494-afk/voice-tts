@@ -50,6 +50,8 @@ export default function App() {
   const [speakerMode, setSpeakerMode] = useState(prefs.speakerMode ?? false);
   const [tone, setTone] = useState<Tone>(() => ({ ...DEFAULT_TONE, ...((prefs.tone as Partial<Tone>) ?? {}) }));
   const [ttsRate, setTtsRate] = useState(prefs.ttsRate ?? 1);
+  const [btMic, setBtMic] = useState(prefs.btMic ?? false);
+  const [monitor, setMonitor] = useState(prefs.monitor ?? false);
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
 
   const [callWatch, setCallWatch] = useState(false);
@@ -59,7 +61,7 @@ export default function App() {
   const [recording, setRecording] = useState(false);
   const [source, setSource] = useState<AudioFile | null>(null);
   const [text, setText] = useState(prefs.text ?? '안녕하세요, 제 목소리로 읽어 주는 TTS입니다.');
-  useEffect(() => { savePrefs({ semitones, indexRate, speakerMode, tone, ttsRate, text }); }, [semitones, indexRate, speakerMode, tone, ttsRate, text]);
+  useEffect(() => { savePrefs({ semitones, indexRate, speakerMode, tone, ttsRate, text, btMic, monitor }); }, [semitones, indexRate, speakerMode, tone, ttsRate, text, btMic, monitor]);
   const [resultUri, setResultUri] = useState<string | null>(null);
   const player = useAudioPlayer(resultUri ? { uri: resultUri } : null);
   const realtime = useRealtime();
@@ -200,7 +202,7 @@ export default function App() {
           ))}
         </Card>
 
-        <CallCard settings={{ engine: ready ? engine : null, profile, tone, indexRate, semitones }}
+        <CallCard btMic={btMic} monitor={monitor} setMonitor={setMonitor} settings={{ engine: ready ? engine : null, profile, tone, indexRate, semitones }}
           blocked={recording || !!busy || realtime.status === 'live' || realtime.status === 'starting'}
           onActive={setCallWatch} />
 
@@ -284,12 +286,19 @@ export default function App() {
           ) : null}
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
-            : <Button title="실시간 변환 시작" disabled={callWatch || registering || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, speakerMode, tone)} />}
+            : <Button title="실시간 변환 시작" disabled={callWatch || registering || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, speakerMode, tone, btMic)} />}
           <Button
             title={speakerMode ? '스피커 모드 켜짐 (누르고 말하기)' : '스피커 모드 꺼짐 (이어폰용)'}
             kind={speakerMode ? undefined : 'secondary'}
             onPress={() => setSpeakerMode((v) => !v)}
           />
+          <Button
+            title={btMic ? '블루투스 이어폰 마이크 쓰기: 켜짐' : '블루투스 이어폰 마이크 쓰기: 꺼짐 (폰 마이크)'}
+            kind={btMic ? undefined : 'secondary'}
+            disabled={realtime.status === 'live' || realtime.status === 'starting' || callWatch}
+            onPress={() => setBtMic((v) => !v)}
+          />
+          <Text style={styles.small}>블루투스 이어폰 마이크는 이어폰마다 음질이 달라요. 발음이 뭉개지면 끄세요. 실시간 변환과 인터넷 통화에 함께 적용돼요(통화 팝업을 다시 켜야 적용).</Text>
         </Card>
       </ScrollView>
     </SafeAreaView>
