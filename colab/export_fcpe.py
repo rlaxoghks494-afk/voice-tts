@@ -108,7 +108,7 @@ def check(out: Path):
         wav = sum(np.sin(k * phase) / k for k in range(1, 12)) * 0.3
         wav[: n // 5] = rng.normal(0, 1e-3, n // 5)  # 앞부분은 무음
         wav = (wav / np.max(np.abs(wav)) * 0.5).astype(np.float32)
-        pitch, conf = sess.run(None, {"audio": wav[None], "fmin": np.float32(50), "fmax": np.float32(1100)})
+        pitch, conf = sess.run(None, {"audio": wav[None], "fmin": np.array(50, np.float32), "fmax": np.array(1100, np.float32)})
         assert pitch.shape[0] == n // 160 + 1, (pitch.shape, n)
         with torch.no_grad():
             ref = fcpe.infer(torch.from_numpy(wav / np.max(np.abs(wav)))[None, :, None], sr,
