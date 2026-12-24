@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { concat } from '../src/voice/dsp';
-import { SpeakerPlayback, SpeakerTurn } from '../src/voice/speaker';
+import { SpeakerPlayback, ECHO_GUARD_MS, SpeakerTurn } from '../src/voice/speaker';
 import { StreamProcessor } from '../src/voice/stream';
 
 const frame = (value = 0) => new Float32Array(1600).fill(value);
@@ -61,9 +61,13 @@ test('재생 전에 녹음을 멈추고 마지막 버퍼가 끝난 뒤에만 다
   t.mock.timers.tick(12000);
   assert.ok(paused && gate.blocked);
   gate.ended('2', true);
-  t.mock.timers.tick(499);
+  t.mock.timers.tick(799);
   assert.ok(paused && gate.blocked);
   t.mock.timers.tick(1);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  // 녹음은 다시 켰지만, 잔향을 버리는 동안은 입력을 막아 둔다
+  assert.ok(!paused && gate.blocked);
+  t.mock.timers.tick(ECHO_GUARD_MS);
   await job;
   assert.ok(!paused && !gate.blocked);
   const lost = gate.play(recorder, () => ({ last: '3', duration: 1 }));

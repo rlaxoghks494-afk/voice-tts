@@ -2,6 +2,7 @@ import { concat, rms, SR_16K } from './dsp';
 
 /** 스피커에서만 말을 다 듣고 나서 재생한다. 시간 기준은 변환 속도가 아닌 입력 샘플 수다. */
 export const PAUSE_MS = 1200;
+export const ECHO_GUARD_MS = 400;
 const margin = SR_16K / 5;
 const pause = SR_16K * PAUSE_MS / 1000;
 
@@ -88,6 +89,10 @@ export class SpeakerPlayback {
     await recorder.resume();
     if (this.stopped) return;
     if (!recorder.isRecording()) throw new Error('마이크를 다시 시작하지 못했습니다.');
+    // 다시 켠 직후 마이크에는 스피커 잔향과 방 울림이 남아 있습니다. 소리 크기 맞추기가 이걸
+    // 키워서 다시 변환하면 울림이 되므로, 처음 0.4초는 버립니다.
+    await new Promise(r => setTimeout(r, ECHO_GUARD_MS));
+    if (this.stopped) return;
     this.blocked = false;
   }
 
@@ -95,7 +100,7 @@ export class SpeakerPlayback {
     if (this.stopped || !lastInQueue || id !== this.last || !this.complete) return;
     this.last = undefined;
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.complete?.(true), 500);
+    this.timer = setTimeout(() => this.complete?.(true), 800); // 스피커 하드웨어 지연까지 기다림
   }
 
   stop() {
