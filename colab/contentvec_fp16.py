@@ -16,11 +16,12 @@ import numpy as np
 
 def convert(src: Path, out: Path) -> Path:
     import onnx
-    from onnxconverter_common import float16
+    from onnxruntime.transformers.onnx_model import OnnxModel
 
-    m = onnx.load(str(src))
-    m16 = float16.convert_float_to_float16(m, keep_io_types=True, disable_shape_infer=False)
-    onnx.save(m16, str(out))
+    # onnxruntime의 변환기는 Cast 노드까지 맞춰 줍니다 (onnxconverter-common은 Cast 타입이 어긋남)
+    m = OnnxModel(onnx.load(str(src)))
+    m.convert_float_to_float16(keep_io_types=True, use_symbolic_shape_infer=True)
+    m.save_model_to_file(str(out))
     return out
 
 

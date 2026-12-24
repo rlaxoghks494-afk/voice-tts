@@ -19,7 +19,7 @@ jobs:
         with: { python-version: "3.11" }
       - run: |
           pip install -q --index-url https://download.pytorch.org/whl/cpu torch
-          pip install -q transformers onnx onnxruntime onnxscript onnxconverter-common requests tqdm numpy soundfile librosa
+          pip install -q transformers onnx onnxruntime onnxscript onnxconverter-common sympy requests tqdm numpy soundfile librosa
       - name: Export fp32 contentvec (same as the Colab notebook)
         run: |
           git clone -q https://github.com/IAHispano/Applio applio && cd applio && git checkout -q a8e5ad4
