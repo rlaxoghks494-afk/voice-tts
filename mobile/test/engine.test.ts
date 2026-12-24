@@ -190,3 +190,15 @@ test('실시간: 말끝의 짧은 음절이 무음 판정으로 지워지지 않
   await proc.feed(block);
   assert.equal(called, 1);
 });
+
+test('실시간 음높이 다듬기: 빠른 떨림은 줄이고 느린 억양은 유지', async () => {
+  const { smoothF0 } = await import('../src/voice/dsp');
+  const n = 100;
+  const f = new Float32Array(n);
+  for (let i = 0; i < n; i++) f[i] = 200 * (1 + 0.2 * i / n) * (1 + 0.03 * Math.sin(i * Math.PI / 2)); // 25Hz 떨림 + 억양
+  const y = smoothF0(f);
+  let wob = 0;
+  for (let i = 10; i < n - 10; i++) wob = Math.max(wob, Math.abs(y[i] - y[i - 1]) / y[i]);
+  assert.ok(wob < 0.015, `떨림 ${wob}`);
+  assert.ok(y[n - 10] / y[10] > 1.12, '억양 유지');
+});

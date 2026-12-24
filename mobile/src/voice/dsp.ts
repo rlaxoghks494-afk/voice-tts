@@ -247,5 +247,14 @@ export function smoothF0(f0: Float32Array): Float32Array {
     w.sort((a, b) => a - b);
     y[i] = w[w.length >> 1];
   }
-  return y;
+  // 중앙값 뒤에 남는 잔떨림(비브라토처럼 들림)을 없애려고, 유성음 구간 안에서 로그 음높이를
+  // 7프레임(70ms) 이동평균으로 한 번 더 고릅니다. 억양(수백 ms 단위)은 그대로 남습니다.
+  const z = Float32Array.from(y);
+  for (let i = 0; i < n; i++) {
+    if (y[i] <= 0) continue;
+    let sum = 0, cnt = 0;
+    for (let k = Math.max(0, i - 3); k <= Math.min(n - 1, i + 3); k++) if (y[k] > 0) { sum += Math.log(y[k]); cnt++; }
+    z[i] = Math.exp(sum / cnt);
+  }
+  return z;
 }
