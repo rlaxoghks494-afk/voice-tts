@@ -20,13 +20,12 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
   const gate = new NoiseGate();
   let params: CallSettings;
   // 통화는 0.5초 조각을 0.5초 안에 끝내야 합니다. 밀리기 시작하면(평균 420ms 초과)
-  // 앞 문맥을 0.5초→0.25초로 줄여 계산을 덜고, 여유가 생기면(300ms 미만) 되돌립니다.
-  // (예전엔 닮은 정도(인덱스)를 껐는데, 그러면 음색이 내 목소리에서 멀어져 톤이 이상해졌습니다)
+  // 가장 무거운 닮은 정도(인덱스) 계산을 잠시 끄고, 여유가 생기면(300ms 미만) 다시 켭니다.
   let avgMs = 0;
   let first = true; // 새로 시작한 변환기의 첫 조각은 이어 붙일 몫만큼 앞에 무음을 둠
   let fast = false;
   const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, {
-    tailFrames, pitchTracker, indexRate: params.indexRate, semitones: params.semitones,
+    tailFrames, pitchTracker, indexRate: fast ? 0 : params.indexRate, semitones: params.semitones,
     target: profile ?? undefined, expression: params.tone.expression,
   }), engine.outHop, { blockFrames: 50, contextFrames: 50, stableJoin: true });
   const decode = (pcm: string) => {
@@ -42,8 +41,8 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
     let [out] = await proc.feed(level.process(gate.process(input)));
     const ms = Date.now() - t0;
     avgMs = avgMs ? 0.6 * avgMs + 0.4 * ms : ms;
-    if (!fast && (avgMs > 420 || ms > 480)) { fast = true; proc.setContext(25); }
-    else if (fast && avgMs < 300) { fast = false; proc.setContext(50); }
+    if (!fast && (avgMs > 420 || ms > 480)) fast = true;
+    else if (fast && avgMs < 300) fast = false;
     if (eq) { eq.observe(out); out = eq.process(out); }
     const y = resample(bright.process(deEss.process(out), params.tone.brightness), engine.sr, rate);
     // 첫 조각에서 다음 연결을 위해 남긴 길이만큼 앞에 무음을 둔다.
