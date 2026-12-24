@@ -3,7 +3,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File, Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Platform, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
+import { Alert, Platform, Pressable, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { CallCard } from './src/CallCard';
 import { AudioFile, RecordButton } from './src/Recorder';
@@ -15,7 +15,6 @@ import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
 import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, withPitchReader } from './src/voice/model';
 import { convertToFile, measureProfile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
-import { PAUSE_MS } from './src/voice/speaker';
 import { useRealtime } from './src/voice/useRealtime';
 import { renderReading, type Ending } from './src/voice/reading';
 import { load16k } from './src/voice/load';
@@ -253,20 +252,34 @@ export default function App() {
         ) : null}
 
         <Card title="3. 실시간 변환" hint={speakerMode
-          ? `길게 말한 뒤 약 ${PAUSE_MS / 1000}초 쉬면 변환한 목소리가 나옵니다. 재생이 끝나고 ‘듣는 중’으로 바뀌면 다시 말하세요.`
+          ? '아래 ‘누르고 말하기’ 버튼을 누르고 있는 동안 말하고, 떼면 변환한 목소리가 스피커로 나옵니다.'
           : '이어폰으로 0.5~1초 뒤 변환된 목소리를 듣습니다. 이어폰이 없으면 스피커 모드를 켜세요.'}>
           <Text style={styles.small}>
             {realtime.status === 'live'
               ? speakerMode
-                ? (realtime.playing ? '● 재생 중' : '● 듣는 중')
+                ? (realtime.playing ? '● 재생 중' : realtime.holding ? '● 말하는 중 (떼면 변환)' : '● 버튼을 누르고 말하세요')
                 : `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (700ms보다 작아야 끊기지 않음)` : ''}`
               : realtime.status === 'starting' ? '시작하는 중…' : realtime.error ?? '대기 중'}
           </Text>
+          {realtime.status === 'live' && speakerMode ? (
+            <Pressable
+              disabled={realtime.playing}
+              onPressIn={realtime.pressTalk}
+              onPressOut={realtime.releaseTalk}
+              style={{
+                height: 120, borderRadius: 16, alignItems: 'center', justifyContent: 'center',
+                backgroundColor: realtime.playing ? colors.border : realtime.holding ? colors.danger : colors.primary,
+              }}>
+              <Text style={{ color: '#fff', fontSize: 20, fontWeight: '700' }}>
+                {realtime.playing ? '재생 중…' : realtime.holding ? '말하는 중 · 떼면 변환' : '누르고 말하기'}
+              </Text>
+            </Pressable>
+          ) : null}
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
             : <Button title="실시간 변환 시작" disabled={callWatch || registering || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, speakerMode, tone)} />}
           <Button
-            title={speakerMode ? '스피커 모드 켜짐 (말하고 → 나오면 → 다시 말하기)' : '스피커 모드 꺼짐 (이어폰용)'}
+            title={speakerMode ? '스피커 모드 켜짐 (누르고 말하기)' : '스피커 모드 꺼짐 (이어폰용)'}
             kind={speakerMode ? undefined : 'secondary'}
             onPress={() => setSpeakerMode((v) => !v)}
           />

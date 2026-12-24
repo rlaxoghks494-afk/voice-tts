@@ -37,10 +37,16 @@ export function useRealtime() {
 
   const params = useRef({ semitones: 0, indexRate: undefined as number | undefined, profile: null as VoiceProfile | null, speakerMode: false, tone: DEFAULT_TONE as Tone });
   /** 실시간 도중에 음높이·닮은 정도를 바꾸면 다음 조각부터 바로 반영됩니다 */
+  // 스피커 모드: 버튼을 누르고 있는 동안만 말을 받고, 떼면 변환해서 들려줍니다.
+  const talk = useRef({ holding: false, talked: false });
+  const [holding, setHolding] = useState(false);
+  const pressTalk = useCallback(() => { talk.current.holding = true; setHolding(true); }, []);
+  const releaseTalk = useCallback(() => { talk.current.holding = false; setHolding(false); }, []);
   const setParams = useCallback((semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false, tone: Tone = DEFAULT_TONE) => { params.current = { semitones, indexRate, profile, speakerMode, tone }; }, []);
 
   const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false, tone: Tone = DEFAULT_TONE) => {
     params.current = { semitones, indexRate, profile, speakerMode, tone };
+    talk.current = { holding: false, talked: false };
     const bright = new Brightness(engine.sr);
     const deEss = new DeEsser(engine.sr);
     const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
@@ -123,7 +129,11 @@ export function useRealtime() {
       const data = buffer.getChannelData(0);
       const x = buffer.sampleRate === SR_16K ? Float32Array.from(data) : resample(data, buffer.sampleRate, SR_16K);
       if (!speaker) turn.reset();
-      const packet = speaker ? turn.push(x) : { audio: x, finish: false };
+      let packet: { audio: Float32Array; finish: boolean } | null;
+      if (!speaker) packet = { audio: x, finish: false };
+      else if (talk.current.holding) { talk.current.talked = true; packet = { audio: x, finish: false }; }
+      else if (talk.current.talked) { talk.current.talked = false; packet = { audio: x, finish: true }; }
+      else packet = null; // 버튼을 누르지 않을 때는 마이크 소리를 쓰지 않음
       if (!packet) return;
       const packetId = ++lastPacket;
       busy = busy.then(async () => {
@@ -146,7 +156,7 @@ export function useRealtime() {
             if (session.stopped) return;
             proc = processor(true);
             // 느린 기기에서 변환 도중 다시 말하기 시작했다면 재생을 미룬다.
-            if (turn.active || packetId !== lastPacket) return;
+            if (talk.current.holding || packetId !== lastPacket) return;
             turn.reset();
             if (pending.some(b => b.length)) {
               setPlaying(true);
@@ -175,5 +185,5 @@ export function useRealtime() {
     setStatus('live');
   }, [stop]);
 
-  return { status, error, lagMs, playing, start, stop, setParams };
+  return { status, error, lagMs, playing, holding, pressTalk, releaseTalk, start, stop, setParams };
 }
