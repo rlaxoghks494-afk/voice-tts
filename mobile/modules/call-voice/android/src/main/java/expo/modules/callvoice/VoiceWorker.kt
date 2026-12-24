@@ -201,7 +201,8 @@ class VoiceWorker(private val app: Context) : Binder() {
       link.capture({ block ->
         handler.post {
           if (gate.accepts(epoch) && !failed) {
-            if (sent - received >= 3) fail("변환 지연")
+            // 조각이 늦어도 앱 쪽에서 건너뛰며 따라잡으므로 3초(6조각) 넘게 밀릴 때만 멈춤
+            if (sent - received >= 6) fail("변환 지연")
             else try { post(INPUT,Bundle().apply { putByteArray("audio",block); putInt("rate",link.rate) },sent++) }
             catch (_: Throwable) { shutdown() }
           }
