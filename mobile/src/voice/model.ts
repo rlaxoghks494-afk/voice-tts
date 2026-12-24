@@ -100,10 +100,14 @@ export async function withPitchReader<T>(engine: VoiceEngine | null, analyze: (r
 
 export async function loadEngine(): Promise<VoiceEngine> {
   const dir = modelDir();
+  // 어느 단계에서 꺼졌는지 남기는 기록일 뿐이라, 기록이 실패해도 모델은 엽니다
+  // (가상 폰에서 파일 만들기가 가끔 거절돼 모델 열기 전체가 실패한 적이 있음)
   const mark = (stage: string) => {
-    const m = marker();
-    m.create({ overwrite: true });
-    m.write(stage);
+    try {
+      const m = marker();
+      m.create({ overwrite: true });
+      m.write(stage);
+    } catch { /* 기록 실패는 무시 */ }
   };
   // 네이티브 모듈은 필요할 때 불러옵니다. 불러오다 꺼져도 알 수 있게 먼저 적어 둡니다.
   mark('모델 계산 모듈 준비');
