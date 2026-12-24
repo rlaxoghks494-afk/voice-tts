@@ -258,3 +258,32 @@ export function smoothF0(f0: Float32Array): Float32Array {
   }
   return z;
 }
+
+/** 잡음 문턱(노이즈 게이트): 말이 없는 동안의 숨소리·배경 잡음은 변환하면 '말처럼' 들리고,
+ *  닮은 정도(인덱스)가 내 녹음 조각을 끼워 넣어 말이 반복되는 것처럼 들립니다.
+ *  20ms마다 배경 잡음 수준을 따라가며, 그보다 충분히 크지 않은 소리는 부드럽게 0으로 줄입니다. */
+export class NoiseGate {
+  private floor = 0.003;
+  private g = 0;
+  constructor(private ratio = 3, private minOpen = 0.006) {}
+
+  process(x: Float32Array): Float32Array {
+    const y = new Float32Array(x.length);
+    const W = 320;
+    for (let i = 0; i < x.length; i += W) {
+      const seg = x.subarray(i, Math.min(x.length, i + W));
+      const level = rms(seg);
+      // 잡음 수준: 내려갈 땐 빨리, 올라갈 땐 아주 천천히 (말소리를 잡음으로 착각하지 않게)
+      this.floor = level < this.floor ? 0.7 * this.floor + 0.3 * level : Math.min(0.02, this.floor * 1.002);
+      const open = level > Math.max(this.minOpen, this.floor * this.ratio);
+      const target = open ? 1 : 0;
+      const step = target > this.g ? 0.5 : 0.08; // 빨리 열고(말 시작 보존), 천천히 닫음(말끝 보존)
+      for (let k = 0; k < seg.length; k++) {
+        this.g += (target - this.g) * step / W * 8;
+        if (this.g < 0) this.g = 0; else if (this.g > 1) this.g = 1;
+        y[i + k] = seg[k] * this.g;
+      }
+    }
+    return y;
+  }
+}

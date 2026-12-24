@@ -1,5 +1,5 @@
 import { fromByteArray, toByteArray } from 'base64-js';
-import { InputLevel, resample } from './dsp';
+import { InputLevel, NoiseGate, resample } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
 import { JOIN_FRAMES, StreamProcessor } from './stream';
 import { Brightness, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
@@ -16,6 +16,7 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
   const bright = new Brightness(engine.sr);
   const deEss = new DeEsser(engine.sr);
   const level = new InputLevel();
+  const gate = new NoiseGate();
   let params: CallSettings;
   // 통화는 0.5초 조각을 0.5초 안에 끝내야 합니다. 밀리기 시작하면(평균 420ms 초과)
   // 가장 무거운 닮은 정도(인덱스) 계산을 잠시 끄고, 여유가 생기면(300ms 미만) 다시 켭니다.
@@ -32,7 +33,7 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
     if (bytes.length !== 16000) throw new Error('입력 길이 오류');
     const input = Float32Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, 8000), v => v / 32768);
     const t0 = Date.now();
-    let [out] = await proc.feed(level.process(input));
+    let [out] = await proc.feed(level.process(gate.process(input)));
     const ms = Date.now() - t0;
     avgMs = avgMs ? 0.6 * avgMs + 0.4 * ms : ms;
     if (!fast && (avgMs > 420 || ms > 480)) fast = true;

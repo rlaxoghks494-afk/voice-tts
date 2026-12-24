@@ -202,3 +202,17 @@ test('실시간 음높이 다듬기: 빠른 떨림은 줄이고 느린 억양은
   assert.ok(wob < 0.015, `떨림 ${wob}`);
   assert.ok(y[n - 10] / y[10] > 1.12, '억양 유지');
 });
+
+test('잡음 문턱: 숨소리 수준 잡음은 지우고 말소리는 남김', async () => {
+  const { NoiseGate } = await import('../src/voice/dsp');
+  const g = new NoiseGate();
+  const n = 16000;
+  const x = new Float32Array(n * 2);
+  let seed = 1; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5);
+  for (let i = 0; i < x.length; i++) x[i] = 0.006 * rnd();             // 배경 잡음
+  for (let i = n; i < n + 8000; i++) x[i] += 0.2 * Math.sin(i / 8);    // 0.5초 말소리
+  const y = g.process(x);
+  const r = (a: Float32Array, s: number, e: number) => { let t = 0; for (let i = s; i < e; i++) t += a[i] * a[i]; return Math.sqrt(t / (e - s)); };
+  assert.ok(r(y, 4000, 12000) < 0.2 * r(x, 4000, 12000), `잡음 ${r(y, 4000, 12000)}`);
+  assert.ok(r(y, n + 1000, n + 7000) > 0.9 * r(x, n + 1000, n + 7000), '말소리 유지');
+});

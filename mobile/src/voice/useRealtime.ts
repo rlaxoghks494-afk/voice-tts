@@ -2,7 +2,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 'react-native-audio-api';
 
-import { resample, SR_16K, InputLevel } from './dsp';
+import { resample, SR_16K, InputLevel, NoiseGate } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
 import { Brightness, DEFAULT_TONE, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
 import { SpeakerPlayback, SpeakerTurn } from './speaker';
@@ -111,6 +111,7 @@ export function useRealtime() {
 
     let busy = Promise.resolve();
     const level = new InputLevel();
+    const gate = new NoiseGate();
     const session = { stopped: false, playback };
     // 블루투스 이어폰 마이크는 전화 음질(SCO, 8~16kHz + 잡음 제거)이라 발음이 뭉개집니다.
     // 듣기는 이어폰으로 하고, 녹음은 폰 내장 마이크로 받습니다.
@@ -146,7 +147,7 @@ export function useRealtime() {
             mode = speaker;
             proc = processor(mode);
           }
-          const out = await proc.feed(level.process(packet.audio));
+          const out = await proc.feed(level.process(gate.process(packet.audio)));
           if (session.stopped) return;
           if (out.length) setLagMs(Date.now() - t0);
           pending.push(...out);
