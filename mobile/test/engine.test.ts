@@ -213,6 +213,6 @@ test('잡음 문턱: 숨소리 수준 잡음은 지우고 말소리는 남김', 
   for (let i = n; i < n + 8000; i++) x[i] += 0.2 * Math.sin(i / 8);    // 0.5초 말소리
   const y = g.process(x);
   const r = (a: Float32Array, s: number, e: number) => { let t = 0; for (let i = s; i < e; i++) t += a[i] * a[i]; return Math.sqrt(t / (e - s)); };
-  assert.ok(r(y, 4000, 12000) < 0.2 * r(x, 4000, 12000), `잡음 ${r(y, 4000, 12000)}`);
+  assert.ok(r(y, 4000, 12000) < 0.4 * r(x, 4000, 12000), `잡음 ${r(y, 4000, 12000)}`); // 숨소리는 작게 남김
   assert.ok(r(y, n + 1000, n + 7000) > 0.9 * r(x, n + 1000, n + 7000), '말소리 유지');
 });

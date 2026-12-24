@@ -265,7 +265,8 @@ export function smoothF0(f0: Float32Array): Float32Array {
 export class NoiseGate {
   private floor = 0.003;
   private g = 0;
-  constructor(private ratio = 3, private minOpen = 0.006) {}
+  /** closed: 닫혔을 때 남길 소리 비율. 0이면 숨소리까지 지움, 0.3이면 작게 남김 */
+  constructor(private ratio = 3, private minOpen = 0.006, private closed = 0.3) {}
 
   process(x: Float32Array): Float32Array {
     const y = new Float32Array(x.length);
@@ -281,7 +282,7 @@ export class NoiseGate {
       for (let k = 0; k < seg.length; k++) {
         this.g += (target - this.g) * step / W * 8;
         if (this.g < 0) this.g = 0; else if (this.g > 1) this.g = 1;
-        y[i + k] = seg[k] * this.g;
+        y[i + k] = seg[k] * (this.closed + (1 - this.closed) * this.g);
       }
     }
     return y;
