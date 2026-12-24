@@ -15,7 +15,7 @@ import { Button, Card, colors, styles } from './src/ui';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
-import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, setFastCompute, withPitchReader } from './src/voice/model';
+import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, setFastCompute, setPitchModel, withPitchReader } from './src/voice/model';
 import { convertToFile, measureProfile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
 import { useRealtime } from './src/voice/useRealtime';
@@ -55,6 +55,7 @@ export default function App() {
   const [btMic, setBtMic] = useState(prefs.btMic ?? false);
   const [monitor, setMonitor] = useState(prefs.monitor ?? false);
   const [fastCompute, setFastComputeState] = useState(prefs.fastCompute ?? false);
+  const [fcpe, setFcpe] = useState(prefs.pitchModel === 'fcpe');
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
 
   const [callWatch, setCallWatch] = useState(false);
@@ -76,6 +77,7 @@ export default function App() {
     try {
       // 가상 폰 테스트는 빠른 계산 쪽을 확인합니다 (안 되면 자동으로 기본 계산)
       setFastCompute(SELFTEST || (loadPrefs().fastCompute ?? false));
+      setPitchModel(SELFTEST || loadPrefs().pitchModel === 'fcpe' ? 'fcpe' : 'swift');
       const e = await loadEngine();
       setEngine(e);
       setModelState('ready');
@@ -184,6 +186,13 @@ export default function App() {
             onPress={() => setFastComputeState((v) => { savePrefs({ fastCompute: !v }); return !v; })}
           />
           <Text style={styles.small}>폰 칩에 맞춘 계산 방식이에요. 끊김이 줄 수 있어요. 앱을 다시 켜거나 "다른 모델로 바꾸기" 후 적용되고, 안 맞는 폰이면 자동으로 기본 계산을 써요.</Text>
+          <Button
+            title={fcpe ? '음높이 읽기: FCPE (더 부드럽게)' : '음높이 읽기: SWIFT (기본)'}
+            kind={fcpe ? undefined : 'secondary'}
+            onPress={() => setFcpe((v) => { savePrefs({ pitchModel: v ? 'swift' : 'fcpe' }); return !v; })}
+          />
+          <Text style={styles.small}>목소리가 떨리거나 음이 튀면 FCPE를 켜 보세요. 실시간 변환에서 음높이를 더 고르게 읽어요. 조금 더 계산해서 폰이 더 일할 수 있어요.</Text>
+          <Text style={styles.small}>{engine ? `지금 쓰는 방식: ${engine.f0Hop === 160 ? 'FCPE' : 'SWIFT'}` : ''}</Text>
           <Button title="녹음 파일로 내 목소리 등록" kind="secondary" busy={registering}
             disabled={callWatch || recording || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
             onPress={registerFile} />

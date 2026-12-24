@@ -61,3 +61,24 @@ test('직접 녹음의 기존 보정값 누적 동작은 유지한다', async ()
   assert.equal((await profileFromFile(reader(180), sample))?.pitchHz, 180);
   assert.equal(prev?.pitchHz, 120);
 });
+
+test('FCPE 음높이 모델(앱 내장)이 SWIFT와 같은 방식으로 음높이를 읽는다', { skip: !require('node:fs').existsSync(path.join(__dirname, '../assets/fcpe.onnx')) }, async () => {
+  const f0 = await InferenceSession.create(path.join(__dirname, '../assets/fcpe.onnx'));
+  try {
+    const reader = new PitchReader(Tensor, f0, 160);
+    const n = Math.floor(sample.length / 160); // 10ms 프레임
+    const pitch = await reader.pitch(sample, n);
+    assert.equal(pitch.length, n);
+    const voiced = Array.from(pitch).filter((v) => v > 0);
+    assert.ok(voiced.length > n * 0.9, `유성 ${voiced.length}/${n}`);
+    const mid = voiced.sort((a, b) => a - b)[voiced.length >> 1];
+    assert.ok(mid > 140 && mid < 160, `중앙값 ${mid}`);
+    const quiet = await reader.pitch(new Float32Array(16000), 100);
+    assert.ok(quiet.every((v) => v === 0), '무음은 무성음');
+    // 녹음 파일 등록도 FCPE로 된다
+    const p = await profileFromFile(reader, sample);
+    assert.ok(p && p.pitchHz > 135 && p.pitchHz < 165, `등록 음높이 ${p?.pitchHz}`);
+  } finally {
+    await f0.release();
+  }
+});

@@ -216,3 +216,13 @@ test('잡음 문턱: 숨소리 수준 잡음은 지우고 말소리는 남김', 
   assert.ok(r(y, 4000, 12000) < 0.4 * r(x, 4000, 12000), `잡음 ${r(y, 4000, 12000)}`); // 숨소리는 작게 남김
   assert.ok(r(y, n + 1000, n + 7000) > 0.9 * r(x, n + 1000, n + 7000), '말소리 유지');
 });
+
+test('FCPE 음높이(10ms 간격)로도 변환: 길이와 음높이 전달', { skip: !require('node:fs').existsSync(path.join(__dirname, '../assets/fcpe.onnx')) }, async () => {
+  const open = (f: string) => InferenceSession.create(f);
+  const e = new VoiceEngine(Tensor as any, await open(path.join(dir, 'contentvec.onnx')), await open(path.join(__dirname, '../assets/fcpe.onnx')),
+    await open(path.join(dir, 'voice.onnx')), { name: 't', sr: 40000 }, null, 160);
+  const harm = Float32Array.from({ length: 16000 }, (_, i) => { const p = (2 * Math.PI * 220 * i) / 16000; return 0.3 * (Math.sin(p) + 0.5 * Math.sin(2 * p) + 0.3 * Math.sin(3 * p)); });
+  const y = await e.convert(harm);
+  assert.equal(y.length, 40000);
+  assert.ok(Math.abs(y[20000] - 0.22) < 0.01, `got ${y[20000]}`);
+});

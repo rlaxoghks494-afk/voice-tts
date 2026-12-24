@@ -3,6 +3,7 @@
 export const SR_16K = 16000;
 export const FRAME_HOP = 160; // RVC 프레임 간격: 16kHz에서 10ms
 export const SWIFT_HOP = 256; // SWIFT 음높이 프레임 간격: 16ms
+export const FCPE_HOP = 160; // FCPE 음높이 프레임 간격: 10ms
 export const F0_MIN = 50;
 export const F0_MAX = 1100;
 const F0_MEL_MIN = 1127 * Math.log(1 + F0_MIN / 700);
@@ -89,14 +90,14 @@ export function repairSubharmonics(pitchIn: ArrayLike<number>, confIn: ArrayLike
   return { pitch, confidence };
 }
 
-export function alignF0(pitch: ArrayLike<number>, confidence: ArrayLike<number>, nFrames: number, threshold = VOICED_THRESHOLD): Float32Array {
+export function alignF0(pitch: ArrayLike<number>, confidence: ArrayLike<number>, nFrames: number, threshold = VOICED_THRESHOLD, hop = SWIFT_HOP): Float32Array {
   const out = new Float32Array(Math.max(0, nFrames));
   const srcT: number[] = [];
   const conf: number[] = [];
   const vT: number[] = [];
   const vLog: number[] = [];
   for (let i = 0; i < pitch.length; i++) {
-    const t = (i * SWIFT_HOP) / SR_16K;
+    const t = (i * hop) / SR_16K;
     srcT.push(t);
     conf.push(confidence[i]);
     const p = pitch[i];

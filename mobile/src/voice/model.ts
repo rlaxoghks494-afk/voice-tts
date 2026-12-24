@@ -1,6 +1,7 @@
 // 내 목소리 모델 파일(Colab에서 만든 4개)을 앱 폴더로 가져오고 불러옵니다.
 import { Directory, File, Paths } from 'expo-file-system';
 
+import { FCPE_HOP, SWIFT_HOP } from './dsp';
 import { PitchReader, VoiceEngine, VoiceMeta } from './engine';
 import { matchModelFile, MODEL_FILES } from './match';
 import type { VoiceProfile } from './timbre';
@@ -70,6 +71,18 @@ async function bundledSwift(): Promise<string> {
   return a.localUri;
 }
 
+/** 앱에 들어 있는 FCPE 음높이 모델 (torchfcpe, MIT). 빌드 때 넣습니다. */
+async function bundledFcpe(): Promise<string> {
+  const { Asset } = require('expo-asset') as typeof import('expo-asset');
+  const [a] = await Asset.loadAsync(require('../../assets/fcpe.onnx'));
+  if (!a.localUri) throw new Error('앱에 들어 있는 FCPE 음높이 모델을 찾지 못했어요.');
+  return a.localUri;
+}
+
+let pitchKind: 'swift' | 'fcpe' = 'swift';
+/** 음높이 읽기 모델 고르기. 다음에 모델을 열 때부터 적용 */
+export function setPitchModel(kind: 'swift' | 'fcpe') { pitchKind = kind; }
+
 const ort = () => require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
 /** 빠른 계산(XNNPACK) 켜기/끄기. 다음에 모델을 열 때부터 적용 */
 export function setFastCompute(on: boolean) { ort().setFastCompute(on); }
@@ -110,14 +123,22 @@ export async function loadEngine(): Promise<VoiceEngine> {
   // 하나씩 열어서 메모리를 한꺼번에 쓰지 않게 하고, 어느 파일에서 문제인지 알 수 있게 합니다.
   const vec = await open('contentvec.onnx');
   const ownSwift = new File(dir, 'swift.onnx');
-  const f0 = await open('swift.onnx', ownSwift.exists ? ownSwift.uri : await bundledSwift());
+  let f0: Awaited<ReturnType<typeof open>> | null = null;
+  let f0Hop = SWIFT_HOP;
+  if (pitchKind === 'fcpe') {
+    try {
+      f0 = await open('fcpe.onnx', await bundledFcpe());
+      f0Hop = FCPE_HOP;
+    } catch (e) { console.log(`ENGINE fcpe unavailable ${(e as Error)?.message ?? e}`); }
+  }
+  f0 ??= await open('swift.onnx', ownSwift.exists ? ownSwift.uri : await bundledSwift());
   const voice = await open('voice.onnx');
-  console.log(`ENGINE fast=${ort().lastFast()}`);
+  console.log(`ENGINE fast=${ort().lastFast()} pitch=${f0Hop === FCPE_HOP ? 'fcpe' : 'swift'}`);
   // index.onnx는 없어도 됩니다 (있으면 더 닮게)
   const idxFile = new File(dir, 'index.onnx');
   const index = idxFile.exists && fileSize(idxFile.uri) > 0 ? await open('index.onnx') : null;
   clearCrashMarker();
-  return new VoiceEngine(Tensor, vec, f0, voice, meta, index);
+  return new VoiceEngine(Tensor, vec, f0, voice, meta, index, f0Hop);
 }
 
 /** 내 목소리 특징(평소 높이, 억양 폭, 평균 음색). 녹음하기로 녹음할 때마다 재서 쌓아 둡니다. */

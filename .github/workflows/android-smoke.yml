@@ -39,6 +39,9 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
       - run: npm ci
+      - name: Get FCPE pitch model
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release download fcpe-model -p fcpe.onnx -D assets --clobber && ls -la assets/fcpe.onnx
       - name: Make real-size test models
         if: matrix.models == 'big'
         run: |

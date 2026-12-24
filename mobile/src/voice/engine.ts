@@ -117,7 +117,8 @@ export function stylePitch(f0: Float32Array, opts: ConvertOptions) {
 
 /** 녹음 파일을 등록할 때는 음성 변환 모델 없이 음높이만 분석할 수 있습니다. */
 export class PitchReader {
-  constructor(protected Tensor: TensorCtor, private f0: SessionLike) {}
+  /** f0Hop: 음높이 모델의 프레임 간격 (SWIFT 256, FCPE 160) */
+  constructor(protected Tensor: TensorCtor, private f0: SessionLike, readonly f0Hop = SWIFT_HOP) {}
 
   async pitch(wav16k: Float32Array, nFrames: number, semitones = 0): Promise<Float32Array> {
     const T = this.Tensor;
@@ -131,12 +132,13 @@ export class PitchReader {
     // 거의 무음인 프레임은 무성음 처리
     for (let i = 0; i < conf.length; i++) {
       let peak = 0;
-      const end = Math.min(wav16k.length, (i + 1) * SWIFT_HOP);
-      for (let j = i * SWIFT_HOP; j < end; j++) peak = Math.max(peak, Math.abs(wav16k[j]));
+      const end = Math.min(wav16k.length, (i + 1) * this.f0Hop);
+      for (let j = i * this.f0Hop; j < end; j++) peak = Math.max(peak, Math.abs(wav16k[j]));
       if (peak < 1e-3) conf[i] = 0;
     }
-    const fixed = repairSubharmonics(pitch, conf);
-    const f0 = alignF0(fixed.pitch, fixed.confidence, nFrames);
+    // 반 옥타브 내려가는 실수 고치기는 SWIFT에만 필요합니다 (FCPE는 그런 실수가 거의 없음)
+    const fixed = this.f0Hop === SWIFT_HOP ? repairSubharmonics(pitch, conf) : { pitch, confidence: conf };
+    const f0 = alignF0(fixed.pitch, fixed.confidence, nFrames, undefined, this.f0Hop);
     if (semitones) {
       const k = Math.pow(2, semitones / 12);
       for (let i = 0; i < f0.length; i++) f0[i] *= k;
@@ -156,8 +158,9 @@ export class VoiceEngine extends PitchReader {
     private voice: SessionLike,
     readonly meta: VoiceMeta,
     private index: SessionLike | null = null,
+    f0Hop = SWIFT_HOP,
   ) {
-    super(Tensor, f0);
+    super(Tensor, f0, f0Hop);
     this.outHop = meta.sr / 100;
   }
 
