@@ -83,7 +83,7 @@ class VoiceWorker(private val app: Context) : Binder() {
             else {
               mark = SystemClock.elapsedRealtime()
               if (received++ == 0) status(if (gate.target == PHONE)
-                "변환음 송신 시도 중 · 원음 차단과 상대방 수신은 미확인" else "변환 목소리 보내는 중 · 통화 앱 연결 확인됨")
+                "변환 목소리 보내는 중" else "변환 목소리 보내는 중 · 통화 앱 연결 확인됨")
             }
           }
           STOP -> shutdown()
@@ -217,7 +217,7 @@ class VoiceWorker(private val app: Context) : Binder() {
       }, { handler.post { if (gate.accepts(epoch)) fail("마이크 오류") } })
       capturing = true
       mark = SystemClock.elapsedRealtime()
-      status(if (gate.target == PHONE) "변환 준비 중 · 원음 차단 설정 적용 · 실제 수신 미확인"
+      status(if (gate.target == PHONE) "변환 준비 중"
         else "변환 준비 중 · 원음 주의")
     } catch (_: Throwable) { fail("마이크 연결 실패") }
   }
@@ -278,7 +278,7 @@ class VoiceWorker(private val app: Context) : Binder() {
         status(when {
           !restored -> "송신 설정 복구 미확인 · 전화 음성을 확인하세요"
           pkg != PHONE -> "내 목소리"
-          supportsPhoneVoice() -> "내 목소리 · 수화기 전용 실험 · 변환 시 원음 노출 또는 무음 가능"
+          supportsPhoneVoice() -> "내 목소리 · 수화기로 통화하세요"
           else -> "내 목소리 · 수화기에서 경로 검사만 가능"
         })
         // 같은 앱이 마이크를 새로 열었을 뿐이면(같은 통화) 변환 목소리를 다시 연결합니다

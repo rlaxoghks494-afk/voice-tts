@@ -81,8 +81,8 @@ export function CallCard({ settings, blocked, onActive }: {
   };
   return (
     <Card title="통화 목소리" hint="기본 전화와, 통화 중 마이크를 쓰는 앱(카톡·디스코드·Session 등)을 자동으로 찾아요. 삼성 음성 녹음도 같이 변환돼요. 처음엔 내 목소리로 시작하고, 팝업에서 변환 목소리를 고르세요.">
-      <Text style={styles.hint}>무선 디버깅으로 시작한 Shizuku가 필요합니다. 폴드8 국내판 안드로이드 17의 기본 전화는 수화기에서만 변환을 시도합니다. 통화 통역과 음소거는 꺼 주세요.</Text>
-      <Text style={[styles.hint, { color: colors.danger }]}>상대방의 동의를 받아 시험하세요. 전환이나 복구 중 원음이 들리거나 통화 소리가 끊길 수 있습니다. 소리가 복구되지 않으면 통화를 끝내고 기기를 다시 시작하세요.</Text>
+      <Text style={styles.hint}>무선 디버깅으로 시작한 Shizuku가 필요해요. 기본 전화는 수화기로 통화할 때 바뀌어요. 통화 통역과 음소거는 꺼 주세요.</Text>
+      <Text style={[styles.hint, { color: colors.danger }]}>바꾸는 순간 잠깐 원음이 들리거나 끊길 수 있어요. 소리가 돌아오지 않으면 통화를 끝내고 폰을 다시 시작하세요.</Text>
       <Text style={styles.small}>{state.text}</Text>
       {state.active ? <Button title="통화 팝업 끄기" kind="danger" onPress={() => api.stop()} />
         : <Button title={settings.engine ? '통화 팝업 켜기' : '먼저 모델을 열어 주세요'} busy={waiting}

@@ -68,17 +68,31 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
 
   fun capture(samples: (ByteArray) -> Unit, error: () -> Unit) {
     val cellular = phone
-    val kind = if (cellular == null) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.VOICE_COMMUNICATION
-    val source = AudioRecord.Builder().setAudioSource(kind)
-      .setAudioFormat(AudioFormat.Builder().setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-        .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-      .setBufferSizeInBytes(maxOf(16000, 2 * AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)))
-      .apply { if (cellular == null) setPrivacySensitive(false) }.build()
+    // 인터넷 통화를 스피커로 하면 상대 목소리가 폰 마이크로 다시 들어가 내 목소리로 바뀌어 돌아갑니다(메아리).
+    // 그때만 메아리 제거가 붙는 통화용 마이크로 받고, 안 열리면 예전 방식(일반 마이크)으로 돌아갑니다.
+    val speaker = cellular == null && audio.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+    fun open(kind: Int): AudioRecord {
+      val source = AudioRecord.Builder().setAudioSource(kind)
+        .setAudioFormat(AudioFormat.Builder().setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+          .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+        .setBufferSizeInBytes(maxOf(16000, 2 * AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)))
+        .apply { if (cellular == null) setPrivacySensitive(false) }.build()
+      try {
+        val device = audio.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+        check(device != null && source.setPreferredDevice(device))
+        if (speaker && android.media.audiofx.AcousticEchoCanceler.isAvailable())
+          runCatching { android.media.audiofx.AcousticEchoCanceler.create(source.audioSessionId)?.enabled = true }
+        source.startRecording()
+        check(source.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+        return source
+      } catch (e: Throwable) { source.release(); throw e }
+    }
+    val source = when {
+      cellular != null -> open(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+      speaker -> runCatching { open(MediaRecorder.AudioSource.VOICE_COMMUNICATION) }.getOrElse { open(MediaRecorder.AudioSource.MIC) }
+      else -> open(MediaRecorder.AudioSource.MIC)
+    }
     mic = source
-    val device = audio.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
-    check(device != null && source.setPreferredDevice(device))
-    source.startRecording()
-    check(source.recordingState == AudioRecord.RECORDSTATE_RECORDING)
     val out = checkNotNull(track)
     io = thread(name = "voice-uplink") {
       try {
