@@ -20,26 +20,30 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
   const gate = new NoiseGate();
   let params: CallSettings;
   // 통화는 0.5초 조각을 0.5초 안에 끝내야 합니다. 밀리기 시작하면(평균 420ms 초과)
-  // 가장 무거운 닮은 정도(인덱스) 계산을 잠시 끄고, 여유가 생기면(300ms 미만) 다시 켭니다.
+  // 앞 문맥을 0.5초→0.25초로 줄여 계산을 덜고, 여유가 생기면(300ms 미만) 되돌립니다.
+  // (예전엔 닮은 정도(인덱스)를 껐는데, 그러면 음색이 내 목소리에서 멀어져 톤이 이상해졌습니다)
   let avgMs = 0;
   let first = true; // 새로 시작한 변환기의 첫 조각은 이어 붙일 몫만큼 앞에 무음을 둠
   let fast = false;
   const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, {
-    tailFrames, pitchTracker, indexRate: fast ? 0 : params.indexRate, semitones: params.semitones,
+    tailFrames, pitchTracker, indexRate: params.indexRate, semitones: params.semitones,
     target: profile ?? undefined, expression: params.tone.expression,
   }), engine.outHop, { blockFrames: 50, contextFrames: 50, stableJoin: true });
-  return async (pcm: string, settings: CallSettings, seq: number, rate: number) => {
-    if (rate !== 16000 && rate !== 48000) throw new Error("송신 형식 오류");
-    params = settings;
+  const decode = (pcm: string) => {
     const bytes = toByteArray(pcm);
     if (bytes.length !== 16000) throw new Error('입력 길이 오류');
-    const input = Float32Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, 8000), v => v / 32768);
+    return Float32Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, 8000), v => v / 32768);
+  };
+  const run = async (pcm: string, settings: CallSettings, seq: number, rate: number) => {
+    if (rate !== 16000 && rate !== 48000) throw new Error("송신 형식 오류");
+    params = settings;
+    const input = decode(pcm);
     const t0 = Date.now();
     let [out] = await proc.feed(level.process(gate.process(input)));
     const ms = Date.now() - t0;
     avgMs = avgMs ? 0.6 * avgMs + 0.4 * ms : ms;
-    if (!fast && (avgMs > 420 || ms > 480)) fast = true;
-    else if (fast && avgMs < 300) fast = false;
+    if (!fast && (avgMs > 420 || ms > 480)) { fast = true; proc.setContext(25); }
+    else if (fast && avgMs < 300) { fast = false; proc.setContext(50); }
     if (eq) { eq.observe(out); out = eq.process(out); }
     const y = resample(bright.process(deEss.process(out), params.tone.brightness), engine.sr, rate);
     // 첫 조각에서 다음 연결을 위해 남긴 길이만큼 앞에 무음을 둔다.
@@ -50,6 +54,13 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
     for (let i = 0; i < y.length; i++) audio[offset + i] = Math.round(Math.max(-1, Math.min(1, y[i])) * 32767);
     return fromByteArray(new Uint8Array(audio.buffer));
   };
+  /** 밀린 조각: 변환은 건너뛰지만 음높이·음색 맞춤과 앞뒤 문맥은 그대로 이어 갑니다.
+   *  (예전엔 변환기를 새로 만들어서, 다시 시작할 때마다 첫 조각처럼 음과 톤이 흔들렸습니다) */
+  const skip = (pcm: string) => {
+    const input = level.process(gate.process(decode(pcm)));
+    proc.skip(input);
+  };
+  return Object.assign(run, { skip });
 }
 
 export class CallPipe {
@@ -79,7 +90,7 @@ export class CallPipe {
         // 밀려서 뒤에 조각이 2개 이상 기다리면, 이 조각은 변환하지 않고 무음으로 보내 따라잡습니다.
         // (그대로 두면 통화가 '변환 지연'으로 멈추고 원래 목소리로 돌아갑니다)
         if (this.waiting >= 2) {
-          this.convert = undefined; // 다음 조각부터 새로 이어 붙임
+          this.convert?.skip(pcm);
           this.deliver(key, seq, fromByteArray(new Uint8Array((rate / 2) * 2)));
           return;
         }

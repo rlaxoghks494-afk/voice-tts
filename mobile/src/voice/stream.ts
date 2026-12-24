@@ -47,6 +47,18 @@ export class StreamProcessor {
     return out;
   }
 
+  /** 앞 문맥 길이 바꾸기 (계산이 밀릴 때 줄여서 따라잡음) */
+  setContext(frames: number) { this.context = frames * FRAME_HOP; }
+
+  /** 밀렸을 때: 이 입력은 변환하지 않고 다음 블록의 앞 문맥으로만 씁니다 (상태는 그대로 이어 감) */
+  skip(chunk: Float32Array) {
+    const window = concat([this.history, this.pending, chunk]);
+    this.pending = new Float32Array(0);
+    this.history = window.slice(Math.max(0, window.length - this.context));
+    // 건너뛴 자리는 무음이므로, 다음 블록은 무음에서 이어지게 해서 길이를 그대로 맞춥니다
+    if (this.tail) this.tail = new Float32Array(this.tail.length);
+  }
+
   async flush(): Promise<Float32Array[]> {
     const out: Float32Array[] = [];
     if (this.pending.length) {
