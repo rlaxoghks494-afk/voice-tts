@@ -2,7 +2,7 @@ import { useAudioPlayer } from 'expo-audio';
 import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File, Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Platform, Pressable, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { CallCard } from './src/CallCard';
@@ -51,12 +51,16 @@ export default function App() {
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
 
   const [callWatch, setCallWatch] = useState(false);
+  // 통화가 시작되면 앱의 실시간 변환은 멈춥니다 (마이크와 변환 엔진을 통화에 넘김)
+  useEffect(() => { if (callWatch) void realtimeStopRef.current?.(); }, [callWatch]);
+  const realtimeStopRef = useRef<(() => Promise<void>) | null>(null);
   const [recording, setRecording] = useState(false);
   const [source, setSource] = useState<AudioFile | null>(null);
   const [text, setText] = useState('안녕하세요, 제 목소리로 읽어 주는 TTS입니다.');
   const [resultUri, setResultUri] = useState<string | null>(null);
   const player = useAudioPlayer(resultUri ? { uri: resultUri } : null);
   const realtime = useRealtime();
+  realtimeStopRef.current = realtime.stop;
   const { setParams } = realtime;
 
   const openModel = useCallback(async () => {

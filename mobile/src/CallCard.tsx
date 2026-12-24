@@ -5,7 +5,7 @@ import { Button, Card, colors, styles } from './ui';
 import { CallPipe, type CallSettings, type Packet } from './voice/callPipe';
 
 type Choice = { pkg: string; name: string };
-type State = { active: boolean; text: string };
+type State = { active: boolean; text: string; inCall?: boolean };
 declare class Calls extends NativeModule<{
   callInput: (p: Packet) => void;
   callReset: (e: { key: string }) => void;
@@ -49,7 +49,8 @@ export function CallCard({ settings, blocked, onActive }: {
       api.stop();
     };
   }, []);
-  useEffect(() => { onActive(!!state?.active || waiting); }, [state?.active, waiting, onActive]);
+  // 팝업을 켜 둔 것만으로는 잠그지 않고, 실제로 통화가 잡혔을 때만 다른 기능을 잠급니다
+  useEffect(() => { onActive(!!state?.inCall || waiting); }, [state?.inCall, waiting, onActive]);
 
   if (!api || !state || Number(Platform.Version) < 31) return null;
   const choose = async () => {

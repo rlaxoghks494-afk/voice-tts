@@ -22,7 +22,7 @@ class CallVoiceModule : Module() {
     AsyncFunction("apps") { CallOptions.apps(ctx) }
     Function("selected") { CallOptions.selected(ctx) }
     Function("save") { list: List<String> -> CallOptions.save(ctx,list) }
-    Function("state") { mapOf("active" to (CallBus.current != null),"text" to CallBus.status) }
+    Function("state") { mapOf("active" to (CallBus.current != null),"text" to CallBus.status,"inCall" to CallBus.inCall) }
     AsyncFunction("overlay") { CallOptions.overlay(ctx) }.runOnQueue(Queues.MAIN)
     AsyncFunction("start") {
       check(appContext.currentActivity != null)

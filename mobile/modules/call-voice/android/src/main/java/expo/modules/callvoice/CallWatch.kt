@@ -12,9 +12,11 @@ internal object CallBus {
   @Volatile var send: ((String,Map<String,Any>) -> Unit)? = null
   @Volatile var current: CallWatch? = null
   @Volatile var status = "꺼짐"
-  fun report(text: String, active: Boolean) {
+  var inCall = false
+  fun report(text: String, active: Boolean, call: Boolean = false) {
     status = text
-    send?.invoke("callStatus",mapOf("active" to active,"text" to text))
+    inCall = active && call
+    send?.invoke("callStatus",mapOf("active" to active,"text" to text,"inCall" to inCall))
   }
 }
 
@@ -135,7 +137,7 @@ class CallWatch : Service(), ServiceConnection {
         }
         val text = label // 대기 중이면 기본 문구, 진단 중이면 마이크를 쓰는 앱 이름
         getSystemService(NotificationManager::class.java).notify(110,notice(text))
-        CallBus.report(text,true)
+        CallBus.report(text,true,target != null) // 통화 중일 때만 앱의 다른 기능을 잠금
       }
       INPUT -> if (epoch == msg.arg1) CallBus.send?.invoke("callInput",mapOf(
         "key" to key,"seq" to msg.arg2,"rate" to b.getInt("rate",48000),"pcm" to Base64.encodeToString(b.getByteArray("audio"),Base64.NO_WRAP)))
