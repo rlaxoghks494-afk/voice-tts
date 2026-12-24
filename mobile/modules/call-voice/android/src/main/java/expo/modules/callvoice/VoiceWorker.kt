@@ -153,6 +153,7 @@ class VoiceWorker(private val app: Context) : Binder() {
     }
     want = pkg
     status("경로 확인 중 · 원음 주의")
+    var step = "준비"
     try {
       val id = selected.entries.single { it.value == pkg }.key
       check(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == 0)
@@ -169,12 +170,18 @@ class VoiceWorker(private val app: Context) : Binder() {
         status("통화가 연결되면 변환 목소리로 바뀝니다 · 그 전엔 원음 주의")
         return
       }
+      step = "앱 확인"
       check(context.packageManager.getPackagesForUid(id)?.singleOrNull() == pkg)
+      step = "가상 마이크 만들기"
       val link = MicRoute(context,audio)
       route = link
       link.open(id)
       mark = SystemClock.elapsedRealtime()
-    } catch (_: Throwable) { fail("전환 실패") }
+    } catch (e: Throwable) {
+      // 어디서 막혔는지 화면에 보여 줍니다 (원인 찾기용)
+      val why = (e.cause ?: e).let { it.javaClass.simpleName + (it.message?.let { m -> ": " + m.take(50) } ?: "") }
+      fail("전환 실패($step · $why)")
+    }
   }
 
   private fun fail(reason: String) {
