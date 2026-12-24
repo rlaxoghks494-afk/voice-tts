@@ -49,6 +49,17 @@ export function CallCard({ settings, blocked, onActive }: {
       api.stop();
     };
   }, []);
+  // 팝업을 켜면 변환 엔진을 한 번 미리 돌려 둡니다. 첫 변환은 준비 작업 때문에 아주 느려서,
+  // 통화 첫마디가 밀리고 뭉개졌습니다.
+  const warmed = useRef<unknown>(null);
+  useEffect(() => {
+    const engine = settings.engine;
+    if (!state?.active || state?.inCall || !engine || warmed.current === engine) return;
+    warmed.current = engine;
+    const x = new Float32Array(16000);
+    for (let i = 0; i < x.length; i++) x[i] = 0.1 * Math.sin(i / 8) * Math.sin(i / 3000);
+    void engine.convert(x, { tailFrames: 50 }).catch(() => { warmed.current = null; });
+  }, [state?.active, state?.inCall, settings.engine]);
   // 팝업을 켜 둔 것만으로는 잠그지 않고, 실제로 통화가 잡혔을 때만 다른 기능을 잠급니다
   useEffect(() => { onActive(!!state?.inCall || waiting); }, [state?.inCall, waiting, onActive]);
 

@@ -51,6 +51,7 @@ export function useRealtime() {
     const deEss = new DeEsser(engine.sr);
     const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
     const pitchState = new PitchTracker();
+    pitchState.seed(profile);
     setError(null);
     setStatus('starting');
     const { AudioContext, AudioManager, AudioRecorder } = require('react-native-audio-api') as typeof import('react-native-audio-api');

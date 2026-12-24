@@ -66,6 +66,20 @@ export class PitchTracker {
   mu = 0;
   sd = 0;
 
+  /** 처음부터 '내 목소리' 기준으로 시작합니다. 통화·실시간은 보통 내가 말하므로, 말소리가
+   *  모이기 전 첫 몇 초 동안 높이·억양을 잘못 옮겨 목소리가 뭉개지던 문제를 막습니다.
+   *  실제 말소리가 들어오면 10초에 걸쳐 자연스럽게 바뀝니다. */
+  seed(p: { mu: number; sd: number } | null | undefined) {
+    if (!p || !(p.mu > 0)) return;
+    const z = [-1.5, -1, -0.6, -0.3, 0, 0.3, 0.6, 1, 1.5, 0];
+    const n = 200;
+    for (let i = 0; i < n; i++) this.hist[i] = p.mu + (p.sd || 0) * z[i % z.length];
+    this.hn = n;
+    this.ref = p.mu;
+    this.mu = p.mu;
+    this.sd = p.sd || 0;
+  }
+
   /** 지금까지 들은 말소리의 평소 높이 (Hz). 아직 모르면 0 */
   get level() { return this.ref ? Math.pow(2, this.ref) : 0; }
 }

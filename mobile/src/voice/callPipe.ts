@@ -12,6 +12,7 @@ export type CallSettings = {
 
 function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
   const pitchTracker = new PitchTracker();
+  pitchTracker.seed(profile);
   const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
   const bright = new Brightness(engine.sr);
   const deEss = new DeEsser(engine.sr);
