@@ -16,6 +16,7 @@ internal const val INPUT = 6
 internal const val ERROR = 7
 internal const val READY = 8
 internal const val GUARD = 9
+internal const val CHOOSE = 10 // 팝업에서 통화 앱을 직접 바꿈
 internal const val WANT_MS = 30000L // 통화가 이만큼 없으면 변환 요청을 지움
 internal const val HOLD_MS = 8000L // 인터넷 통화 앱이 마이크를 잠깐 닫아도 통화가 이어지는 것으로 보는 시간
 
@@ -41,6 +42,9 @@ class VoiceWorker(private val app: Context) : Binder() {
   private var client: Messenger? = null
   private val gate = CallGate()
   private val selected = mutableMapOf<Int,String>()
+  private var auto = false
+  private var preferred: String? = null // 팝업에서 고른 통화 앱
+  private var candidates: List<String> = emptyList() // 지금 통화 모드에서 마이크를 쓰는 통화 앱 후보
   private lateinit var context: Context
   private lateinit var audio: AudioManager
   private var phone = false
@@ -70,6 +74,7 @@ class VoiceWorker(private val app: Context) : Binder() {
         when (code) {
           START -> start(packet)
           SELECT -> select(packet.getInt("epoch"),packet.getBoolean("enable"))
+          CHOOSE -> preferred = packet.getString("pkg") // 다음 확인(0.5초 안)에 그 앱으로 바꿈
           GUARD -> guardService = packet.getBinder("service")
           OUTPUT -> if (capturing && gate.accepts(packet.getInt("epoch")) && !failed) {
             val bytes = packet.getByteArray("audio")
@@ -103,10 +108,11 @@ class VoiceWorker(private val app: Context) : Binder() {
     val pm = context.packageManager
     for (pkg in packet.getStringArrayList("apps").orEmpty()) {
       if (pkg == PHONE) { phone = true; continue }
+      if (pkg == AUTO) { auto = true; continue }
       val id = runCatching { pm.getApplicationInfo(pkg,0).uid }.getOrNull() ?: continue
       if (id >= 10000 && id != app.applicationInfo.uid && pm.getPackagesForUid(id)?.singleOrNull() == pkg) selected[id] = pkg
     }
-    check(selected.isNotEmpty() || phone)
+    check(selected.isNotEmpty() || phone || auto)
     post(READY)
     poll()
   }
@@ -115,6 +121,7 @@ class VoiceWorker(private val app: Context) : Binder() {
     putString("target",gate.target)
     putString("label",label)
     putBoolean("failed",failed)
+    putStringArrayList("others",ArrayList(candidates.filter { it != gate.target }))
   }, if (gate.converting) 1 else 0)
 
   private fun reset(): Boolean {
@@ -247,8 +254,17 @@ class VoiceWorker(private val app: Context) : Binder() {
     try {
       val mode = audio.mode
       val voip = mode == AudioManager.MODE_IN_COMMUNICATION
-      val active = if (voip && selected.isNotEmpty()) inputs() else emptyList()
-      val pkg = callTarget(phone,mode == AudioManager.MODE_IN_CALL,voip,selected,active.map { it.first to it.second })
+      val active = if (voip && (auto || selected.isNotEmpty())) inputs() else emptyList()
+      if (auto) for ((id, name) in active.map { it.first to it.second }.distinct()) {
+        if (id in selected || id < 10000 || id == app.applicationInfo.uid || name in AUTO_SKIP || name in COMPANIONS) continue
+        if (context.packageManager.getPackagesForUid(id)?.singleOrNull() == name) selected[id] = name
+      }
+      val pairs = active.map { it.first to it.second }
+      val found = if (voip) pairs.distinct().filter { (id, name) -> selected[id] == name && name !in COMPANIONS }.map { it.second }.distinct() else emptyList()
+      if (preferred != null && preferred !in found && SystemClock.elapsedRealtime() - lastSeen > HOLD_MS) preferred = null
+      val pkg = callTarget(phone,mode == AudioManager.MODE_IN_CALL,voip,selected,pairs,preferred?.takeIf { it in found } ?: gate.target)
+      val changedChoices = found != candidates
+      candidates = found
       val now = SystemClock.elapsedRealtime()
       if (pkg != null) lastSeen = now
       // 인터넷 통화 앱은 연결 단계마다 마이크를 잠깐 닫았다 다시 엽니다 (Session의 '통화 준비 1/5 → 2/5' 등).
@@ -285,6 +301,8 @@ class VoiceWorker(private val app: Context) : Binder() {
           status(if (names.isEmpty()) "통화 앱을 찾지 못함 · 마이크를 쓰는 앱 없음" else "통화 앱을 찾지 못함 · 마이크 사용 중: " + names.joinToString(", "))
         }
       } else lastUsers = null
+      // 통화 중 마이크를 쓰는 통화 앱 후보가 바뀌면 팝업의 '앱 바꾸기' 목록을 새로 보냄
+      if (changedChoices && gate.target != null && gate.target != PHONE) status(if (gate.converting) "변환 목소리" else "내 목소리")
       probe?.let { inspect(it) }
       val link = route
       if (!hold && pkg != PHONE && link != null && !failed) {

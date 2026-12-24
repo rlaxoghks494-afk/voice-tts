@@ -12,8 +12,8 @@ internal fun phoneChoices(dialerLabel: String?, others: List<Map<String,String>>
 }
 
 internal fun callTarget(phoneSelected: Boolean, cellular: Boolean, voip: Boolean,
-                        selected: Map<Int,String>, inputs: List<Pair<Int,String>>) =
-  if (cellular) PHONE.takeIf { phoneSelected } else communicationTarget(voip,selected,inputs)
+                        selected: Map<Int,String>, inputs: List<Pair<Int,String>>, current: String? = null) =
+  if (cellular) PHONE.takeIf { phoneSelected } else communicationTarget(voip,selected,inputs,current)
 
 internal class PhoneProblem(val label: String) : Exception(label)
 internal fun requirePhone(ok: Boolean, reason: String) {

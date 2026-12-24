@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Platform, Pressable, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { CallCard } from './src/CallCard';
-import { keepSource, loadPrefs, savePrefs } from './src/prefs';
+import { loadPrefs, savePrefs } from './src/prefs';
 import { AudioFile, RecordButton } from './src/Recorder';
 import { installSelftestModels, runSelftest, SELFTEST } from './src/selftest';
 import { Button, Card, colors, styles } from './src/ui';
@@ -57,8 +57,7 @@ export default function App() {
   useEffect(() => { if (callWatch) void realtimeStopRef.current?.(); }, [callWatch]);
   const realtimeStopRef = useRef<(() => Promise<void>) | null>(null);
   const [recording, setRecording] = useState(false);
-  const [source, setSourceState] = useState<AudioFile | null>(prefs.source ?? null);
-  const setSource = useCallback((f: AudioFile) => setSourceState(keepSource(f)), []);
+  const [source, setSource] = useState<AudioFile | null>(null);
   const [text, setText] = useState(prefs.text ?? '안녕하세요, 제 목소리로 읽어 주는 TTS입니다.');
   useEffect(() => { savePrefs({ semitones, indexRate, speakerMode, tone, ttsRate, text }); }, [semitones, indexRate, speakerMode, tone, ttsRate, text]);
   const [resultUri, setResultUri] = useState<string | null>(null);

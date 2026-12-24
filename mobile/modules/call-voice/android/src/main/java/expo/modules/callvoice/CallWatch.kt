@@ -51,9 +51,9 @@ class CallWatch : Service(), ServiceConnection {
     override fun onServiceDisconnected(name: ComponentName) { guardBinder = null }
   }
   private val popup by lazy {
-    VoicePopup(this) { id,enable ->
+    VoicePopup(this,{ id,enable ->
       if (epoch == id) send(SELECT,Bundle().apply { putInt("epoch",id); putBoolean("enable",enable) })
-    }
+    }) { pkg -> send(CHOOSE,Bundle().apply { putString("pkg",pkg) }) }
   }
   private val inbox = Messenger(Handler(Looper.getMainLooper()) { msg ->
     if (msg.sendingUid == 2000 && !ending) runCatching { receive(msg) }.onFailure { finish("전환 오류 · 원음 주의") }
@@ -130,10 +130,10 @@ class CallWatch : Service(), ServiceConnection {
           CallBus.send?.invoke("callReset",mapOf("key" to key))
         }
         val target = b.getString("target")
-        val label = b.getString("label") ?: "선택한 앱의 통화 대기 중"
+        val label = b.getString("label") ?: "통화 대기 중"
         if (target == null) popup.hide() else {
-          check(target in apps)
-          popup.show(target,epoch,msg.arg2 == 1,b.getBoolean("failed"),label)
+          check(target in apps || AUTO in apps)
+          popup.show(target,epoch,msg.arg2 == 1,b.getBoolean("failed"),label,b.getStringArrayList("others").orEmpty())
         }
         val text = label // 대기 중이면 기본 문구, 진단 중이면 마이크를 쓰는 앱 이름
         getSystemService(NotificationManager::class.java).notify(110,notice(text))

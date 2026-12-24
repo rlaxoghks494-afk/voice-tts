@@ -92,7 +92,8 @@ fun main() {
   val mic = listOf(10001 to "a")
   check(communicationTarget(true, apps, mic) == "a")
   check(communicationTarget(false, apps, mic) == null)
-  check(communicationTarget(true, apps, mic + (10002 to "b")) == null)
+  check(communicationTarget(true, apps, mic + (10002 to "b")) == "a") // 둘이면 먼저 연 앱
+  check(communicationTarget(true, apps, listOf(10002 to "b") + mic, "a") == "a") // 처음 잡은 앱 우선
   check(communicationTarget(true, apps, listOf(10001 to "b")) == null)
   check(communicationTarget(true, apps, listOf(10003 to "other")) == null)
   check(communicationTarget(true, apps, mic + (10003 to "other")) == "a") // 다른 녹음 앱이 같이 써도 찾음
