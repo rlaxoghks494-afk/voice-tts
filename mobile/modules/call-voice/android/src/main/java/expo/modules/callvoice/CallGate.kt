@@ -33,6 +33,8 @@ internal class CallGate {
 
 internal fun communicationTarget(active: Boolean, selected: Map<Int, String>, inputs: List<Pair<Int, String>>): String? {
   if (!active) return null
-  val (uid, pkg) = inputs.distinct().singleOrNull() ?: return null
-  return selected[uid]?.takeIf { it == pkg }
+  // 선택한 통화 앱만 봅니다. 삼성 '음성 녹음' 같은 다른 앱이 마이크를 같이 써도 통화를 찾습니다.
+  // 선택한 앱 둘이 동시에 마이크를 쓰면 어느 쪽인지 모르므로 찾지 않습니다.
+  val (_, pkg) = inputs.distinct().filter { (uid, name) -> selected[uid] == name }.singleOrNull() ?: return null
+  return pkg
 }

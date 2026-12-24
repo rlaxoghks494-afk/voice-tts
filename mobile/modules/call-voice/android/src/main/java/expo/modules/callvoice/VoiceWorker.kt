@@ -158,7 +158,7 @@ class VoiceWorker(private val app: Context) : Binder() {
     try {
       val id = selected.entries.single { it.value == pkg }.key
       check(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == 0)
-      val active = inputs()
+      val active = inputs().filter { it.first == id } // 다른 앱(예: 삼성 음성 녹음)이 마이크를 같이 써도 통화 앱만 봄
       // 통화 앱이 아직 연결 중이라 마이크가 준비되지 않았으면 실패로 끝내지 않고,
       // 통화가 잡히는 대로 자동으로 변환 목소리로 바꿉니다.
       if (audio.mode != AudioManager.MODE_IN_COMMUNICATION || audio.isMicrophoneMute ||
@@ -253,7 +253,8 @@ class VoiceWorker(private val app: Context) : Binder() {
       val hold = pkg == null && gate.target != null && gate.target != PHONE && now - lastSeen < HOLD_MS
       val prevTarget = gate.target
       val wasConverting = gate.converting
-      if (!hold && gate.detect(pkg,active.map { it.third.clientAudioSessionId }.toSet())) {
+      val own = if (pkg != null && pkg != PHONE) active.filter { selected[it.first] == pkg } else emptyList()
+      if (!hold && gate.detect(pkg,own.map { it.third.clientAudioSessionId }.toSet())) {
         val restored = reset()
         status(when {
           !restored -> "송신 설정 복구 미확인 · 전화 음성을 확인하세요"
@@ -285,7 +286,7 @@ class VoiceWorker(private val app: Context) : Binder() {
       val link = route
       if (!hold && pkg != PHONE && link != null && !failed) {
         val elapsed = SystemClock.elapsedRealtime() - mark
-        val linked = active.isNotEmpty() && active.all { link.connected(it.third) }
+        val linked = own.isNotEmpty() && own.all { link.connected(it.third) }
         when {
           audio.isMicrophoneMute -> fail("마이크 음소거")
           !linked && (capturing || elapsed > 1800) -> fail("가상 마이크 연결 실패")
