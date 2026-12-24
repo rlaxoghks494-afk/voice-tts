@@ -17,8 +17,12 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
   const deEss = new DeEsser(engine.sr);
   const level = new InputLevel();
   let params: CallSettings;
+  // 통화는 0.5초 조각을 0.5초 안에 끝내야 합니다. 밀리기 시작하면(평균 420ms 초과)
+  // 가장 무거운 닮은 정도(인덱스) 계산을 잠시 끄고, 여유가 생기면(300ms 미만) 다시 켭니다.
+  let avgMs = 0;
+  let fast = false;
   const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, {
-    tailFrames, pitchTracker, indexRate: params.indexRate, semitones: params.semitones,
+    tailFrames, pitchTracker, indexRate: fast ? 0 : params.indexRate, semitones: params.semitones,
     target: profile ?? undefined, expression: params.tone.expression,
   }), engine.outHop, { blockFrames: 50, contextFrames: 50, stableJoin: true });
   return async (pcm: string, settings: CallSettings, seq: number, rate: number) => {
@@ -27,7 +31,12 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
     const bytes = toByteArray(pcm);
     if (bytes.length !== 16000) throw new Error('입력 길이 오류');
     const input = Float32Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, 8000), v => v / 32768);
+    const t0 = Date.now();
     let [out] = await proc.feed(level.process(input));
+    const ms = Date.now() - t0;
+    avgMs = avgMs ? 0.6 * avgMs + 0.4 * ms : ms;
+    if (!fast && (avgMs > 420 || ms > 480)) fast = true;
+    else if (fast && avgMs < 300) fast = false;
     if (eq) { eq.observe(out); out = eq.process(out); }
     const y = resample(bright.process(deEss.process(out), params.tone.brightness), engine.sr, rate);
     // 첫 조각에서 다음 연결을 위해 남긴 길이만큼 앞에 무음을 둔다.
