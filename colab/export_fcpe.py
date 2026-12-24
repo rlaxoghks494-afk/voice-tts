@@ -111,12 +111,13 @@ def check(out: Path):
         pitch, conf = sess.run(None, {"audio": wav[None], "fmin": np.array(50, np.float32), "fmax": np.array(1100, np.float32)})
         assert pitch.shape[0] == n // 160 + 1, (pitch.shape, n)
         with torch.no_grad():
-            ref = fcpe.infer(torch.from_numpy(wav / np.max(np.abs(wav)))[None, :, None], sr,
+            ref = fcpe.infer(torch.from_numpy((wav / np.max(np.abs(wav))).astype(np.float32))[None, :, None], sr,
                              decoder_mode="local_argmax", threshold=THRESHOLD)[0, :, 0].numpy()
         both = (pitch > 0) & (ref > 0)
         voiced = both.mean()
         cents = np.abs(1200 * np.log2(pitch[both] / ref[both]))
-        expect = 1200 * np.abs(np.log2(pitch[both] / np.interp(np.arange(len(pitch)) * 160 / sr, t, hz)))
+        truth = np.interp(np.arange(len(pitch)) * 160 / sr, t, hz)
+        expect = 1200 * np.abs(np.log2(pitch[both] / truth[both]))
         print(f"{seconds}s {f}Hz: frames={len(pitch)} 같이 유성={voiced:.2f} 원본과 차이 중앙값={np.median(cents):.2f}센트 "
               f"최대={np.max(cents):.1f} 정답과 차이 중앙값={np.median(expect):.1f}센트 무음부 유성={np.mean(pitch[: n // 5 // 160] > 0):.2f}")
         assert voiced > 0.6, "유성음을 너무 적게 찾음"
