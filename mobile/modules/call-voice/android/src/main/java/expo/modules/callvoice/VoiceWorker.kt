@@ -16,7 +16,8 @@ internal const val INPUT = 6
 internal const val ERROR = 7
 internal const val READY = 8
 internal const val GUARD = 9
-internal const val HOLD_MS = 4000L // 인터넷 통화 앱이 마이크를 잠깐 닫아도 통화가 이어지는 것으로 보는 시간
+internal const val WANT_MS = 30000L // 통화가 이만큼 없으면 변환 요청을 지움
+internal const val HOLD_MS = 8000L // 인터넷 통화 앱이 마이크를 잠깐 닫아도 통화가 이어지는 것으로 보는 시간
 
 internal fun shellContext(app: Context): Context {
     // 오디오 호출자는 실제 실행 UID 2000의 셸 패키지여야 한다.
@@ -49,6 +50,8 @@ class VoiceWorker(private val app: Context) : Binder() {
   private var guard: GuardLink? = null
   private var capturing = false
   private var failed = false
+  private var want: String? = null // 사용자가 변환을 고른 통화 앱 (연결되면 자동 적용)
+  private var lastTry = 0L
   private var sent = 0
   private var received = 0
   private var mark = 0L
@@ -142,21 +145,28 @@ class VoiceWorker(private val app: Context) : Binder() {
       status("송신 설정 복구 미확인 · 전화 음성을 확인하세요")
       return
     }
-    if (!enable) { status("내 목소리"); return }
+    if (!enable) { want = null; status("내 목소리"); return }
     if (pkg == PHONE) {
       probe = PhoneRoute(context,audio)
       status("송신 경로 확인 중 · 아직 원음이 들립니다")
       return
     }
+    want = pkg
     status("경로 확인 중 · 원음 주의")
     try {
       val id = selected.entries.single { it.value == pkg }.key
-      check(audio.mode == AudioManager.MODE_IN_COMMUNICATION && !audio.isMicrophoneMute)
       check(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == 0)
       val active = inputs()
-      check(active.isNotEmpty() && active.all { it.first == id && it.second == pkg })
+      // 통화 앱이 아직 연결 중이라 마이크가 준비되지 않았으면 실패로 끝내지 않고,
+      // 통화가 잡히는 대로 자동으로 변환 목소리로 바꿉니다.
+      if (audio.mode != AudioManager.MODE_IN_COMMUNICATION || audio.isMicrophoneMute ||
+        active.isEmpty() || !active.all { it.first == id && it.second == pkg }) {
+        gate.select(gate.epoch,false)
+        status("통화가 연결되면 변환 목소리로 바뀝니다 · 그 전엔 원음 주의")
+        return
+      }
       if (gate.detect(pkg,active.map { it.third.clientAudioSessionId }.toSet())) {
-        status("내 목소리")
+        status("통화가 연결되면 변환 목소리로 바뀝니다 · 그 전엔 원음 주의")
         return
       }
       check(context.packageManager.getPackagesForUid(id)?.singleOrNull() == pkg)
@@ -231,7 +241,7 @@ class VoiceWorker(private val app: Context) : Binder() {
       val now = SystemClock.elapsedRealtime()
       if (pkg != null) lastSeen = now
       // 인터넷 통화 앱은 연결 단계마다 마이크를 잠깐 닫았다 다시 엽니다 (Session의 '통화 준비 1/5 → 2/5' 등).
-      // 그 짧은 틈을 통화 종료로 보면 팝업이 사라지고 원래 목소리로 돌아갔습니다. 4초까지는 기다립니다.
+      // 그 짧은 틈을 통화 종료로 보면 팝업이 사라지고 원래 목소리로 돌아갔습니다. 8초까지는 기다립니다.
       val hold = pkg == null && gate.target != null && gate.target != PHONE && now - lastSeen < HOLD_MS
       val prevTarget = gate.target
       val wasConverting = gate.converting
@@ -245,6 +255,13 @@ class VoiceWorker(private val app: Context) : Binder() {
         })
         // 같은 앱이 마이크를 새로 열었을 뿐이면(같은 통화) 변환 목소리를 다시 연결합니다
         if (restored && wasConverting && pkg != null && pkg != PHONE && pkg == prevTarget) select(gate.epoch,true)
+      }
+      // 통화가 끝난 지 오래되면 '변환으로 시작' 요청을 지웁니다 (다음 통화에 이어지지 않게)
+      if (pkg == null && now - lastSeen > WANT_MS) want = null
+      // 연결 전에 변환을 눌렀으면, 통화 앱 마이크가 잡히는 대로 변환을 다시 시도합니다
+      if (want != null && pkg == want && !gate.converting && route == null && now - lastTry > 1000) {
+        lastTry = now
+        select(gate.epoch,true)
       }
       probe?.let { inspect(it) }
       val link = route
