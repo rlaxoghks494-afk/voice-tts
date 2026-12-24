@@ -83,11 +83,14 @@ export default function App() {
       installSelftestModels().then(openModel).catch((e) => console.log(`SELFTEST FAIL install ${e?.message ?? e}`));
       return;
     }
-    // 앱을 켤 때 모델을 자동으로 열지 않습니다 (모델 때문에 앱이 안 켜지는 일이 없도록).
+    // 앱을 다시 켜거나 업데이트해도 넣어 둔 모델을 자동으로 엽니다.
+    // 단, 지난번에 모델을 열다가 앱이 꺼졌다면 자동으로 열지 않습니다 (앱이 계속 꺼지는 일이 없도록).
     const crashed = crashedWhileLoading();
     if (crashed) {
       Alert.alert('지난번에 모델을 열다가 앱이 꺼졌어요', `"${crashed}" 단계에서 꺼졌어요. 이 화면을 찍어서 보내 주세요.`);
       clearCrashMarker();
+    } else if (hasModel()) {
+      openModel();
     }
   }, [openModel]);
   useEffect(() => { if (resultUri) player.play(); }, [resultUri, player]);
