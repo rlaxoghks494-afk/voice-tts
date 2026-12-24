@@ -21,6 +21,7 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
   // 통화는 0.5초 조각을 0.5초 안에 끝내야 합니다. 밀리기 시작하면(평균 420ms 초과)
   // 가장 무거운 닮은 정도(인덱스) 계산을 잠시 끄고, 여유가 생기면(300ms 미만) 다시 켭니다.
   let avgMs = 0;
+  let first = true; // 새로 시작한 변환기의 첫 조각은 이어 붙일 몫만큼 앞에 무음을 둠
   let fast = false;
   const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, {
     tailFrames, pitchTracker, indexRate: fast ? 0 : params.indexRate, semitones: params.semitones,
@@ -41,7 +42,8 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
     if (eq) { eq.observe(out); out = eq.process(out); }
     const y = resample(bright.process(deEss.process(out), params.tone.brightness), engine.sr, rate);
     // 첫 조각에서 다음 연결을 위해 남긴 길이만큼 앞에 무음을 둔다.
-    const offset = seq === 0 ? JOIN_FRAMES * rate / 100 : 0;
+    const offset = first ? JOIN_FRAMES * rate / 100 : 0;
+    first = false;
     if (y.length + offset !== rate / 2 || !y.every(Number.isFinite)) throw new Error('출력 오류');
     const audio = new Int16Array(rate / 2);
     for (let i = 0; i < y.length; i++) audio[offset + i] = Math.round(Math.max(-1, Math.min(1, y[i])) * 32767);
@@ -61,13 +63,25 @@ export class CallPipe {
     this.key = key;
     this.convert = undefined;
     this.next = 0;
+    this.waiting = 0;
   }
 
+  private waiting = 0;
+
   push({ key, seq, pcm, rate = 48000 }: Packet, settings: CallSettings) {
+    this.waiting++;
     this.queue = this.queue.then(async () => {
+      this.waiting--;
       if (!key || key !== this.key) return;
       try {
         if (!settings.engine || seq !== this.next++) throw new Error('통화 전환 중단');
+        // 밀려서 뒤에 조각이 2개 이상 기다리면, 이 조각은 변환하지 않고 무음으로 보내 따라잡습니다.
+        // (그대로 두면 통화가 '변환 지연'으로 멈추고 원래 목소리로 돌아갑니다)
+        if (this.waiting >= 2) {
+          this.convert = undefined; // 다음 조각부터 새로 이어 붙임
+          this.deliver(key, seq, fromByteArray(new Uint8Array((rate / 2) * 2)));
+          return;
+        }
         this.convert ??= converter(settings.engine, settings.profile);
         const result = await this.convert(pcm, settings, seq, rate);
         if (key === this.key) this.deliver(key, seq, result);
