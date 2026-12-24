@@ -24,6 +24,17 @@ declare class Calls extends NativeModule<{
 }
 
 const api = Platform.OS === 'android' ? requireOptionalNativeModule<Calls>('CallVoice') : null;
+// 통화 변환은 화면(컴포넌트)과 따로, 앱이 살아 있는 동안 한 번만 연결해 둡니다.
+// 그래서 최근 앱 화면에서 앱을 밀어 닫아도 알림이 떠 있는 동안 변환이 계속됩니다.
+let latestSettings: CallSettings | null = null;
+let piping = false;
+function startPipe() {
+  if (!api || piping) return;
+  piping = true;
+  const pipe = new CallPipe((key, seq, pcm) => api.deliver(key, seq, pcm));
+  api.addListener('callReset', e => pipe.reset(e.key));
+  api.addListener('callInput', p => { if (latestSettings) void pipe.push(p, latestSettings); });
+}
 const showError = () => Alert.alert('통화 팝업', '권한과 Shizuku 연결을 확인하고 다시 시도해 주세요.');
 
 export function CallCard({ settings, blocked, onActive, btMic = false, monitor = false, setMonitor }: {
@@ -34,21 +45,13 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
   const [waiting, setWaiting] = useState(false);
   // 블루투스 마이크 옵션을 바꾸면 켜 둔 통화 팝업에도 바로 알려 줍니다 (다음 변환 연결부터 적용)
   useEffect(() => { try { api?.setBtMic(btMic); } catch {} }, [btMic]);
-  const latest = useRef(settings);
-  useEffect(() => { latest.current = settings; }, [settings]);
+  useEffect(() => { latestSettings = settings; }, [settings]);
   useEffect(() => {
     if (!api) return;
-    const pipe = new CallPipe((key, seq, pcm) => api.deliver(key, seq, pcm));
-    const subs = [
-      api.addListener('callReset', e => pipe.reset(e.key)),
-      api.addListener('callInput', p => { void pipe.push(p, latest.current); }),
-      api.addListener('callStatus', setState),
-    ];
-    return () => {
-      pipe.reset('');
-      subs.forEach(s => s.remove());
-      api.stop();
-    };
+    startPipe();
+    const sub = api.addListener('callStatus', setState);
+    // 화면이 사라져도(최근 앱에서 밀어 닫기 등) 통화 변환은 멈추지 않습니다. 끄기는 '통화 팝업 끄기'나 알림의 '종료'로만.
+    return () => sub.remove();
   }, []);
   // 팝업을 켜면 변환 엔진을 한 번 미리 돌려 둡니다. 첫 변환은 준비 작업 때문에 아주 느려서,
   // 통화 첫마디가 밀리고 뭉개졌습니다.
