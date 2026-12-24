@@ -43,7 +43,16 @@ def measure(path: Path) -> None:
     """다른 프로세스에서 열어 최대 메모리와 속도를 잽니다."""
     import onnxruntime as ort
 
-    s = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    so = ort.SessionOptions()
+    opt = os.environ.get("OPT", "all")
+    so.graph_optimization_level = {"basic": ort.GraphOptimizationLevel.ORT_ENABLE_BASIC,
+                                   "ext": ort.GraphOptimizationLevel.ORT_ENABLE_EXTENDED,
+                                   "all": ort.GraphOptimizationLevel.ORT_ENABLE_ALL}[opt]
+    so.enable_cpu_mem_arena = os.environ.get("ARENA", "1") == "1"
+    so.intra_op_num_threads = 4
+    rss0 = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+    s = ort.InferenceSession(str(path), sess_options=so, providers=["CPUExecutionProvider"])
+    rss_load = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
     x = speechlike(0.7, 1)[None]
     s.run(None, {"audio": x})
     t0 = time.time()
@@ -51,7 +60,8 @@ def measure(path: Path) -> None:
         s.run(None, {"audio": x})
     ms = (time.time() - t0) / 5 * 1000
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
-    print(f"MEASURE {path.name} size={path.stat().st_size / 1e6:.0f}MB peak_ram={rss:.0f}MB run_0.7s={ms:.0f}ms")
+    print(f"MEASURE {path.name} opt={opt} arena={so.enable_cpu_mem_arena} size={path.stat().st_size / 1e6:.0f}MB "
+          f"start={rss0:.0f}MB after_load={rss_load:.0f}MB peak_run={rss:.0f}MB run_0.7s={ms:.0f}ms")
 
 
 def compare(a: Path, b: Path) -> float:
@@ -84,7 +94,10 @@ if __name__ == "__main__":
     print(f"✓ {a.out} ({a.out.stat().st_size / 1e6:.0f} MB)")
     worst = compare(a.src, a.out)
     for p in (a.src, a.out):
-        subprocess.run([sys.executable, __file__, "--src", str(a.src), "--measure", str(p)], check=True)
+        for opt in ("all", "ext", "basic"):
+            for arena in ("1", "0"):
+                subprocess.run([sys.executable, __file__, "--src", str(a.src), "--measure", str(p)], check=True,
+                               env={**os.environ, "OPT": opt, "ARENA": arena})
     # int8(진단 C, 소리 뭉개짐)과 비교할 수 있게 기준을 엄격하게 둡니다
     assert worst > 0.995, f"fp16 결과가 원래와 너무 달라요 (코사인 {worst:.4f})"
     print("✓ fp16 확인 완료")
