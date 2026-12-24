@@ -55,14 +55,16 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
     last = { show(pkg, epoch, converting, failed, label, others) }
     hide()
     if (!expanded) {
-      val bubble = TextView(context).apply {
-        text = if (converting) "변환" else "원음"
-        textSize = 13f
-        gravity = Gravity.CENTER
-        setTextColor(-1)
+      // 글자 대신 마이크 아이콘. 색으로 상태를 보여 줍니다 (회색=내 목소리, 파랑=변환, 주황=문제)
+      val bubble = ImageView(context).apply {
+        setImageResource(android.R.drawable.ic_btn_speak_now)
+        imageTintList = android.content.res.ColorStateList.valueOf(-1)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        val pad = dp(12)
+        setPadding(pad, pad, pad, pad)
         val size = dp(56)
-        layoutParams = ViewGroup.LayoutParams(size, size)
-        width = size; height = size
+        minimumWidth = size; minimumHeight = size
+        contentDescription = if (converting) "변환 목소리" else "내 목소리"
         background = GradientDrawable().apply {
           shape = GradientDrawable.OVAL
           setColor(when { failed -> 0xffc0573a.toInt(); converting -> 0xff2462d3.toInt(); else -> 0xff33445d.toInt() })
