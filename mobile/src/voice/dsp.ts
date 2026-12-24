@@ -265,20 +265,26 @@ export function smoothF0(f0: Float32Array): Float32Array {
 export class NoiseGate {
   private floor = 0.003;
   private g = 0;
+  private hold = 0;
   /** closed: 닫혔을 때 남길 소리 비율. 0이면 숨소리까지 지움, 0.3이면 작게 남김 */
-  constructor(private ratio = 3, private minOpen = 0.006, private closed = 0.3) {}
+  constructor(private ratio = 3, private minOpen = 0.006, private closed = 0.2) {}
 
   process(x: Float32Array): Float32Array {
     const y = new Float32Array(x.length);
     const W = 320;
-    for (let i = 0; i < x.length; i += W) {
+    // 20ms 앞을 미리 봅니다: 'ㅉ·ㄱ' 같은 짧은 자음 시작이 문턱이 열리기 전에 깎이면 '쪼금'이 '또뜸'처럼 들립니다.
+    const levels: number[] = [];
+    for (let i = 0; i < x.length; i += W) levels.push(rms(x.subarray(i, Math.min(x.length, i + W))));
+    for (let i = 0, w = 0; i < x.length; i += W, w++) {
       const seg = x.subarray(i, Math.min(x.length, i + W));
-      const level = rms(seg);
+      const level = Math.max(levels[w], levels[w + 1] ?? 0);
       // 잡음 수준: 내려갈 땐 빨리, 올라갈 땐 아주 천천히 (말소리를 잡음으로 착각하지 않게)
       this.floor = level < this.floor ? 0.7 * this.floor + 0.3 * level : Math.min(0.02, this.floor * 1.002);
       const open = level > Math.max(this.minOpen, this.floor * this.ratio);
-      const target = open ? 1 : 0;
-      const step = target > this.g ? 0.5 : 0.08; // 빨리 열고(말 시작 보존), 천천히 닫음(말끝 보존)
+      // 말 사이 짧은 틈(음절 사이 등)에서 닫혔다 열리면 말이 뚝뚝 끊겨 들립니다. 소리가 작아져도 0.25초는 열어 둡니다.
+      if (open) this.hold = 12; else if (this.hold > 0) this.hold--;
+      const target = open || this.hold > 0 ? 1 : 0;
+      const step = target > this.g ? 0.5 : 0.03; // 빨리 열고(말 시작 보존), 천천히 닫음(말끝 보존)
       for (let k = 0; k < seg.length; k++) {
         this.g += (target - this.g) * step / W * 8;
         if (this.g < 0) this.g = 0; else if (this.g > 1) this.g = 1;

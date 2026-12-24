@@ -168,7 +168,7 @@ test('치찰음 줄이기: 낮은 소리는 그대로, 갑자기 튀는 높은 �
   const lo = sine(200), hi = sine(8000);
   assert.ok(level(new DeEsser(sr).process(lo)) / level(lo) > 0.97);
   const r = level(new DeEsser(sr).process(hi)) / level(hi);
-  assert.ok(r < 0.75 && r >= 0.45, `높은 소리 비율 ${r}`);
+  assert.ok(r < 0.85 && r >= 0.55, `높은 소리 비율 ${r}`);
 });
 
 test('실시간 음높이 다듬기: 한두 프레임 튀는 값과 틈을 없앰', async () => {

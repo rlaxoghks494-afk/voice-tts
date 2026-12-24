@@ -216,7 +216,7 @@ export class DeEsser {
   private a: number;
   private atk: number;
   private rel: number;
-  constructor(sr: number, cutoff = 4500, private ratio = 1.5, private floor = 0.5) {
+  constructor(sr: number, cutoff = 4500, private ratio = 2.5, private floor = 0.6) {
     this.a = 1 - Math.exp((-2 * Math.PI * cutoff) / sr);
     this.atk = 1 - Math.exp(-1 / (0.002 * sr));
     this.rel = 1 - Math.exp(-1 / (0.05 * sr));
