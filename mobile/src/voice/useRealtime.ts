@@ -28,6 +28,10 @@ export function useRealtime() {
     setPlaying(false);
     try { if (r.queue) r.queue.onbufferended = null; } catch {}
     try { r.queue?.stop(); await r.ctx?.close(); } catch {}
+    try {
+      const { AudioManager } = require('react-native-audio-api') as typeof import('react-native-audio-api');
+      await AudioManager.setInputDevice('default');
+    } catch {}
     setStatus((s) => (s === 'error' ? s : 'idle'));
   }, []);
 
@@ -102,6 +106,15 @@ export function useRealtime() {
     let busy = Promise.resolve();
     const level = new InputLevel();
     const session = { stopped: false, playback };
+    // 블루투스 이어폰 마이크는 전화 음질(SCO, 8~16kHz + 잡음 제거)이라 발음이 뭉개집니다.
+    // 듣기는 이어폰으로 하고, 녹음은 폰 내장 마이크로 받습니다.
+    try {
+      const info = await AudioManager.getDevicesInfo();
+      const builtIn = info.availableInputs.find((d) => d.category === 'Built-in Mic');
+      if (builtIn) await AudioManager.setInputDevice(builtIn.id);
+    } catch {
+      /* 고를 수 없으면 기본 마이크 */
+    }
     const recorder = new AudioRecorder();
     refs.current = { recorder, ctx, queue, session };
     recorder.onAudioReady({ sampleRate: SR_16K, bufferLength: 1600, channelCount: 1 }, ({ buffer }) => {
