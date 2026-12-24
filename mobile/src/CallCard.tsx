@@ -92,7 +92,7 @@ export function CallCard({ settings, blocked, onActive }: {
     finally { setWaiting(false); }
   };
   return (
-    <Card title="통화 목소리 · 실험 기능" hint="선택한 통화를 감지하면 내 목소리로 시작합니다. 팝업에서 변환 목소리를 직접 선택하세요.">
+    <Card title="통화 목소리" hint="선택한 통화를 감지하면 내 목소리로 시작합니다. 팝업에서 변환 목소리를 직접 선택하세요.">
       <Button title={selected.length ? '통화 앱 선택 · ' + selected.length + '개' : '통화 앱 선택'} kind="secondary"
         disabled={state.active || waiting} onPress={choose} />
       <Text style={styles.hint}>무선 디버깅으로 시작한 Shizuku가 필요합니다. 폴드8 국내판 안드로이드 17의 기본 전화는 수화기에서만 변환을 시도합니다. 통화 통역과 음소거는 꺼 주세요.</Text>
