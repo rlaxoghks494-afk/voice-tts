@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class OrtLiteModule : Module() {
   private val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
+  @Volatile private var lastFast = false
   private val sessions = ConcurrentHashMap<Int, OrtSession>()
   private val inputs = ConcurrentHashMap<Int, MutableMap<String, OnnxTensor>>()
   private val outputs = ConcurrentHashMap<Int, OrtSession.Result>()
@@ -41,17 +42,31 @@ class OrtLiteModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("OrtLite")
 
-    AsyncFunction("open") { path: String, threads: Int ->
-      val opts = OrtSession.SessionOptions()
-      opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-      if (threads > 0) opts.setIntraOpNumThreads(threads)
-      // 계산이 없을 때 CPU가 공회전하지 않게 합니다 (발열과 배터리를 줄여 오래 써도 덜 느려짐)
-      runCatching { opts.addConfigEntry("session.intra_op.allow_spinning", "0") }
-      val s = env.createSession(path.removePrefix("file://"), opts)
+    AsyncFunction("open") { path: String, threads: Int, fast: Boolean ->
+      val file = path.removePrefix("file://")
+      fun options(xnn: Boolean): OrtSession.SessionOptions {
+        val opts = OrtSession.SessionOptions()
+        opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        // 계산이 없을 때 CPU가 공회전하지 않게 합니다 (발열과 배터리를 줄여 오래 써도 덜 느려짐)
+        runCatching { opts.addConfigEntry("session.intra_op.allow_spinning", "0") }
+        if (xnn) {
+          // XNNPACK: ARM에 맞춘 빠른 계산. 스레드는 XNNPACK 쪽이 맡고 기본 쪽은 1개로 둡니다 (ONNX Runtime 권장).
+          opts.addXnnpack(mapOf("intra_op_num_threads" to (if (threads > 0) threads else 4).toString()))
+          opts.setIntraOpNumThreads(1)
+        } else if (threads > 0) opts.setIntraOpNumThreads(threads)
+        return opts
+      }
+      // 빠른 계산이 안 되는 기기·모델이면 조용히 기본 계산으로 엽니다
+      val s = if (fast) {
+        try { env.createSession(file, options(true)).also { lastFast = true } }
+        catch (_: Throwable) { lastFast = false; env.createSession(file, options(false)) }
+      } else { lastFast = false; env.createSession(file, options(false)) }
       val id = nextId.getAndIncrement()
       sessions[id] = s
       id
     }
+
+    Function("lastFast") { lastFast }
 
     // 파일 복사 (content:// 또는 file://). 끝까지 다 쓴 뒤에 바이트 수를 돌려줍니다.
     AsyncFunction("copyFile") { from: String, to: String ->

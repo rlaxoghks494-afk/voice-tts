@@ -10,6 +10,7 @@ export type Prefs = {
   text?: string;
   btMic?: boolean;
   monitor?: boolean;
+  fastCompute?: boolean;
   lastExitSeen?: number;
 };
 

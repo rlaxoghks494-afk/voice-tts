@@ -71,6 +71,8 @@ async function bundledSwift(): Promise<string> {
 }
 
 const ort = () => require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
+/** 빠른 계산(XNNPACK) 켜기/끄기. 다음에 모델을 열 때부터 적용 */
+export function setFastCompute(on: boolean) { ort().setFastCompute(on); }
 
 export async function withPitchReader<T>(engine: VoiceEngine | null, analyze: (reader: PitchReader) => Promise<T>): Promise<T> {
   if (engine) return analyze(engine);
@@ -110,6 +112,7 @@ export async function loadEngine(): Promise<VoiceEngine> {
   const ownSwift = new File(dir, 'swift.onnx');
   const f0 = await open('swift.onnx', ownSwift.exists ? ownSwift.uri : await bundledSwift());
   const voice = await open('voice.onnx');
+  console.log(`ENGINE fast=${ort().lastFast()}`);
   // index.onnx는 없어도 됩니다 (있으면 더 닮게)
   const idxFile = new File(dir, 'index.onnx');
   const index = idxFile.exists && fileSize(idxFile.uri) > 0 ? await open('index.onnx') : null;

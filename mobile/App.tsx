@@ -15,7 +15,7 @@ import { Button, Card, colors, styles } from './src/ui';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
-import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, withPitchReader } from './src/voice/model';
+import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, setFastCompute, withPitchReader } from './src/voice/model';
 import { convertToFile, measureProfile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
 import { useRealtime } from './src/voice/useRealtime';
@@ -54,6 +54,7 @@ export default function App() {
   const [ttsRate, setTtsRate] = useState(prefs.ttsRate ?? 1);
   const [btMic, setBtMic] = useState(prefs.btMic ?? false);
   const [monitor, setMonitor] = useState(prefs.monitor ?? false);
+  const [fastCompute, setFastComputeState] = useState(prefs.fastCompute ?? false);
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
 
   const [callWatch, setCallWatch] = useState(false);
@@ -63,7 +64,7 @@ export default function App() {
   const [recording, setRecording] = useState(false);
   const [source, setSource] = useState<AudioFile | null>(null);
   const [text, setText] = useState(prefs.text ?? '안녕하세요, 제 목소리로 읽어 주는 TTS입니다.');
-  useEffect(() => { savePrefs({ semitones, indexRate, speakerMode, tone, ttsRate, text, btMic, monitor }); }, [semitones, indexRate, speakerMode, tone, ttsRate, text, btMic, monitor]);
+  useEffect(() => { savePrefs({ semitones, indexRate, speakerMode, tone, ttsRate, text, btMic, monitor, fastCompute }); }, [semitones, indexRate, speakerMode, tone, ttsRate, text, btMic, monitor, fastCompute]);
   const [resultUri, setResultUri] = useState<string | null>(null);
   const player = useAudioPlayer(resultUri ? { uri: resultUri } : null);
   const realtime = useRealtime();
@@ -73,6 +74,8 @@ export default function App() {
   const openModel = useCallback(async () => {
     setModelState('loading');
     try {
+      // 가상 폰 테스트는 빠른 계산 쪽을 확인합니다 (안 되면 자동으로 기본 계산)
+      setFastCompute(SELFTEST || (loadPrefs().fastCompute ?? false));
       const e = await loadEngine();
       setEngine(e);
       setModelState('ready');
@@ -175,6 +178,12 @@ export default function App() {
           {(modelState === 'loaded-not-open' || modelState === 'error') && hasModel() && (
             <Button title="모델 열기" disabled={registering} onPress={openModel} />
           )}
+          <Button
+            title={fastCompute ? '빠른 계산(XNNPACK): 켜짐' : '빠른 계산(XNNPACK): 꺼짐'}
+            kind={fastCompute ? undefined : 'secondary'}
+            onPress={() => setFastComputeState((v) => { savePrefs({ fastCompute: !v }); return !v; })}
+          />
+          <Text style={styles.small}>폰 칩에 맞춘 계산 방식이에요. 끊김이 줄 수 있어요. 앱을 다시 켜거나 "다른 모델로 바꾸기" 후 적용되고, 안 맞는 폰이면 자동으로 기본 계산을 써요.</Text>
           <Button title="녹음 파일로 내 목소리 등록" kind="secondary" busy={registering}
             disabled={callWatch || recording || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
             onPress={registerFile} />

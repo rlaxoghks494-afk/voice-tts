@@ -6,7 +6,8 @@ import { toFloat32 } from './convert';
 export { toFloat32 };
 
 type Native = {
-  open(path: string, threads: number): Promise<number>;
+  open(path: string, threads: number, fast: boolean): Promise<number>;
+  lastFast(): boolean;
   inputNames(id: number): string[];
   setInput(id: number, name: string, type: string, dims: number[], data: Float32Array | BigInt64Array): void;
   run(id: number): Promise<string[]>;
@@ -20,6 +21,11 @@ type Native = {
 };
 
 let native: Native | null = null;
+let fast = false;
+/** 빠른 계산(XNNPACK) 켜기/끄기. 다음에 여는 모델부터 적용됩니다. 안 되는 기기면 자동으로 기본 계산 */
+export function setFastCompute(on: boolean) { fast = on; }
+/** 마지막으로 연 파일이 빠른 계산으로 열렸는지 */
+export function lastFast(): boolean { try { return getNative().lastFast(); } catch { return false; } }
 const getNative = () => (native ??= requireNativeModule<Native>('OrtLite'));
 
 /** 파일을 끝까지 복사하고 바이트 수를 돌려줍니다 (content:// 도 됩니다). */
@@ -41,7 +47,7 @@ export class Session {
   private constructor(private id: number) {}
 
   static async create(path: string, threads = 4): Promise<Session> {
-    return new Session(await getNative().open(path, threads));
+    return new Session(await getNative().open(path, threads, fast));
   }
 
   /** 한 세션은 한 번에 하나씩만 계산합니다 (입력/출력 버퍼를 같이 쓰므로). */
