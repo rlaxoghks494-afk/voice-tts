@@ -170,3 +170,13 @@ test('치찰음 줄이기: 낮은 소리는 그대로, 갑자기 튀는 높은 �
   const r = level(new DeEsser(sr).process(hi)) / level(hi);
   assert.ok(r < 0.75 && r >= 0.45, `높은 소리 비율 ${r}`);
 });
+
+test('실시간 음높이 다듬기: 한두 프레임 튀는 값과 틈을 없앰', async () => {
+  const { smoothF0 } = await import('../src/voice/dsp');
+  const f = Float32Array.from([0, 200, 202, 300, 201, 0, 203, 204, 0, 0, 0, 0, 205]);
+  const y = smoothF0(f);
+  assert.equal(y[0], 0);
+  assert.ok(Math.abs(y[3] - 202) < 3, `튄 값 ${y[3]}`);
+  assert.ok(y[5] > 190, `짧은 틈 ${y[5]}`);
+  assert.equal(y[9], 0); // 긴 무성 구간은 그대로
+});

@@ -222,3 +222,30 @@ export class InputLevel {
     return y;
   }
 }
+
+/** 실시간 음높이 다듬기: 짧은 조각에서 잰 음높이는 프레임마다 흔들려 목소리가 울렁거립니다.
+ *  1~2프레임짜리 끊김은 메우고, 유성음 구간 안에서 5프레임 중앙값으로 흔들림을 없앱니다. */
+export function smoothF0(f0: Float32Array): Float32Array {
+  const n = f0.length;
+  const x = Float32Array.from(f0);
+  // 짧은 무성 틈(≤2프레임) 메우기
+  for (let i = 1; i < n - 1; i++) {
+    if (x[i] > 0) continue;
+    let j = i;
+    while (j < n && x[j] <= 0) j++;
+    if (j < n && j - i <= 2 && x[i - 1] > 0) {
+      for (let k = i; k < j; k++) x[k] = x[i - 1] + ((x[j] - x[i - 1]) * (k - i + 1)) / (j - i + 1);
+    }
+    i = j;
+  }
+  const y = Float32Array.from(x);
+  const w: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (x[i] <= 0) continue;
+    w.length = 0;
+    for (let k = Math.max(0, i - 2); k <= Math.min(n - 1, i + 2); k++) if (x[k] > 0) w.push(x[k]);
+    w.sort((a, b) => a - b);
+    y[i] = w[w.length >> 1];
+  }
+  return y;
+}
