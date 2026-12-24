@@ -180,3 +180,13 @@ test('실시간 음높이 다듬기: 한두 프레임 튀는 값과 틈을 없�
   assert.ok(y[5] > 190, `짧은 틈 ${y[5]}`);
   assert.equal(y[9], 0); // 긴 무성 구간은 그대로
 });
+
+test('실시간: 말끝의 짧은 음절이 무음 판정으로 지워지지 않음', async () => {
+  const { StreamProcessor } = await import('../src/voice/stream');
+  let called = 0;
+  const proc = new StreamProcessor(async (w, t) => { called++; return new Float32Array(t! * 2); }, 2, { blockFrames: 50, contextFrames: 50, silenceRms: 0.005 });
+  const block = new Float32Array(8000);
+  for (let i = 0; i < 480; i++) block[i] = 0.03 * Math.sin(i / 5); // 30ms 작은 음절 + 나머지 무음
+  await proc.feed(block);
+  assert.equal(called, 1);
+});

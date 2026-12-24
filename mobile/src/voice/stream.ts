@@ -74,7 +74,9 @@ export class StreamProcessor {
     const blockOut = (block.length / FRAME_HOP) * this.outHop;
     const fadeFrames = this.fadeIn / FRAME_HOP;
     let converted: Float32Array;
-    if (gate && rms(block) < this.silence) {
+    // 블록 전체 평균이 아니라 20ms 단위의 가장 큰 소리로 판단합니다. 평균으로 보면 말끝의 작은
+    // 음절('~습니다')이 뒤의 무음에 묻혀 통째로 지워졌습니다.
+    if (gate && peakRms(block) < this.silence) {
       converted = new Float32Array(this.fadeOut + blockOut);
       if (this.tail) converted.set(this.tail); // 이전 소리 끝은 그대로 이어 줌
     } else {
@@ -171,4 +173,10 @@ export async function convertLong(convert: (window: Float32Array, tail: number, 
   }
   parts.push(...(await proc.flush()));
   return concat(parts);
+}
+
+function peakRms(x: Float32Array): number {
+  let m = 0;
+  for (let i = 0; i < x.length; i += 320) m = Math.max(m, rms(x.subarray(i, i + 320)));
+  return m;
 }
