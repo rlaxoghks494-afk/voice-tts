@@ -16,6 +16,7 @@ internal const val INPUT = 6
 internal const val ERROR = 7
 internal const val READY = 8
 internal const val GUARD = 9
+internal const val HOLD_MS = 4000L // 인터넷 통화 앱이 마이크를 잠깐 닫아도 통화가 이어지는 것으로 보는 시간
 
 internal fun shellContext(app: Context): Context {
     // 오디오 호출자는 실제 실행 UID 2000의 셸 패키지여야 한다.
@@ -51,6 +52,7 @@ class VoiceWorker(private val app: Context) : Binder() {
   private var sent = 0
   private var received = 0
   private var mark = 0L
+  private var lastSeen = 0L // 선택한 앱이 마지막으로 마이크를 쓰던 시각
   private val uid by lazy { AudioRecordingConfiguration::class.java.getMethod("getClientUid") }
   private val name by lazy { AudioRecordingConfiguration::class.java.getMethod("getClientPackageName") }
 
@@ -226,7 +228,14 @@ class VoiceWorker(private val app: Context) : Binder() {
       val voip = mode == AudioManager.MODE_IN_COMMUNICATION
       val active = if (voip && selected.isNotEmpty()) inputs() else emptyList()
       val pkg = callTarget(phone,mode == AudioManager.MODE_IN_CALL,voip,selected,active.map { it.first to it.second })
-      if (gate.detect(pkg,active.map { it.third.clientAudioSessionId }.toSet())) {
+      val now = SystemClock.elapsedRealtime()
+      if (pkg != null) lastSeen = now
+      // 인터넷 통화 앱은 연결 단계마다 마이크를 잠깐 닫았다 다시 엽니다 (Session의 '통화 준비 1/5 → 2/5' 등).
+      // 그 짧은 틈을 통화 종료로 보면 팝업이 사라지고 원래 목소리로 돌아갔습니다. 4초까지는 기다립니다.
+      val hold = pkg == null && gate.target != null && gate.target != PHONE && now - lastSeen < HOLD_MS
+      val prevTarget = gate.target
+      val wasConverting = gate.converting
+      if (!hold && gate.detect(pkg,active.map { it.third.clientAudioSessionId }.toSet())) {
         val restored = reset()
         status(when {
           !restored -> "송신 설정 복구 미확인 · 전화 음성을 확인하세요"
@@ -234,10 +243,12 @@ class VoiceWorker(private val app: Context) : Binder() {
           supportsPhoneVoice() -> "내 목소리 · 수화기 전용 실험 · 변환 시 원음 노출 또는 무음 가능"
           else -> "내 목소리 · 수화기에서 경로 검사만 가능"
         })
+        // 같은 앱이 마이크를 새로 열었을 뿐이면(같은 통화) 변환 목소리를 다시 연결합니다
+        if (restored && wasConverting && pkg != null && pkg != PHONE && pkg == prevTarget) select(gate.epoch,true)
       }
       probe?.let { inspect(it) }
       val link = route
-      if (pkg != PHONE && link != null && !failed) {
+      if (!hold && pkg != PHONE && link != null && !failed) {
         val elapsed = SystemClock.elapsedRealtime() - mark
         val linked = active.isNotEmpty() && active.all { link.connected(it.third) }
         when {

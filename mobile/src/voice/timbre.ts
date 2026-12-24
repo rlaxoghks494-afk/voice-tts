@@ -131,6 +131,8 @@ export class EqMatcher {
       for (let k = Math.max(0, b - 1); k <= Math.min(NB - 1, b + 1); k++) { s += db[k] - mean; n++; }
       sm[b] = Math.max(-6, Math.min(6, s / n));
     }
+    // 3.5kHz 위(ㅅ·ㅊ·파열음 소리)는 키우지 않고 줄이기만: 키우면 치찰음이 쏘게 됩니다
+    for (let b = 0; b < NB; b++) if (Math.sqrt(BAND_EDGES[b] * BAND_EDGES[b + 1]) > 3500) sm[b] = Math.min(0, sm[b]);
     const N = 512;
     const re = new Float64Array(N), im = new Float64Array(N);
     const centers = BAND_EDGES.slice(0, NB).map((e, i) => Math.sqrt(e * BAND_EDGES[i + 1]));
@@ -201,3 +203,39 @@ export class Brightness {
 
 export type Tone = { expression: number; brightness: number };
 export const DEFAULT_TONE: Tone = { expression: 1, brightness: 0 };
+
+/** 치찰음 줄이기(디에서): ㅅ·ㅊ·ㅆ, 파열음처럼 4.5kHz 위 소리가 낮은 소리보다 훨씬 셀 때
+ *  그 순간의 소리를 최대 6dB까지 줄입니다. 모음(낮은 소리가 센 곳)은 건드리지 않습니다.
+ *  실시간 조각에도 이어서 씁니다. */
+export class DeEsser {
+  private lp = 0;
+  private lp2 = 0;
+  private envHi = 0;
+  private envLo = 0;
+  private g = 1;
+  private a: number;
+  private atk: number;
+  private rel: number;
+  constructor(sr: number, cutoff = 4500, private ratio = 1.5, private floor = 0.5) {
+    this.a = 1 - Math.exp((-2 * Math.PI * cutoff) / sr);
+    this.atk = 1 - Math.exp(-1 / (0.002 * sr));
+    this.rel = 1 - Math.exp(-1 / (0.05 * sr));
+  }
+  process(x: Float32Array): Float32Array {
+    const y = new Float32Array(x.length);
+    let { lp, lp2, envHi, envLo, g } = this;
+    for (let i = 0; i < x.length; i++) {
+      lp += this.a * (x[i] - lp);
+      lp2 += this.a * (lp - lp2); // 2단으로 걸러 높은 소리와 낮은 소리를 더 확실히 나눔
+      const ah = Math.abs(x[i] - lp2), al = Math.abs(lp2);
+      envHi += (ah > envHi ? this.atk : this.rel) * (ah - envHi);
+      envLo += (al > envLo ? this.atk : this.rel) * (al - envLo);
+      const limit = this.ratio * envLo + 1e-3;
+      const want = envHi > limit ? Math.max(this.floor, limit / envHi) : 1;
+      g += (want < g ? this.atk : this.rel) * (want - g);
+      y[i] = x[i] * g;
+    }
+    Object.assign(this, { lp, lp2, envHi, envLo, g });
+    return y;
+  }
+}

@@ -162,11 +162,17 @@ export class VoiceEngine extends PitchReader {
     const indexRate = opts.indexRate ?? DEFAULT_INDEX_RATE;
     if (this.index && indexRate > 0) {
       // 내 녹음에서 가장 가까운 소리 조각을 섞어 더 닮게 (Applio index_rate와 같음)
+      // 실시간은 뒤쪽(새로 내보낼 부분)만 섞습니다. 인덱스 계산(프레임 × 1만 묶음)이 무거워서
+      // 앞쪽 문맥까지 섞으면 폰이 0.5초 안에 못 끝내 끊겼습니다.
+      const tail50 = opts.tailFrames ? Math.min(t50, Math.ceil(opts.tailFrames / 2) + 3) : t50;
+      const from = t50 - tail50;
       const mixed = await this.index.run({
-        feats: new T('float32', feats50, [1, t50, c]),
+        feats: new T('float32', feats50.slice(from * c), [1, tail50, c]),
         rate: new T('float32', new Float32Array([indexRate]), [1]),
       });
-      feats50 = mixed.mixed.data as Float32Array;
+      const out = from ? Float32Array.from(feats50) : new Float32Array(t50 * c);
+      out.set(mixed.mixed.data as Float32Array, from * c);
+      feats50 = out;
     }
     const feats = repeatFrames(feats50, t50, c);
     const t = t50 * 2;

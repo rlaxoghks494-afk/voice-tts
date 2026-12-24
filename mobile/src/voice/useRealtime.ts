@@ -4,14 +4,14 @@ import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 're
 
 import { resample, SR_16K, InputLevel } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
-import { Brightness, DEFAULT_TONE, EqMatcher, type Tone, type VoiceProfile } from './timbre';
+import { Brightness, DEFAULT_TONE, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
 import { SpeakerPlayback, SpeakerTurn } from './speaker';
 import { StreamProcessor } from './stream';
 
 export type RealtimeStatus = 'idle' | 'starting' | 'live' | 'error';
 
 /** 실시간 블록 길이 (10ms 단위) */
-export const BLOCK_FRAMES = 50;
+export const BLOCK_FRAMES = 70; // 0.7초씩: 0.5초일 때 폴드8에서 블록 처리가 600ms를 넘어 끊겼음
 
 export function useRealtime() {
   const [status, setStatus] = useState<RealtimeStatus>('idle');
@@ -38,6 +38,7 @@ export function useRealtime() {
   const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false, tone: Tone = DEFAULT_TONE) => {
     params.current = { semitones, indexRate, profile, speakerMode, tone };
     const bright = new Brightness(engine.sr);
+    const deEss = new DeEsser(engine.sr);
     const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
     const pitchState = new PitchTracker();
     setError(null);
@@ -57,9 +58,9 @@ export function useRealtime() {
 
     const processor = (speaker: boolean) => new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, expression: params.current.tone.expression }), engine.outHop, {
       blockFrames: BLOCK_FRAMES, stableJoin: true,
-      // 앞쪽 문맥 0.5초. 1.2초일 때는 0.4초 소리마다 1.6초를 계산해야 해서 폰이 못 따라가 끊겼습니다.
+      // 앞쪽 문맥 0.4초 (블록 0.7초 + 문맥 0.4초 = 소리 1초당 1.6초 계산). 1.2초일 때는 0.4초 소리마다 1.6초를 계산해야 해서 폰이 못 따라가 끊겼습니다.
       // 음높이 흔들림은 PitchTracker가 따로 잡아 줍니다.
-      contextFrames: 50,
+      contextFrames: 40,
       // 스피커는 이미 발화 구간을 골랐다. 0.5초 평균이 작은 첫소리와 말끝도 변환한다.
       silenceRms: speaker ? 0 : 0.005,
     });
@@ -89,7 +90,7 @@ export function useRealtime() {
         }
         queuedUntil += b.length / engine.sr;
         if (eq) { eq.observe(b); b = eq.process(b); }
-        b = bright.process(b, params.current.tone.brightness);
+        b = bright.process(deEss.process(b), params.current.tone.brightness);
         const buf = ctx.createBuffer(1, b.length, engine.sr);
         buf.copyToChannel(b as Float32Array<ArrayBuffer>, 0);
         last = queue.enqueueBuffer(buf);

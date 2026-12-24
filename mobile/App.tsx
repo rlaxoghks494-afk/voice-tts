@@ -259,7 +259,7 @@ export default function App() {
             {realtime.status === 'live'
               ? speakerMode
                 ? (realtime.playing ? '● 재생 중' : '● 듣는 중')
-                : `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (500ms보다 작아야 끊기지 않음)` : ''}`
+                : `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (700ms보다 작아야 끊기지 않음)` : ''}`
               : realtime.status === 'starting' ? '시작하는 중…' : realtime.error ?? '대기 중'}
           </Text>
           {realtime.status === 'live' || realtime.status === 'starting'

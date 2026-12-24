@@ -159,3 +159,14 @@ test('실시간 소리 크기 맞추기: 작은 말소리는 키우고, 잡음�
   const n = lv.process(chunk(0.003));
   assert.ok(peak(n) < 0.01, `잡음 peak ${peak(n)}`);
 });
+
+test('치찰음 줄이기: 낮은 소리는 그대로, 갑자기 튀는 높은 소리는 줄임', async () => {
+  const { DeEsser } = await import('../src/voice/timbre');
+  const sr = 40000;
+  const sine = (f: number) => Float32Array.from({ length: sr / 2 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * f * i) / sr));
+  const level = (x: Float32Array) => Math.sqrt(x.subarray(x.length / 2).reduce((a, v) => a + v * v, 0) / (x.length / 2));
+  const lo = sine(200), hi = sine(8000);
+  assert.ok(level(new DeEsser(sr).process(lo)) / level(lo) > 0.97);
+  const r = level(new DeEsser(sr).process(hi)) / level(hi);
+  assert.ok(r < 0.75 && r >= 0.45, `높은 소리 비율 ${r}`);
+});
