@@ -170,6 +170,11 @@ export default function App() {
           {(modelState === 'loaded-not-open' || modelState === 'error') && hasModel() && (
             <Button title="모델 열기" disabled={registering} onPress={openModel} />
           )}
+          <Button title="녹음 파일로 내 목소리 등록" kind="secondary" busy={registering}
+            disabled={callWatch || recording || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
+            onPress={registerFile} />
+          <Text style={styles.small}>{registering ? '파일을 선택하면 목소리를 분석합니다.' :
+            profile ? `등록됨 · 음높이 ${profile.pitchHz}Hz · 억양 폭과 음색 반영` : '혼자 말한 녹음 파일을 고르면 내 목소리 높이와 음색을 재서 저장해요. 아래 2번에서 직접 녹음해도 돼요.'}</Text>
           <View style={[styles.row, { alignItems: 'center' }]}>
             <Text style={[styles.small, { flex: 1 }]}>음높이 조절: {semitones > 0 ? `+${semitones}` : semitones} 반음{'\n'}(남자↔여자 목소리를 바꿀 때 ±12 정도)</Text>
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setSemitones((s) => Math.max(-12, s - 1))} /></View>
@@ -194,14 +199,6 @@ export default function App() {
           ) : (
             <Text style={styles.small}>index.onnx가 없어요. Colab 4번으로 만든 index.onnx를 넣으면 목소리가 더 닮아요.</Text>
           ))}
-        </Card>
-
-        <Card title="내 목소리 등록" hint="혼자 말한 녹음 파일을 고르세요. 정해진 문장은 없어요. 소리를 분석해 보정값만 이 폰에 저장합니다.">
-          <Button title="녹음 파일로 등록" kind="secondary" busy={registering}
-            disabled={callWatch || recording || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
-            onPress={registerFile} />
-          <Text style={styles.small}>{registering ? '파일을 선택하면 목소리를 분석합니다.' :
-            profile ? `등록됨 · 음높이 ${profile.pitchHz}Hz · 억양 폭과 음색 반영` : '아래 2번에서 직접 녹음해도 돼요. 직접 녹음할 때는 모델을 먼저 열어 주세요.'}</Text>
         </Card>
 
         <CallCard settings={{ engine: ready ? engine : null, profile, tone, indexRate, semitones }}
