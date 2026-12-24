@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Platform, Pressable, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { CallCard } from './src/CallCard';
+import { keepSource, loadPrefs, savePrefs } from './src/prefs';
 import { AudioFile, RecordButton } from './src/Recorder';
 import { installSelftestModels, runSelftest, SELFTEST } from './src/selftest';
 import { Button, Card, colors, styles } from './src/ui';
@@ -43,11 +44,12 @@ export default function App() {
   const [modelState, setModelState] = useState<'none' | 'loaded-not-open' | 'loading' | 'ready' | 'error'>(hasModel() ? 'loaded-not-open' : 'none');
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
-  const [semitones, setSemitones] = useState(0);
-  const [indexRate, setIndexRate] = useState(DEFAULT_INDEX_RATE);
-  const [speakerMode, setSpeakerMode] = useState(false);
-  const [tone, setTone] = useState<Tone>(DEFAULT_TONE);
-  const [ttsRate, setTtsRate] = useState(1);
+  const [prefs] = useState(loadPrefs);
+  const [semitones, setSemitones] = useState(prefs.semitones ?? 0);
+  const [indexRate, setIndexRate] = useState(prefs.indexRate ?? DEFAULT_INDEX_RATE);
+  const [speakerMode, setSpeakerMode] = useState(prefs.speakerMode ?? false);
+  const [tone, setTone] = useState<Tone>(() => ({ ...DEFAULT_TONE, ...((prefs.tone as Partial<Tone>) ?? {}) }));
+  const [ttsRate, setTtsRate] = useState(prefs.ttsRate ?? 1);
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
 
   const [callWatch, setCallWatch] = useState(false);
@@ -55,8 +57,10 @@ export default function App() {
   useEffect(() => { if (callWatch) void realtimeStopRef.current?.(); }, [callWatch]);
   const realtimeStopRef = useRef<(() => Promise<void>) | null>(null);
   const [recording, setRecording] = useState(false);
-  const [source, setSource] = useState<AudioFile | null>(null);
-  const [text, setText] = useState('안녕하세요, 제 목소리로 읽어 주는 TTS입니다.');
+  const [source, setSourceState] = useState<AudioFile | null>(prefs.source ?? null);
+  const setSource = useCallback((f: AudioFile) => setSourceState(keepSource(f)), []);
+  const [text, setText] = useState(prefs.text ?? '안녕하세요, 제 목소리로 읽어 주는 TTS입니다.');
+  useEffect(() => { savePrefs({ semitones, indexRate, speakerMode, tone, ttsRate, text }); }, [semitones, indexRate, speakerMode, tone, ttsRate, text]);
   const [resultUri, setResultUri] = useState<string | null>(null);
   const player = useAudioPlayer(resultUri ? { uri: resultUri } : null);
   const realtime = useRealtime();
