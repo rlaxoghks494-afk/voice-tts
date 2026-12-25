@@ -153,6 +153,7 @@ export default function App() {
       <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
         <Text style={{ fontSize: 26, fontWeight: '800', color: colors.text, marginTop: 8 }}>내 목소리 TTS</Text>
         <Text style={styles.small}>모든 변환은 인터넷 없이 이 폰 안에서 처리됩니다.</Text>
+        <Text style={styles.small}>버전 {process.env.EXPO_PUBLIC_BUILD ?? '개발용'}</Text>
 
         <Card title="내 목소리 모델"
           hint={'드라이브 voice-tts/model 에서 voice.onnx, contentvec.onnx, index.onnx 를 골라 주세요. 나머지는 없어도 돼요. 여러 번 나눠 골라도 합쳐집니다.'}>
