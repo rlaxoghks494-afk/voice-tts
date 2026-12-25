@@ -106,7 +106,6 @@ PY = "/content/Applio/.venv/bin/python"
 os.environ["MPLBACKEND"] = "Agg"
 print("✓ 설치 완료")
 """, title=True),
-    writefile("checkpoint_check.py"),
     code("""
 # @title 3. 내 목소리 학습 (30분~1시간 30분)
 # @markdown 녹음이 5분 이상이면 300, 2분 정도면 500을 권장합니다.
@@ -114,6 +113,7 @@ print("✓ 설치 완료")
 model_name = "my_voice"  # @param {type:"string"}
 total_epoch = 300  # @param {type:"integer"}
 sample_rate = "40000"
+CHECK_SRC = __CHECK_SRC__
 import shlex, multiprocessing, os, threading, time
 os.environ["MPLBACKEND"] = "Agg"
 if not files:
@@ -132,9 +132,10 @@ def _newest(d, pat):
 # 드라이브에 저장된 학습 상태가 있으면 직접 열어 보고 가져와서 이어서 학습합니다.
 # (학습 도구는 G·D를 못 읽으면 오류 없이 1회부터 다시 시작해서, 먼저 확인하고 못 열면 멈춥니다)
 import subprocess
+Path("/content/checkpoint_check.py").write_text(CHECK_SRC, "utf-8")  # 확인 도구를 이 칸에서 직접 만듭니다
 _chk = subprocess.run([PY, "/content/checkpoint_check.py", str(BACKUP), str(LOG_DIR), model_name, str(total_epoch)])
 if _chk.returncode != 0:
-    raise SystemExit("위 [멈춤] 이유를 확인해 주세요. 드라이브의 학습 파일은 그대로 두었어요.")
+    raise SystemExit(f"멈춤 (코드 {_chk.returncode}). 이 칸 출력을 위로 올려 \"드라이브의 학습 상태 확인\" 아래 줄을 확인해 주세요. 드라이브의 학습 파일은 그대로 두었어요.")
 RESUME_EPOCH = int((LOG_DIR / ".resume_epoch").read_text() or 0)
 
 def _iteration(p):
@@ -293,5 +294,8 @@ nb = {
     "nbformat": 4,
     "nbformat_minor": 0,
 }
+for c in cells:
+    if c["cell_type"] == "code" and "__CHECK_SRC__" in c["source"]:
+        c["source"] = c["source"].replace("__CHECK_SRC__", repr((HERE / "checkpoint_check.py").read_text("utf-8")))
 (HERE / "train_my_voice.ipynb").write_text(json.dumps(nb, ensure_ascii=False, indent=1) + "\n", "utf-8")
 print("wrote", HERE / "train_my_voice.ipynb")
