@@ -63,6 +63,8 @@ class VoiceWorker(private val app: Context) : Binder() {
   private var received = 0
   private var mark = 0L
   private var lastSeen = 0L // 선택한 앱이 마지막으로 마이크를 쓰던 시각
+  private var failedAt = 0L // 변환이 멈춘 시각 (자동 다시 시작용)
+  private var retries = 0 // 연달아 자동으로 다시 시작한 횟수
   private val uid by lazy { AudioRecordingConfiguration::class.java.getMethod("getClientUid") }
   private val name by lazy { AudioRecordingConfiguration::class.java.getMethod("getClientPackageName") }
 
@@ -85,6 +87,7 @@ class VoiceWorker(private val app: Context) : Binder() {
               fail("변환 지연 또는 오류")
             else {
               mark = SystemClock.elapsedRealtime()
+              if (received == 40) retries = 0 // 20초 넘게 잘 이어지면 다시 시작 횟수를 초기화
               if (received++ == 0) status(if (gate.target == PHONE)
                 "변환 목소리 보내는 중" else "변환 목소리 보내는 중 · 통화 앱 연결 확인됨")
             }
@@ -157,7 +160,7 @@ class VoiceWorker(private val app: Context) : Binder() {
       status("송신 설정 복구 미확인 · 전화 음성을 확인하세요")
       return
     }
-    if (!enable) { want = null; status("내 목소리"); return }
+    if (!enable) { want = null; retries = 0; status("내 목소리"); return }
     if (pkg == PHONE) {
       probe = PhoneRoute(context,audio)
       status("송신 경로 확인 중 · 아직 원음이 들립니다")
@@ -201,6 +204,7 @@ class VoiceWorker(private val app: Context) : Binder() {
   private fun fail(reason: String) {
     if (failed) return
     failed = true
+    failedAt = SystemClock.elapsedRealtime()
     route?.silence()
     status(if (gate.target == PHONE) "$reason · 변환 중단 · 내 목소리를 눌러 복귀하세요"
       else "$reason · 원음 주의 · 내 목소리로 복귀 가능")
@@ -307,6 +311,15 @@ class VoiceWorker(private val app: Context) : Binder() {
       } else lastUsers = null
       // 통화 중 마이크를 쓰는 통화 앱 후보가 바뀌면 팝업의 '앱 바꾸기' 목록을 새로 보냄
       if (changedChoices && gate.target != null && gate.target != PHONE) status(if (gate.converting) "변환 목소리" else "내 목소리")
+      // 인터넷 통화 중 변환이 멈추면(변환 지연·응답 없음·마이크 오류 등) 1.5초 뒤 자동으로 다시 연결합니다.
+      // 연달아 5번까지만 (계속 실패하면 멈춘 채로 두고 알림에 이유를 보여 줌)
+      if (failed && gate.converting && pkg != null && pkg != PHONE && pkg == gate.target &&
+        now - failedAt > 1500 && retries < 5) {
+        retries++
+        gate.select(gate.epoch,false)
+        select(gate.epoch,true) // 새 연결(새 번호)이라 앱 쪽 변환도 처음부터 다시 받음
+        if (route != null) status("변환이 끊겨 다시 연결하는 중 ($retries/5)")
+      }
       probe?.let { inspect(it) }
       val link = route
       if (!hold && pkg != PHONE && link != null && !failed) {

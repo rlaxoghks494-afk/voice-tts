@@ -106,10 +106,11 @@ PY = "/content/Applio/.venv/bin/python"
 os.environ["MPLBACKEND"] = "Agg"
 print("✓ 설치 완료")
 """, title=True),
+    writefile("checkpoint_check.py"),
     code("""
 # @title 3. 내 목소리 학습 (30분~1시간 30분)
 # @markdown 녹음이 5분 이상이면 300, 2분 정도면 500을 권장합니다.
-# @markdown 학습 상태는 25 에포크마다 드라이브 `voice-tts/train_backup`에 저장돼요. Colab을 닫았다가 다시 와도 1→2→3번을 실행하면 이어서 학습합니다.
+# @markdown 학습 상태는 25 에포크마다 드라이브 `voice-tts/train_backup`에 저장돼요. Colab을 닫았다가 다시 와도 위에서부터 차례로 3번까지 실행하면 이어서 학습합니다. 학습 전에 G·D 파일을 직접 열어 보고, 못 열면 처음부터 학습하지 않고 멈춰요.
 model_name = "my_voice"  # @param {type:"string"}
 total_epoch = 300  # @param {type:"integer"}
 sample_rate = "40000"
@@ -128,12 +129,20 @@ def _newest(d, pat):
     c = sorted(d.glob(pat), key=lambda p: p.stat().st_mtime)
     return c[-1] if c else None
 
-# 드라이브에 저장된 학습 상태가 있으면 가져와서 이어서 학습
-for pat in backup_glob:
-    src = _newest(BACKUP, pat)
-    if src and not (LOG_DIR / src.name).exists():
-        shutil.copy2(src, LOG_DIR / src.name)
-        print("이어서 학습:", src.name)
+# 드라이브에 저장된 학습 상태가 있으면 직접 열어 보고 가져와서 이어서 학습합니다.
+# (학습 도구는 G·D를 못 읽으면 오류 없이 1회부터 다시 시작해서, 먼저 확인하고 못 열면 멈춥니다)
+import subprocess
+_chk = subprocess.run([PY, "/content/checkpoint_check.py", str(BACKUP), str(LOG_DIR), model_name, str(total_epoch)])
+if _chk.returncode != 0:
+    raise SystemExit("위 [멈춤] 이유를 확인해 주세요. 드라이브의 학습 파일은 그대로 두었어요.")
+RESUME_EPOCH = int((LOG_DIR / ".resume_epoch").read_text() or 0)
+
+def _iteration(p):
+    import torch
+    try:
+        return torch.load(str(p), map_location="cpu", weights_only=True)["iteration"]
+    except Exception:
+        return -1
 
 # 학습하는 동안 새로 저장된 상태를 드라이브로 복사
 def _sync():
@@ -146,9 +155,10 @@ def _sync():
             continue
         if time.time() - src.stat().st_mtime < 20:  # 아직 쓰는 중
             continue
-        for old in BACKUP.glob(pat):
-            if old.name != src.name:
-                old.unlink()
+        # 이어서 시작한 회차보다 낮은 G·D(처음부터 다시 시작한 것)는 드라이브에 덮어쓰지 않습니다.
+        # 예전 학습 파일은 지우지 않습니다.
+        if pat != backup_glob[2] and _iteration(src) <= RESUME_EPOCH:
+            continue
         shutil.copy2(src, BACKUP / (src.name + ".tmp"))
         os.replace(BACKUP / (src.name + ".tmp"), dst)
         print(f"\\n[드라이브에 저장] {src.name}", flush=True)
