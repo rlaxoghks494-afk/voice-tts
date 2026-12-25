@@ -133,7 +133,8 @@ def _newest(d, pat):
 # (학습 도구는 G·D를 못 읽으면 오류 없이 1회부터 다시 시작해서, 먼저 확인하고 못 열면 멈춥니다)
 import subprocess
 Path("/content/checkpoint_check.py").write_text(CHECK_SRC, "utf-8")  # 확인 도구를 이 칸에서 직접 만듭니다
-_chk = subprocess.run([PY, "/content/checkpoint_check.py", str(BACKUP), str(LOG_DIR), model_name, str(total_epoch)])
+_chk = subprocess.run([PY, "/content/checkpoint_check.py", str(BACKUP), str(LOG_DIR), model_name, str(total_epoch)], capture_output=True, text=True)
+print(_chk.stdout + _chk.stderr)  # Colab은 다른 프로그램 출력을 그냥은 안 보여 줘서 직접 출력
 if _chk.returncode != 0:
     raise SystemExit(f"멈춤 (코드 {_chk.returncode}). 이 칸 출력을 위로 올려 「드라이브의 학습 상태 확인」 아래 줄을 확인해 주세요. 드라이브의 학습 파일은 그대로 두었어요.")
 RESUME_EPOCH = int((LOG_DIR / ".resume_epoch").read_text() or 0)
