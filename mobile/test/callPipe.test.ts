@@ -61,3 +61,17 @@ test('기본 전화의 16kHz 송신 형식으로 0.5초씩 변환하고 지원�
   assert.equal(outputs[3], '');
 });
 
+
+test('계산이 밀리면 조각을 무음으로 건너뛰어 따라잡고, 변환기는 그대로 이어 감', async () => {
+  let calls = 0;
+  const { pipe, settings, outputs } = setup(async () => { calls++; await new Promise(r => setTimeout(r, 20)); return new Float32Array(21600); });
+  const jobs = [0, 1, 2, 3, 4].map(seq => pipe.push({ ...packet, seq }, settings));
+  await Promise.all(jobs);
+  assert.equal(outputs.length, 5);
+  for (const pcm of outputs) assert.equal(Buffer.from(pcm, 'base64').length, 48000);
+  assert.ok(calls < 5, `건너뛴 조각이 없음 (${calls})`);
+  // 다음 조각은 새 변환기 없이 그대로 변환 (첫 조각처럼 다시 시작하지 않음)
+  await pipe.push({ ...packet, seq: 5 }, settings);
+  assert.equal(outputs.length, 6);
+  assert.notEqual(outputs[5], '');
+});

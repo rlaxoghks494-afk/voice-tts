@@ -25,12 +25,15 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
     tailFrames, pitchTracker, indexRate: fast ? 0 : params.indexRate, semitones: params.semitones,
     target: profile ?? undefined, expression: params.tone.expression,
   }), engine.outHop, { blockFrames: 50, contextFrames: 50, stableJoin: true });
-  return async (pcm: string, settings: CallSettings, seq: number, rate: number) => {
-    if (rate !== 16000 && rate !== 48000) throw new Error("송신 형식 오류");
-    params = settings;
+  const decode = (pcm: string) => {
     const bytes = toByteArray(pcm);
     if (bytes.length !== 16000) throw new Error('입력 길이 오류');
-    const input = Float32Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, 8000), v => v / 32768);
+    return Float32Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, 8000), v => v / 32768);
+  };
+  const run = async (pcm: string, settings: CallSettings, seq: number, rate: number) => {
+    if (rate !== 16000 && rate !== 48000) throw new Error("송신 형식 오류");
+    params = settings;
+    const input = decode(pcm);
     const t0 = Date.now();
     let [out] = await proc.feed(level.process(input));
     const ms = Date.now() - t0;
@@ -46,6 +49,10 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
     for (let i = 0; i < y.length; i++) audio[offset + i] = Math.round(Math.max(-1, Math.min(1, y[i])) * 32767);
     return fromByteArray(new Uint8Array(audio.buffer));
   };
+  /** 밀린 조각: 변환은 건너뛰고 앞 문맥으로만 씁니다. 음높이·음색 맞춤 상태는 그대로 이어 가서,
+   *  다음 조각부터 같은 목소리로 계속됩니다. (변환하는 조각의 소리 처리는 바뀌지 않음) */
+  const skip = (pcm: string) => proc.skip(level.process(decode(pcm)));
+  return Object.assign(run, { skip });
 }
 
 export class CallPipe {
@@ -60,13 +67,26 @@ export class CallPipe {
     this.key = key;
     this.convert = undefined;
     this.next = 0;
+    this.waiting = 0;
   }
 
+  /** 아직 처리하지 못하고 기다리는 조각 수 */
+  private waiting = 0;
+
   push({ key, seq, pcm, rate = 48000 }: Packet, settings: CallSettings) {
+    this.waiting++;
     this.queue = this.queue.then(async () => {
+      this.waiting--;
       if (!key || key !== this.key) return;
       try {
         if (!settings.engine || seq !== this.next++) throw new Error('통화 전환 중단');
+        // 계산이 밀려 뒤에 2조각 이상 기다리면, 이 조각은 무음으로 보내 따라잡습니다.
+        // (그대로 두면 계속 밀리다가 '변환 지연'으로 멈춥니다)
+        if (this.waiting >= 2 && this.convert) {
+          this.convert.skip(pcm);
+          this.deliver(key, seq, fromByteArray(new Uint8Array(rate)));
+          return;
+        }
         this.convert ??= converter(settings.engine, settings.profile);
         const result = await this.convert(pcm, settings, seq, rate);
         if (key === this.key) this.deliver(key, seq, result);
