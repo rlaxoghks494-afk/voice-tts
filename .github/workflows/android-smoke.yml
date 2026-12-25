@@ -42,6 +42,10 @@ jobs:
       - name: Get FCPE pitch model
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh release download fcpe-model -p fcpe.onnx -D assets --clobber && ls -la assets/fcpe.onnx
+      # 목소리 고정 검사 포함: 괜찮았던 APK(e75508f)와 통화 변환 결과가 달라지면 여기서 멈춥니다
+      - name: Unit tests (voice golden check)
+        if: matrix.models == 'small'
+        run: npm test
       - name: Make real-size test models
         if: matrix.models == 'big'
         run: |
