@@ -112,6 +112,8 @@ print("✓ 설치 완료")
 # @markdown 학습 상태는 25 에포크마다 드라이브 `voice-tts/train_backup`에 저장돼요. Colab을 닫았다가 다시 와도 위에서부터 차례로 3번까지 실행하면 이어서 학습합니다. 학습 전에 G·D 파일을 직접 열어 보고, 못 열면 처음부터 학습하지 않고 멈춰요.
 model_name = "my_voice"  # @param {type:"string"}
 total_epoch = 300  # @param {type:"integer"}
+# @markdown D 파일만 깨져서 멈췄을 때만 켜세요: G 회차부터 이어 가고 D는 기본 모델에서 새로 시작합니다.
+d_fresh_if_broken = False  # @param {type:"boolean"}
 sample_rate = "40000"
 CHECK_SRC = __CHECK_SRC__
 import shlex, multiprocessing, os, threading, time
@@ -133,11 +135,36 @@ def _newest(d, pat):
 # (학습 도구는 G·D를 못 읽으면 오류 없이 1회부터 다시 시작해서, 먼저 확인하고 못 열면 멈춥니다)
 import subprocess
 Path("/content/checkpoint_check.py").write_text(CHECK_SRC, "utf-8")  # 확인 도구를 이 칸에서 직접 만듭니다
-_chk = subprocess.run([PY, "/content/checkpoint_check.py", str(BACKUP), str(LOG_DIR), model_name, str(total_epoch)], capture_output=True, text=True)
+_chk = subprocess.run([PY, "/content/checkpoint_check.py", str(BACKUP), str(LOG_DIR), model_name, str(total_epoch)] + (["fresh-d"] if d_fresh_if_broken else []), capture_output=True, text=True)
 print(_chk.stdout + _chk.stderr)  # Colab은 다른 프로그램 출력을 그냥은 안 보여 줘서 직접 출력
 if _chk.returncode != 0:
     raise SystemExit(f"멈춤 (코드 {_chk.returncode}). 이 칸 출력을 위로 올려 「드라이브의 학습 상태 확인」 아래 줄을 확인해 주세요. 드라이브의 학습 파일은 그대로 두었어요.")
 RESUME_EPOCH = int((LOG_DIR / ".resume_epoch").read_text() or 0)
+# D만 새로 시작할 때: 학습 도구는 D를 못 읽으면 G까지 버리고 처음부터 시작해서, D 읽기만 따로 감쌉니다
+_train_py = Path("/content/Applio/rvc/train/train.py")
+_t = _train_py.read_text()
+_orig_d = '''        _, _, _, epoch_str, scaler_dict = load_checkpoint(
+            latest_checkpoint_path(experiment_dir, "D_*.pth"), net_d, optim_d
+        )
+'''
+_fresh_d = '''        try:
+            _, _, _, epoch_str, scaler_dict = load_checkpoint(
+                latest_checkpoint_path(experiment_dir, "D_*.pth"), net_d, optim_d
+            )
+        except Exception as _e:
+            print(f"D 없이 이어서 학습: 기본 D 사용 ({_e})", flush=True)
+            _ck = torch.load(pretrainD, map_location="cpu", weights_only=True)["model"]
+            (net_d.module if hasattr(net_d, "module") else net_d).load_state_dict(_ck)
+            for _g in optim_d.param_groups:
+                _g.setdefault("initial_lr", _g["lr"])
+'''
+if (LOG_DIR / ".fresh_d").exists():
+    if _orig_d in _t:
+        _train_py.write_text(_t.replace(_orig_d, _fresh_d))
+    elif _fresh_d not in _t:
+        raise SystemExit("학습 도구 코드가 예상과 달라 D만 새로 시작하기를 적용하지 못했어요.")
+elif _fresh_d in _t:
+    _train_py.write_text(_t.replace(_fresh_d, _orig_d))
 
 def _iteration(p):
     import torch

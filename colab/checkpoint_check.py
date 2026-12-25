@@ -4,7 +4,9 @@
 그러면 몇 시간 학습한 것이 사라진 것처럼 보이고, 드라이브 백업까지 처음 것으로 바뀔 수 있습니다.
 그래서 학습 전에 여기서 먼저 열어 보고, 못 열면 멈춥니다.
 
-  python checkpoint_check.py <드라이브 백업 폴더> <학습 폴더> <모델 이름> <목표 회차>
+  python checkpoint_check.py <드라이브 백업 폴더> <학습 폴더> <모델 이름> <목표 회차> [fresh-d]
+
+fresh-d: D만 못 열 때 G는 그대로 이어 가고 D는 기본 모델에서 새로 시작 (학습 도구를 고쳐서 실행)
 
 끝 코드: 0 = 이어서 학습(또는 백업이 없어 처음 학습), 2 = 멈춤 (이유를 화면에 출력)
 학습 폴더에 .resume_epoch 파일로 이어서 시작하는 회차를 남깁니다.
@@ -76,6 +78,7 @@ def newest_weight(backup: Path, model: str):
 
 def main(argv: list[str], loader=load) -> int:
     backup, logs, model, total = Path(argv[0]), Path(argv[1]), argv[2], int(argv[3])
+    fresh_d = len(argv) > 4 and argv[4] == "fresh-d"
     logs.mkdir(parents=True, exist_ok=True)
     has_any = any(backup.glob("G_*.pth*")) or any(backup.glob("D_*.pth*"))
     if not has_any:
@@ -85,10 +88,27 @@ def main(argv: list[str], loader=load) -> int:
     print("드라이브의 학습 상태 확인:")
     gs, _ = readable(backup, "G", loader)
     ds, _ = readable(backup, "D", loader)
+    if gs and not ds and fresh_d:
+        ge, gp = max(gs, key=lambda x: x[0])
+        if ge >= total:
+            print(f"\n[멈춤] 이미 {ge}회까지 학습했어요. total_epoch를 {ge}보다 크게 바꿔 주세요.")
+            return 2
+        for p in list(logs.glob("G_*.pth")) + list(logs.glob("D_*.pth")):
+            p.unlink()
+        shutil.copy2(gp, logs / "G_2333333.pth")
+        w = newest_weight(backup, model)
+        if w and not (logs / w[1].name).exists():
+            shutil.copy2(w[1], logs / w[1].name)
+        (logs / ".resume_epoch").write_text(str(ge))
+        (logs / ".fresh_d").write_text("1")
+        print(f"\n✓ G {gp.name} ({ge}회)로 이어서 학습합니다. D는 기본 모델에서 새로 시작해요 (목소리 학습은 G에 들어 있어요).")
+        return 0
     if not gs or not ds:
         bad = "G" if not gs else "D"
         print(f"\n[멈춤] {bad} 파일을 하나도 열 수 없어요. 이대로 학습하면 학습 도구가 몰래 1회부터 다시 시작합니다.")
         print("드라이브 voice-tts/train_backup 의 파일은 그대로 두었어요. 이 화면을 캡처해서 보내 주세요.")
+        if bad == "D":
+            print("G는 열려요. 위의 d_fresh_if_broken 를 켜고 다시 실행하면 G 회차부터 이어서 학습할 수 있어요 (D만 새로 시작).")
         return 2
     (ge, gp), (de, dp) = pick(gs, ds)
     if ge != de:
