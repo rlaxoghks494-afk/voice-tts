@@ -2,7 +2,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 'react-native-audio-api';
 
-import { resample, SR_16K, InputLevel, NoiseGate } from './dsp';
+import { resample, SR_16K, InputLevel } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
 import { Brightness, DEFAULT_TONE, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
 import { SpeakerPlayback, SpeakerTurn } from './speaker';
@@ -51,7 +51,6 @@ export function useRealtime() {
     const deEss = new DeEsser(engine.sr);
     const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
     const pitchState = new PitchTracker();
-    pitchState.seed(profile);
     setError(null);
     setStatus('starting');
     const { AudioContext, AudioManager, AudioRecorder } = require('react-native-audio-api') as typeof import('react-native-audio-api');
@@ -112,7 +111,6 @@ export function useRealtime() {
 
     let busy = Promise.resolve();
     const level = new InputLevel();
-    const gate = new NoiseGate();
     const session = { stopped: false, playback };
     // 블루투스 이어폰 마이크는 전화 음질(SCO, 8~16kHz + 잡음 제거)이라 발음이 뭉개질 수 있어
     // 기본은 폰 내장 마이크로 받습니다. 이어폰마다 달라서 옵션으로 블루투스 마이크를 쓸 수 있어요.
@@ -148,7 +146,7 @@ export function useRealtime() {
             mode = speaker;
             proc = processor(mode);
           }
-          const out = await proc.feed(level.process(gate.process(packet.audio)));
+          const out = await proc.feed(level.process(packet.audio));
           if (session.stopped) return;
           if (out.length) setLagMs(Date.now() - t0);
           pending.push(...out);

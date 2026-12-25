@@ -78,9 +78,7 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
 
   fun capture(samples: (ByteArray) -> Unit, error: () -> Unit) {
     val cellular = phone
-    // 인터넷 통화를 스피커로 하면 상대 목소리가 폰 마이크로 다시 들어가 내 목소리로 바뀌어 돌아갑니다(메아리).
-    // 그때만 메아리 제거가 붙는 통화용 마이크로 받고, 안 열리면 예전 방식(일반 마이크)으로 돌아갑니다.
-    val speaker = cellular == null && audio.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+    // (스피커 때 메아리 제거 마이크로 받던 것은 목소리가 이상해져서 뺐습니다. 예전처럼 일반 마이크)
     fun open(kind: Int): AudioRecord {
       val source = AudioRecord.Builder().setAudioSource(kind)
         .setAudioFormat(AudioFormat.Builder().setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_IN_MONO)
@@ -89,8 +87,6 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
         .apply { if (cellular == null) setPrivacySensitive(false) }.build()
       try {
         check(source.setPreferredDevice(checkNotNull(inputDevice())))
-        if (speaker && android.media.audiofx.AcousticEchoCanceler.isAvailable())
-          runCatching { android.media.audiofx.AcousticEchoCanceler.create(source.audioSessionId)?.enabled = true }
         source.startRecording()
         check(source.recordingState == AudioRecord.RECORDSTATE_RECORDING)
         return source
@@ -98,7 +94,6 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
     }
     val source = when {
       cellular != null -> open(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
-      speaker -> runCatching { open(MediaRecorder.AudioSource.VOICE_COMMUNICATION) }.getOrElse { open(MediaRecorder.AudioSource.MIC) }
       else -> open(MediaRecorder.AudioSource.MIC)
     }
     mic = source
