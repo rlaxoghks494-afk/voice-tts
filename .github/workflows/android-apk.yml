@@ -45,15 +45,21 @@ jobs:
       - name: Get FCPE pitch model
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh release download fcpe-model -p fcpe.onnx -D assets --clobber && ls -la assets/fcpe.onnx
-      # APK마다 버전을 올립니다: 1.0.<빌드 번호>, 앱 화면에도 버전·날짜·커밋을 표시
+      # APK마다 버전을 하나씩 올립니다: 1.0.1 → 1.0.2 → ... (예전 APK 모음에 있는 개수 + 1)
+      # 설정 > 앱 정보의 버전과 앱 화면의 버전이 똑같습니다.
       - name: Set version
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          echo "APP_VERSION=1.0.${GITHUB_RUN_NUMBER}" >> $GITHUB_ENV
-          echo "EXPO_PUBLIC_BUILD=1.0.${GITHUB_RUN_NUMBER} · $(TZ=Asia/Seoul date '+%m-%d %H:%M') · ${GITHUB_SHA::7}" >> $GITHUB_ENV
+          N=$(gh release view apk-archive --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name | select(test("^voice-tts-1\\.0\\.[0-9]+\\.apk$"))] | length' 2>/dev/null || echo 0)
+          N=$((N + 1))
+          echo "VERSION_CODE=${N}" >> $GITHUB_ENV
+          echo "APP_VERSION=1.0.${N}" >> $GITHUB_ENV
+          echo "EXPO_PUBLIC_BUILD=1.0.${N}" >> $GITHUB_ENV
+          echo "BUILD_NOTE=1.0.${N} · $(TZ=Asia/Seoul date '+%m-%d %H:%M') · ${GITHUB_SHA::7}" >> $GITHUB_ENV
       - run: npx expo prebuild --platform android --no-install
       - name: Apply version to Android build
         run: |
-          sed -i -E "s/versionCode [0-9]+/versionCode ${GITHUB_RUN_NUMBER}/; s/versionName \"[^\"]*\"/versionName \"${APP_VERSION}\"/" android/app/build.gradle
+          sed -i -E "s/versionCode [0-9]+/versionCode ${VERSION_CODE}/; s/versionName \"[^\"]*\"/versionName \"${APP_VERSION}\"/" android/app/build.gradle
           grep -E "versionCode|versionName" android/app/build.gradle
       # 폴드8 (arm64) 전용으로 빌드해 시간과 용량을 줄입니다. 서명은 Expo 기본 디버그 키 (개인 설치용)
       - run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
@@ -68,7 +74,7 @@ jobs:
             gh release create latest-apk --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
               --title "최신 APK" --notes "폰에서 voice-tts.apk 를 눌러 받아 설치하세요."
           gh release upload latest-apk voice-tts.apk --clobber --repo "$GITHUB_REPOSITORY"
-          gh release edit latest-apk --repo "$GITHUB_REPOSITORY" --notes "폰에서 voice-tts.apk 를 눌러 받아 설치하세요. 버전: ${EXPO_PUBLIC_BUILD}"
+          gh release edit latest-apk --repo "$GITHUB_REPOSITORY" --notes "폰에서 voice-tts.apk 를 눌러 받아 설치하세요. 버전: ${BUILD_NOTE}"
           # 예전 APK도 버전별로 남깁니다 (apk-archive 릴리스)
           cp app-release.apk "voice-tts-${APP_VERSION}.apk"
           gh release view apk-archive --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
