@@ -311,14 +311,16 @@ class VoiceWorker(private val app: Context) : Binder() {
       } else lastUsers = null
       // 통화 중 마이크를 쓰는 통화 앱 후보가 바뀌면 팝업의 '앱 바꾸기' 목록을 새로 보냄
       if (changedChoices && gate.target != null && gate.target != PHONE) status(if (gate.converting) "변환 목소리" else "내 목소리")
-      // 인터넷 통화 중 변환이 멈추면(변환 지연·응답 없음·마이크 오류 등) 1.5초 뒤 자동으로 다시 연결합니다.
+      // 통화 중 변환이 멈추면(변환 지연·응답 없음·마이크 오류 등) 1.5초 뒤 자동으로 다시 연결합니다.
+      // 인터넷 통화와 기본 전화 모두. 내 목소리 → 변환 목소리를 다시 누른 것과 같은 순서라,
+      // 기본 전화는 송신 경로 확인·보호 장치를 처음부터 다시 거칩니다.
       // 연달아 5번까지만 (계속 실패하면 멈춘 채로 두고 알림에 이유를 보여 줌)
-      if (failed && gate.converting && pkg != null && pkg != PHONE && pkg == gate.target &&
+      if (failed && gate.converting && pkg != null && pkg == gate.target &&
         now - failedAt > 1500 && retries < 5) {
         retries++
         gate.select(gate.epoch,false)
         select(gate.epoch,true) // 새 연결(새 번호)이라 앱 쪽 변환도 처음부터 다시 받음
-        if (route != null) status("변환이 끊겨 다시 연결하는 중 ($retries/5)")
+        if (route != null || probe != null) status("변환이 끊겨 다시 연결하는 중 ($retries/5) · 잠깐 원음 주의")
       }
       probe?.let { inspect(it) }
       val link = route
