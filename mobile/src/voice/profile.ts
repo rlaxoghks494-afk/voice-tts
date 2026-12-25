@@ -27,11 +27,13 @@ export async function measureProfile(engine: Pick<PitchReader, 'pitch'>, wav16k:
   };
 }
 
-/** 긴 녹음에서 앞쪽 무음을 건너뛰고, 한 번에 최대 20초만 음높이 분석기로 보냅니다. */
+/** 긴 녹음 파일 전체(최대 5분)를 20초씩 나눠 재고, 말소리가 있는 구간을 모두 고르게 평균합니다.
+ *  예전엔 첫 구간 하나만 봐서, 녹음하기로 여러 번 쌓은 것보다 덜 자연스러웠습니다. */
 export async function profileFromFile(reader: Pick<PitchReader, 'pitch'>, samples: Float32Array): Promise<VoiceProfile | null> {
   const windowSize = 20 * SR_16K;
+  const found: VoiceProfile[] = [];
   // 경계에서 짧은 발화가 잘리지 않도록 1초씩 겹쳐 봅니다.
-  for (let start = 0; start < samples.length; start += windowSize - SR_16K) {
+  for (let start = 0; start < samples.length && found.length < 15; start += windowSize - SR_16K) {
     const part = samples.subarray(start, start + windowSize);
     if (part.length < SR_16K / 2) break;
     let peak = 0;
@@ -43,9 +45,16 @@ export async function profileFromFile(reader: Pick<PitchReader, 'pitch'>, sample
       // 등록은 선택한 파일만 기준으로 합니다. 기존 프로필과 자동으로 섞지 않습니다.
       const p = await measureProfile(reader, part, null);
       if (p && Number.isFinite(p.pitchHz) && Number.isFinite(p.sd) &&
-          p.bands.every(Number.isFinite) && p.bands.some((v) => v > 0)) return p;
+          p.bands.every(Number.isFinite) && p.bands.some((v) => v > 0)) found.push(p);
     }
     if (start + windowSize >= samples.length) break;
   }
-  return null;
+  if (!found.length) return null;
+  if (found.length === 1) return found[0];
+  const k = found.length;
+  const mu = found.reduce((a, p) => a + p.mu, 0) / k;
+  return {
+    mu, sd: found.reduce((a, p) => a + p.sd, 0) / k, pitchHz: Math.round(Math.pow(2, mu)),
+    bands: found[0].bands.map((_, i) => Math.pow(10, found.reduce((a, p) => a + Math.log10(p.bands[i] + 1e-12), 0) / k)),
+  };
 }
