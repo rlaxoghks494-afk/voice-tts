@@ -110,7 +110,7 @@ print("✓ 설치 완료")
 # @title 3. 내 목소리 학습 (30분~1시간 30분)
 # @markdown 녹음이 5분 이상이면 300, 2분 정도면 500을 권장합니다.
 # @markdown 학습 상태는 25 에포크마다 드라이브 `voice-tts/train_backup`에 저장돼요. Colab을 닫았다가 다시 와도 위에서부터 차례로 3번까지 실행하면 이어서 학습합니다. 학습 전에 G·D 파일을 직접 열어 보고, 못 열면 처음부터 학습하지 않고 멈춰요.
-model_name = "my_voice"  # @param {type:"string"}
+model_name = "my_voice2"  # @param {type:"string"}
 total_epoch = 300  # @param {type:"integer"}
 # @markdown D 파일만 깨져서 멈췄을 때만 켜세요: G 회차부터 이어 가고 D는 기본 모델에서 새로 시작합니다.
 d_fresh_if_broken = False  # @param {type:"boolean"}
