@@ -89,7 +89,7 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
   };
   return (
     <Card title="통화 목소리" hint="기본 전화와, 통화 중 마이크를 쓰는 앱(카톡·디스코드·Session 등)을 자동으로 찾아요. 삼성 음성 녹음도 같이 변환돼요. 처음엔 내 목소리로 시작하고, 팝업에서 변환 목소리를 고르세요.">
-      <Text style={styles.hint}>무선 디버깅으로 시작한 Shizuku가 필요해요. 기본 전화는 수화기로 통화할 때 바뀌어요. 통화 통역과 음소거는 꺼 주세요.</Text>
+      <Text style={styles.hint}>무선 디버깅으로 시작한 Shizuku가 필요해요. 기본 전화는 수화기나 블루투스 이어폰으로 통화할 때 바뀌어요(스피커폰 제외). 통화 통역과 음소거는 꺼 주세요.</Text>
       <Text style={[styles.hint, { color: colors.danger }]}>바꾸는 순간 잠깐 원음이 들리거나 끊길 수 있어요. 소리가 돌아오지 않으면 통화를 끝내고 폰을 다시 시작하세요.</Text>
       <Button title={monitor ? '이어폰으로 내 변환 목소리 듣기: 켜짐' : '이어폰으로 내 변환 목소리 듣기: 꺼짐'}
         kind={monitor ? undefined : 'secondary'}

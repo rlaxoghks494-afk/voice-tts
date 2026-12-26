@@ -286,7 +286,7 @@ class VoiceWorker(private val app: Context) : Binder() {
         status(when {
           !restored -> "송신 설정 복구 미확인 · 전화 음성을 확인하세요"
           pkg != PHONE -> "내 목소리"
-          supportsPhoneVoice() -> "내 목소리 · 수화기로 통화하세요"
+          supportsPhoneVoice() -> "내 목소리 · 수화기나 블루투스 이어폰으로 통화하세요"
           else -> "내 목소리 · 수화기에서 경로 검사만 가능"
         })
         // 같은 앱이 마이크를 새로 열었을 뿐이면(같은 통화) 변환 목소리를 다시 연결합니다

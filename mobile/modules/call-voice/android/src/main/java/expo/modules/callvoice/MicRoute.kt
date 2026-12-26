@@ -70,7 +70,8 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
   /** 기본은 폰 내장 마이크. 옵션을 켜면 인터넷 통화에서 블루투스 이어폰 마이크를 씁니다 (이어폰마다 음질이 달라서 옵션) */
   private fun inputDevice(): AudioDeviceInfo? {
     val inputs = audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
-    val bt = if (btMic && phone == null) inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET } else null
+    val callOnBt = audio.communicationDevice?.type.let { it == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it == AudioDeviceInfo.TYPE_BLE_HEADSET }
+    val bt = if (btMic && (phone == null || callOnBt)) inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET } else null
     val device = bt ?: inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
     micType = device?.type ?: AudioDeviceInfo.TYPE_BUILTIN_MIC
     return device

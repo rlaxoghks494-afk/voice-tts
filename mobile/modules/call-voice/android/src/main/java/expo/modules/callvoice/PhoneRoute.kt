@@ -7,6 +7,10 @@ import android.os.SystemClock
 import android.os.IBinder
 import java.io.Closeable
 
+/** 기본 전화에서 변환을 허용하는 통화 장치: 수화기, 블루투스 이어폰 (스피커폰은 메아리 때문에 제외) */
+internal fun phoneVoiceDevice(type: Int?) = type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE ||
+  type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLE_HEADSET
+
 internal fun phoneStatus(context: Context) = PhoneCallStatus(context.opPackageName) {
     val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
       .invoke(null, Context.TELECOM_SERVICE) as? IBinder
@@ -33,8 +37,8 @@ internal class PhoneRoute(context: Context, private val audio: AudioManager) : C
   private fun checkCall() {
     calls.check(phoneQuery("통화 모드") { audio.mode } == AudioManager.MODE_IN_CALL)
     val ear = audio.communicationDevice
-    requirePhone(ear != null && ear.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE &&
-        (earId == -1 || ear.id == earId), "스피커폰·블루투스를 끄고 수화기를 사용하세요")
+    requirePhone(ear != null && phoneVoiceDevice(ear.type) &&
+        (earId == -1 || ear.id == earId), "스피커폰을 끄고 수화기나 블루투스 이어폰을 사용하세요")
     earId = checkNotNull(ear).id
   }
 

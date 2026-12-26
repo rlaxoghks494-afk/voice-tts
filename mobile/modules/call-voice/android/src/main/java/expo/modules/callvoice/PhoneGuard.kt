@@ -58,8 +58,8 @@ class PhoneGuard(private val app: Context) : Binder() {
       requirePhone(read.invoke(null, key) == value.toString(), "송신 설정 응답 확인 실패")
     })
     phoneStatus(context).check(audio.mode == AudioManager.MODE_IN_CALL)
-    requirePhone(!audio.isMicrophoneMute && audio.communicationDevice?.type ==
-      android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, "음소거 해제 후 수화기를 사용하세요")
+    requirePhone(!audio.isMicrophoneMute && phoneVoiceDevice(audio.communicationDevice?.type),
+      "음소거를 풀고 수화기나 블루투스 이어폰을 사용하세요")
     requirePhone(read.invoke(null, key) == "0", "삼성 송신 상태 확인 불가")
     client.linkToDeath(death, 0)
     owner = client
