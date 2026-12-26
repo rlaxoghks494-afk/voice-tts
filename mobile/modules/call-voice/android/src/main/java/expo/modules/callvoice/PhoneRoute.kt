@@ -7,9 +7,11 @@ import android.os.SystemClock
 import android.os.IBinder
 import java.io.Closeable
 
-/** 기본 전화에서 변환을 허용하는 통화 장치: 수화기, 블루투스 이어폰 (스피커폰은 메아리 때문에 제외) */
+/** 기본 전화에서 변환을 허용하는 통화 장치: 수화기, 블루투스 이어폰, 스피커폰.
+ *  스피커폰은 상대 목소리가 마이크로 다시 들어올 수 있어, 메아리 제거가 되는 통화용 마이크(VOICE_COMMUNICATION)로 받습니다. */
 internal fun phoneVoiceDevice(type: Int?) = type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE ||
-  type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLE_HEADSET
+  type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+  type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
 
 internal fun phoneStatus(context: Context) = PhoneCallStatus(context.opPackageName) {
     val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
@@ -38,7 +40,7 @@ internal class PhoneRoute(context: Context, private val audio: AudioManager) : C
     calls.check(phoneQuery("통화 모드") { audio.mode } == AudioManager.MODE_IN_CALL)
     val ear = audio.communicationDevice
     requirePhone(ear != null && phoneVoiceDevice(ear.type) &&
-        (earId == -1 || ear.id == earId), "스피커폰을 끄고 수화기나 블루투스 이어폰을 사용하세요")
+        (earId == -1 || ear.id == earId), "통화 장치가 바뀌었어요 (수화기·스피커·블루투스)")
     earId = checkNotNull(ear).id
   }
 

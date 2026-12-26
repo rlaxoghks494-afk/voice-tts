@@ -59,7 +59,7 @@ class PhoneGuard(private val app: Context) : Binder() {
     })
     phoneStatus(context).check(audio.mode == AudioManager.MODE_IN_CALL)
     requirePhone(!audio.isMicrophoneMute && phoneVoiceDevice(audio.communicationDevice?.type),
-      "음소거를 풀고 수화기나 블루투스 이어폰을 사용하세요")
+      "음소거를 풀어 주세요")
     requirePhone(read.invoke(null, key) == "0", "삼성 송신 상태 확인 불가")
     client.linkToDeath(death, 0)
     owner = client
