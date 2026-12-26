@@ -78,6 +78,8 @@ export default function App() {
       // 가상 폰 테스트는 빠른 계산 쪽을 확인합니다 (안 되면 자동으로 기본 계산)
       setFastCompute(SELFTEST || (loadPrefs().fastCompute ?? false));
       setPitchModel(SELFTEST || loadPrefs().pitchModel === 'fcpe' ? 'fcpe' : 'swift');
+      // 다시 열 때는 예전 모델을 먼저 닫아 메모리가 두 배로 쌓이지 않게 합니다
+      setEngine((old) => { old?.close(); return null; });
       const e = await loadEngine();
       setEngine(e);
       setModelState('ready');
@@ -175,7 +177,7 @@ export default function App() {
               }
               setModelState(hasModel() ? 'loaded-not-open' : 'none');
               if (missing.length) { Alert.alert('파일이 빠졌어요', `다음 파일도 함께 골라 주세요:\n${missing.join('\n')}`); return; }
-              setEngine(null);
+              setEngine((old) => { old?.close(); return null; });
               setModelState('loaded-not-open');
             }} />
           {(modelState === 'loaded-not-open' || modelState === 'error') && hasModel() && (

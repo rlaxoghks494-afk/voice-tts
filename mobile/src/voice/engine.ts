@@ -8,7 +8,12 @@ export type VoiceMeta = { name: string; sr: number; version?: string; embedder?:
 type TensorLike = { data: unknown; dims: readonly number[] };
 export interface SessionLike {
   run(feeds: Record<string, any>): Promise<Record<string, TensorLike>>;
+  close?(): void;
 }
+
+/** 긴 소리는 이 길이(20초)씩 나눠서 음높이를 읽습니다. 한 번에 몇 분짜리를 넣으면
+ *  계산 메모리가 크게 늘고, 그 메모리를 앱이 계속 쥐고 있어 통화 중에 '메모리 부족'으로 꺼졌습니다. */
+export const PITCH_PIECE = 20 * 16000;
 export type TensorCtor = new (type: any, data: any, dims: readonly number[]) => any;
 
 export const DEFAULT_INDEX_RATE = 0.8; // 높을수록 누가 말해도 내 목소리 색에 가깝게
@@ -118,17 +123,39 @@ export function stylePitch(f0: Float32Array, opts: ConvertOptions) {
 /** 녹음 파일을 등록할 때는 음성 변환 모델 없이 음높이만 분석할 수 있습니다. */
 export class PitchReader {
   /** f0Hop: 음높이 모델의 프레임 간격 (SWIFT 256, FCPE 160) */
-  constructor(protected Tensor: TensorCtor, private f0: SessionLike, readonly f0Hop = SWIFT_HOP) {}
+  constructor(protected Tensor: TensorCtor, protected f0: SessionLike, readonly f0Hop = SWIFT_HOP) {}
 
-  async pitch(wav16k: Float32Array, nFrames: number, semitones = 0): Promise<Float32Array> {
+  private async readRaw(wav: Float32Array) {
     const T = this.Tensor;
     const res = await this.f0.run({
-      audio: new T('float32', wav16k, [1, wav16k.length]),
+      audio: new T('float32', wav, [1, wav.length]),
       fmin: new T('float32', new Float32Array([F0_MIN]), []),
       fmax: new T('float32', new Float32Array([F0_MAX]), []),
     });
-    const pitch = res.pitch.data as Float32Array;
-    const conf = Float32Array.from(res.confidence.data as Float32Array);
+    return { pitch: res.pitch.data as Float32Array, conf: res.confidence.data as Float32Array };
+  }
+
+  async pitch(wav16k: Float32Array, nFrames: number, semitones = 0): Promise<Float32Array> {
+    let pitch: Float32Array, conf: Float32Array;
+    if (wav16k.length <= PITCH_PIECE) {
+      // 실시간·통화 조각은 예전과 똑같이 한 번에 (목소리 그대로)
+      const r = await this.readRaw(wav16k);
+      pitch = r.pitch; conf = Float32Array.from(r.conf);
+    } else {
+      // 조각마다 정확히 (조각 길이 ÷ 간격) 프레임씩 이어 붙여 시간이 어긋나지 않게 합니다
+      const per = PITCH_PIECE / this.f0Hop;
+      const ps: Float32Array[] = [], cs: Float32Array[] = [];
+      for (let s = 0; s < wav16k.length; s += PITCH_PIECE) {
+        const last = s + PITCH_PIECE >= wav16k.length;
+        const r = await this.readRaw(wav16k.subarray(s, s + PITCH_PIECE));
+        const n = last ? r.pitch.length : Math.min(per, r.pitch.length);
+        ps.push(r.pitch.slice(0, n)); cs.push(r.conf.slice(0, n));
+      }
+      const total = ps.reduce((a, p) => a + p.length, 0);
+      pitch = new Float32Array(total); conf = new Float32Array(total);
+      let o = 0;
+      for (let i = 0; i < ps.length; i++) { pitch.set(ps[i], o); conf.set(cs[i], o); o += ps[i].length; }
+    }
     // 거의 무음인 프레임은 무성음 처리
     for (let i = 0; i < conf.length; i++) {
       let peak = 0;
@@ -165,6 +192,11 @@ export class VoiceEngine extends PitchReader {
   }
 
   get sr() { return this.meta.sr; }
+
+  /** 모델을 바꾸거나 다시 열 때 예전 모델의 메모리를 돌려줍니다 */
+  close() {
+    for (const s of [this.vec, this.f0, this.voice, this.index]) { try { s?.close?.(); } catch { /* 이미 닫힘 */ } }
+  }
 
   get hasIndex() { return !!this.index; }
 

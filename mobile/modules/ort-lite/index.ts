@@ -68,5 +68,9 @@ export class Session {
     return out;
   }
 
-  close() { getNative().close(this.id); }
+  /** 계산 중인 것이 끝난 뒤에 닫습니다 (계산 도중 닫으면 앱이 꺼질 수 있어요) */
+  close() {
+    const id = this.id;
+    this.queue = this.queue.then(() => getNative().close(id)).catch(() => {});
+  }
 }

@@ -226,3 +226,28 @@ test('FCPE 음높이(10ms 간격)로도 변환: 길이와 음높이 전달', { s
   assert.equal(y.length, 40000);
   assert.ok(Math.abs(y[20000] - 0.22) < 0.01, `got ${y[20000]}`);
 });
+
+test('긴 소리는 20초씩 나눠 음높이를 읽고, 시간 순서가 그대로 이어짐', async () => {
+  const { PitchReader, PITCH_PIECE } = await import('../src/voice/engine');
+  const sizes: number[] = [];
+  const fake = {
+    async run(feeds: Record<string, any>) {
+      const len = feeds.audio.dims[1] as number;
+      sizes.push(len);
+      const n = Math.floor(len / 160) + 1;
+      // 1초마다 음높이가 바뀌는 가짜 결과 (시간이 어긋나면 값이 틀어짐)
+      const start = sizes.slice(0, -1).reduce((a, b) => a + b, 0);
+      const p = Float32Array.from({ length: n }, (_, i) => 150 + Math.floor((start + i * 160) / 16000) * 5);
+      return { pitch: { data: p, dims: [1, n] }, confidence: { data: new Float32Array(n).fill(0.9), dims: [1, n] } };
+    },
+  };
+  class T { constructor(public type: string, public data: any, public dims: number[]) {} }
+  const reader = new PitchReader(T as any, fake, 160);
+  const x = new Float32Array(50 * 16000).fill(0.1);
+  const f0 = await reader.pitch(x, 5000);
+  assert.ok(Math.max(...sizes) <= PITCH_PIECE, '한 번에 20초 이하');
+  assert.equal(sizes.length, 3);
+  assert.ok(Math.abs(f0[50] - 150) < 1, `${f0[50]}`);   // 0.5초
+  assert.ok(Math.abs(f0[2500] - 275) < 1, `${f0[2500]}`); // 25초 (두 번째 조각)
+  assert.ok(Math.abs(f0[4500] - 375) < 1, `${f0[4500]}`); // 45초 (세 번째 조각)
+});
