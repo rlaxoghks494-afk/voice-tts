@@ -67,7 +67,13 @@ export async function runSelftest(engine: VoiceEngine) {
     // 테스트용 목소리 모델은 음높이/1000을 소리로 내보냅니다: 200Hz면 약 0.2
     console.log(`SELFTEST convert ${r.samples} samples in ${Date.now() - t0} ms, rms ${r.rms.toFixed(3)}`);
     if (Math.abs(r.rms - 0.2) > 0.05) fail(`convert output wrong: rms ${r.rms}`);
-    const back = await load16k(r.uri);
+    // 가상 폰에서 방금 쓴 파일을 바로 읽으면 가끔 '읽을 수 없는 형식'이 나와서 (파일 쓰기가 늦게 끝남) 몇 번 다시 읽습니다
+    let back: Float32Array | null = null;
+    for (let i = 0; i < 4 && !back; i++) {
+      try { back = await load16k(r.uri); }
+      catch (e) { if (i === 3) throw e; console.log(`SELFTEST reload retry ${i + 1}`); await new Promise((ok) => setTimeout(ok, 500)); }
+    }
+    if (!back) throw new Error('saved result could not be read');
     console.log(`SELFTEST saved file reloads: ${back.length} samples, rms ${rms(back).toFixed(3)}`);
     if (rms(back) < 0.05) fail('saved result is silent');
 
