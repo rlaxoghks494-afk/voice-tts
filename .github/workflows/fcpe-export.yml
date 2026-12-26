@@ -1,0 +1,28 @@
+# FCPE 음높이 모델(torchfcpe, MIT)을 폰용 fcpe.onnx로 만들고, 원본과 같은지 확인한 뒤
+# 'fcpe-model' 릴리스에 올립니다. 앱 빌드(가상 폰 테스트·APK)는 여기서 받아 앱 안에 넣습니다.
+name: Export FCPE pitch model
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["colab/export_fcpe.py", ".github/workflows/fcpe-export.yml"]
+  workflow_dispatch:
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: |
+          pip install -q --index-url https://download.pytorch.org/whl/cpu torch torchaudio
+          pip install -q torchfcpe onnx onnxruntime onnxscript librosa
+      - run: python colab/export_fcpe.py --out fcpe.onnx --check
+      - name: Publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view fcpe-model >/dev/null 2>&1 || gh release create fcpe-model --title "FCPE pitch model" --notes "torchfcpe (MIT) bundled model, exported for the phone app" --prerelease
+          gh release upload fcpe-model fcpe.onnx --clobber

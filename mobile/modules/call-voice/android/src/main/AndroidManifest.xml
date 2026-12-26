@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.MAIN"/>
+      <category android:name="android.intent.category.LAUNCHER"/>
+    </intent>
+  </queries>
+  <application>
+    <provider android:name="rikka.shizuku.ShizukuProvider"
+              android:authorities="${applicationId}.shizuku" android:enabled="true"
+              android:exported="true" android:multiprocess="false"
+              android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
+    <!-- 최근 앱 화면에서 밀어 닫아도 통화 변환이 꺼지지 않게 stopWithTask=false -->
+    <service android:name=".CallWatch" android:exported="false" android:stopWithTask="false"
+             android:foregroundServiceType="microphone"/>
+  </application>
+</manifest>

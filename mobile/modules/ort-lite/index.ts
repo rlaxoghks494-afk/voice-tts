@@ -1,0 +1,76 @@
+// 직접 만든 ONNX 실행 모듈 (onnxruntime-android 자바 API 사용).
+// VoiceEngine이 쓰는 모양(SessionLike, Tensor)에 맞춰 감쌉니다.
+import { requireNativeModule } from 'expo-modules-core';
+
+import { toFloat32 } from './convert';
+export { toFloat32 };
+
+type Native = {
+  open(path: string, threads: number, fast: boolean): Promise<number>;
+  lastFast(): boolean;
+  inputNames(id: number): string[];
+  setInput(id: number, name: string, type: string, dims: number[], data: Float32Array | BigInt64Array): void;
+  run(id: number): Promise<string[]>;
+  outputDims(id: number): number[];
+  outputDims(id: number, name: string): number[];
+  outputData(id: number, name: string): Uint8Array;
+  outputType(id: number, name: string): string;
+  close(id: number): void;
+  fileSize(path: string): number;
+  copyFile(from: string, to: string): Promise<number>;
+};
+
+let native: Native | null = null;
+let fast = false;
+/** 빠른 계산(XNNPACK) 켜기/끄기. 다음에 여는 모델부터 적용됩니다. 안 되는 기기면 자동으로 기본 계산 */
+export function setFastCompute(on: boolean) { fast = on; }
+/** 마지막으로 연 파일이 빠른 계산으로 열렸는지 */
+export function lastFast(): boolean { try { return getNative().lastFast(); } catch { return false; } }
+const getNative = () => (native ??= requireNativeModule<Native>('OrtLite'));
+
+/** 파일을 끝까지 복사하고 바이트 수를 돌려줍니다 (content:// 도 됩니다). */
+export function copyFile(from: string, to: string): Promise<number> {
+  return getNative().copyFile(from, to);
+}
+
+/** 파일 크기(바이트). 확인용 */
+export function fileSize(path: string): number {
+  return getNative().fileSize(path);
+}
+
+export class Tensor {
+  constructor(readonly type: 'float32' | 'int64', readonly data: Float32Array | BigInt64Array, readonly dims: readonly number[]) {}
+}
+
+export class Session {
+  private queue: Promise<unknown> = Promise.resolve();
+  private constructor(private id: number) {}
+
+  static async create(path: string, threads = 4): Promise<Session> {
+    return new Session(await getNative().open(path, threads, fast));
+  }
+
+  /** 한 세션은 한 번에 하나씩만 계산합니다 (입력/출력 버퍼를 같이 쓰므로). */
+  run(feeds: Record<string, Tensor>): Promise<Record<string, { data: Float32Array; dims: number[] }>> {
+    const job = this.queue.then(() => this.runNow(feeds));
+    this.queue = job.catch(() => {});
+    return job;
+  }
+
+  private async runNow(feeds: Record<string, Tensor>) {
+    const n = getNative();
+    for (const [name, t] of Object.entries(feeds)) n.setInput(this.id, name, t.type, [...t.dims], t.data);
+    const names = await n.run(this.id);
+    const out: Record<string, { data: Float32Array; dims: number[] }> = {};
+    for (const name of names) {
+      out[name] = { data: toFloat32(n.outputData(this.id, name), n.outputType(this.id, name)), dims: n.outputDims(this.id, name) };
+    }
+    return out;
+  }
+
+  /** 계산 중인 것이 끝난 뒤에 닫습니다 (계산 도중 닫으면 앱이 꺼질 수 있어요) */
+  close() {
+    const id = this.id;
+    this.queue = this.queue.then(() => getNative().close(id)).catch(() => {});
+  }
+}

@@ -1,0 +1,253 @@
+// 가짜 ONNX 모델(test/make_fake_models.py)로 엔진 배선을 onnxruntime-node에서 검사
+import { mapPitch } from '../src/voice/timbre';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as path from 'node:path';
+import { InferenceSession, Tensor } from 'onnxruntime-node';
+
+import { VoiceEngine, PitchTracker } from '../src/voice/engine';
+import { StreamProcessor } from '../src/voice/stream';
+
+const dir = path.join(__dirname, 'fixtures');
+const tone = (n: number) => Float32Array.from({ length: n }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 220 * i) / 16000));
+
+async function engine() {
+  const open = (f: string) => InferenceSession.create(path.join(dir, f));
+  return new VoiceEngine(Tensor as any, await open('contentvec.onnx'), await open('swift.onnx'), await open('voice.onnx'), { name: 't', sr: 40000 });
+}
+
+test('1초 입력 → 40kHz 1초 출력, 음높이 전달', async () => {
+  const e = await engine();
+  const y = await e.convert(tone(16000));
+  assert.equal(y.length, 40000); // 50프레임 x2 = 100프레임 x 400
+  // 가짜 voice 모델은 nsff0/1000 을 그대로 내보냄 → 200Hz = 0.2 (앞뒤 끝 프레임 제외)
+  assert.ok(Math.abs(y[20000] - 0.2) < 1e-3, `got ${y[20000]}`);
+});
+
+test('반음 +12 = 음높이 2배', async () => {
+  const e = await engine();
+  const y = await e.convert(tone(16000), { semitones: 12 });
+  assert.ok(Math.abs(y[20000] - 0.4) < 1e-3);
+});
+
+test('tailFrames만큼만 생성', async () => {
+  const e = await engine();
+  const y = await e.convert(tone(16000), { tailFrames: 44 });
+  assert.equal(y.length, 44 * 400);
+});
+
+test('실시간 처리기와 함께: 길이 보존', async () => {
+  const e = await engine();
+  const proc = new StreamProcessor((w, t) => e.convert(w, { tailFrames: t }), e.outHop, { blockFrames: 40, contextFrames: 100 });
+  const x = tone(16000 * 3);
+  const out: Float32Array[] = [];
+  for (let i = 0; i < x.length; i += 1600) out.push(...(await proc.feed(x.subarray(i, i + 1600))));
+  out.push(...(await proc.flush()));
+  const n = out.reduce((s, b) => s + b.length, 0);
+  assert.equal(n, 3 * 40000);
+});
+
+test('index.onnx가 있으면 섞어서 변환합니다 (길이는 같음)', async () => {
+  const open = (f: string) => InferenceSession.create(path.join(dir, f));
+  const base = await engine();
+  const withIdx = new VoiceEngine(Tensor as any, await open('contentvec.onnx'), await open('swift.onnx'), await open('voice.onnx'), { name: 't', sr: 40000 }, await open('index.onnx'));
+  assert.ok(withIdx.hasIndex && !base.hasIndex);
+  const x = tone(16000);
+  const a = await base.convert(x);
+  const b = await withIdx.convert(x, { indexRate: 0.75 });
+  assert.equal(a.length, b.length);
+});
+
+test('실시간 음높이 이어 주기: 한 옥타브 떨어진 조각을 되돌립니다', async () => {
+  const { PitchTracker } = await import('../src/voice/engine');
+  const pt = new PitchTracker();
+  pt.fix(new Float32Array(20).fill(200));
+  const low = new Float32Array(20).fill(100);
+  pt.fix(low);
+  assert.ok(Math.abs(low[0] - 200) < 1e-3);
+  const ok = new Float32Array(20).fill(210);
+  pt.fix(ok);
+  assert.ok(Math.abs(ok[0] - 210) < 1e-3);
+});
+
+test('TTS 높이 맞추기: 312Hz TTS → 245Hz 내 목소리면 −4반음', async () => {
+  const { pitchMatchSemitones } = await import('../src/voice/pitchmatch');
+  assert.equal(pitchMatchSemitones(312, 245), -4);
+  assert.equal(pitchMatchSemitones(0, 245), 0);
+  assert.equal(pitchMatchSemitones(100, 1000), 12);
+});
+
+test('높이·억양 폭 맞추기: 120Hz 남자 목소리를 245Hz로', async () => {
+  const { mapPitch, pitchStats } = await import('../src/voice/timbre');
+  const f = Float32Array.from({ length: 50 }, (_, i) => 120 * Math.pow(2, 0.1 * Math.sin(i / 3)));
+  const to = { mu: Math.log2(245), sd: 0.1 };
+  mapPitch(f, pitchStats(f), to);
+  const st = pitchStats(f);
+  assert.ok(Math.abs(Math.pow(2, st.mu) - 245) < 2);
+  assert.ok(Math.abs(st.sd - 0.1) < 0.01);
+});
+
+test('음색 맞추기: 고음이 약한 소리를 고음이 강한 목표에 맞추면 고음이 커집니다', async () => {
+  const { bandPower, EqMatcher } = await import('../src/voice/timbre');
+  const sr = 40000;
+  const noise = (n: number, seed: number) => { let s = seed; return Float32Array.from({ length: n }, () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648 - 0.5)); };
+  // 저역 통과(1차)로 고음을 줄인 소리
+  const x = noise(sr, 1); for (let i = 1; i < x.length; i++) x[i] = 0.9 * x[i - 1] + 0.1 * x[i];
+  const target = bandPower(noise(16000, 2), 16000).bands; // 평탄한 음색
+  const eq = new EqMatcher(target, sr);
+  eq.observe(x);
+  const y = eq.process(x);
+  const before = bandPower(x, sr).bands, after = bandPower(y, sr).bands;
+  const tilt = (b: Float64Array) => Math.log10(b[22] / b[4]);
+  assert.ok(tilt(after) > tilt(before) + 0.3, `${tilt(before)} -> ${tilt(after)}`);
+});
+
+test('WAV 직접 읽기: 만든 WAV를 다시 읽으면 같은 소리', async () => {
+  const { encodeWav, decodeWav } = await import('../src/voice/wav');
+  const x = tone(1600);
+  const w = decodeWav(encodeWav(x, 40000))!;
+  assert.equal(w.sr, 40000);
+  assert.equal(w.data.length, x.length);
+  assert.ok(Math.abs(w.data[100] - x[100]) < 1e-3);
+});
+
+test('실시간: 짧은 조각으로도 억양 폭을 제대로 재서, 내가 말하면 억양이 그대로', () => {
+  const tr = new PitchTracker();
+  const target = { mu: Math.log2(245), sd: 0.15 };
+  let maxErr = 0;
+  for (let c = 0; c < 60; c++) {
+    // 0.4초 조각, 천천히 오르내리는 억양 (sd ≈ 0.15 옥타브)
+    const f0 = Float32Array.from({ length: 40 }, (_, i) => 245 * Math.pow(2, 0.21 * Math.sin((c * 40 + i) / 60)));
+    const orig = Float32Array.from(f0);
+    tr.fix(f0, 0);
+    mapPitch(f0, { mu: tr.mu, sd: tr.sd }, target);
+    if (c >= 10) for (let i = 0; i < 40; i++) maxErr = Math.max(maxErr, Math.abs(12 * Math.log2(f0[i] / orig[i])));
+  }
+  assert.ok(maxErr < 1.5, `반음 오차 ${maxErr.toFixed(2)}`);
+});
+
+test('목소리 밝기: 0이면 그대로, +6이면 높은 소리만 커짐', async () => {
+  const { Brightness } = await import('../src/voice/timbre');
+  const sr = 40000;
+  const sine = (f: number) => Float32Array.from({ length: sr }, (_, i) => Math.sin((2 * Math.PI * f * i) / sr));
+  const level = (x: Float32Array) => Math.sqrt(x.subarray(sr / 2).reduce((a, v) => a + v * v, 0) / (sr / 2));
+  const lo = sine(200), hi = sine(6000);
+  assert.ok(Math.abs(level(new Brightness(sr).process(lo, 0)) - level(lo)) < 1e-6);
+  assert.ok(level(new Brightness(sr).process(lo, 6)) / level(lo) < 1.1);
+  assert.ok(level(new Brightness(sr).process(hi, 6)) / level(hi) > 1.7);
+  assert.ok(level(new Brightness(sr).process(hi, -6)) / level(hi) < 0.6);
+});
+
+test('글 읽기 전용 음높이를 한 번만 적용하고 기존 반음 조절과 원본을 보존한다', async () => {
+  const e = await engine();
+  const pitch = new Float32Array(180).fill(120, 80);
+  const y = await e.convert(tone(16000), { reading: { pitch, start: 80 }, semitones: 12, expression: 1.3,
+    source: { mu: 7, sd: 0.1 }, target: { mu: 8, sd: 0.2 } });
+  assert.ok(Math.abs(y[20000] - 0.24) < 1e-3);
+  assert.equal(pitch[130], 120);
+});
+
+test('실시간 소리 크기 맞추기: 작은 말소리는 키우고, 잡음뿐인 조각은 그대로', async () => {
+  const { InputLevel } = await import('../src/voice/dsp');
+  const lv = new InputLevel();
+  const chunk = (a: number) => Float32Array.from({ length: 1600 }, (_, i) => a * Math.sin(i / 5));
+  let y = new Float32Array(0);
+  for (let k = 0; k < 10; k++) y = lv.process(chunk(0.08));
+  const peak = (v: Float32Array) => v.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+  assert.ok(peak(y) > 0.8 && peak(y) <= 1, `말소리 peak ${peak(y)}`);
+  lv.process(chunk(0.003));
+  const n = lv.process(chunk(0.003));
+  assert.ok(peak(n) < 0.01, `잡음 peak ${peak(n)}`);
+});
+
+test('치찰음 줄이기: 낮은 소리는 그대로, 갑자기 튀는 높은 소리는 줄임', async () => {
+  const { DeEsser } = await import('../src/voice/timbre');
+  const sr = 40000;
+  const sine = (f: number) => Float32Array.from({ length: sr / 2 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * f * i) / sr));
+  const level = (x: Float32Array) => Math.sqrt(x.subarray(x.length / 2).reduce((a, v) => a + v * v, 0) / (x.length / 2));
+  const lo = sine(200), hi = sine(8000);
+  assert.ok(level(new DeEsser(sr).process(lo)) / level(lo) > 0.97);
+  const r = level(new DeEsser(sr).process(hi)) / level(hi);
+  assert.ok(r < 0.75 && r >= 0.45, `높은 소리 비율 ${r}`);
+});
+
+test('실시간 음높이 다듬기: 한두 프레임 튀는 값과 틈을 없앰', async () => {
+  const { smoothF0 } = await import('../src/voice/dsp');
+  const f = Float32Array.from([0, 200, 202, 300, 201, 0, 203, 204, 0, 0, 0, 0, 205]);
+  const y = smoothF0(f);
+  assert.equal(y[0], 0);
+  assert.ok(Math.abs(y[3] - 202) < 3, `튄 값 ${y[3]}`);
+  assert.ok(y[5] > 190, `짧은 틈 ${y[5]}`);
+  assert.equal(y[9], 0); // 긴 무성 구간은 그대로
+});
+
+test('실시간: 말끝의 짧은 음절이 무음 판정으로 지워지지 않음', async () => {
+  const { StreamProcessor } = await import('../src/voice/stream');
+  let called = 0;
+  const proc = new StreamProcessor(async (w, t) => { called++; return new Float32Array(t! * 2); }, 2, { blockFrames: 50, contextFrames: 50, silenceRms: 0.005 });
+  const block = new Float32Array(8000);
+  for (let i = 0; i < 480; i++) block[i] = 0.03 * Math.sin(i / 5); // 30ms 작은 음절 + 나머지 무음
+  await proc.feed(block);
+  assert.equal(called, 1);
+});
+
+test('실시간 음높이 다듬기: 빠른 떨림은 줄이고 느린 억양은 유지', async () => {
+  const { smoothF0 } = await import('../src/voice/dsp');
+  const n = 100;
+  const f = new Float32Array(n);
+  for (let i = 0; i < n; i++) f[i] = 200 * (1 + 0.2 * i / n) * (1 + 0.03 * Math.sin(i * Math.PI / 2)); // 25Hz 떨림 + 억양
+  const y = smoothF0(f);
+  let wob = 0;
+  for (let i = 10; i < n - 10; i++) wob = Math.max(wob, Math.abs(y[i] - y[i - 1]) / y[i]);
+  assert.ok(wob < 0.015, `떨림 ${wob}`);
+  assert.ok(y[n - 10] / y[10] > 1.12, '억양 유지');
+});
+
+test('잡음 문턱: 숨소리 수준 잡음은 지우고 말소리는 남김', async () => {
+  const { NoiseGate } = await import('../src/voice/dsp');
+  const g = new NoiseGate();
+  const n = 16000;
+  const x = new Float32Array(n * 2);
+  let seed = 1; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5);
+  for (let i = 0; i < x.length; i++) x[i] = 0.006 * rnd();             // 배경 잡음
+  for (let i = n; i < n + 8000; i++) x[i] += 0.2 * Math.sin(i / 8);    // 0.5초 말소리
+  const y = g.process(x);
+  const r = (a: Float32Array, s: number, e: number) => { let t = 0; for (let i = s; i < e; i++) t += a[i] * a[i]; return Math.sqrt(t / (e - s)); };
+  assert.ok(r(y, 4000, 12000) < 0.4 * r(x, 4000, 12000), `잡음 ${r(y, 4000, 12000)}`); // 숨소리는 작게 남김
+  assert.ok(r(y, n + 1000, n + 7000) > 0.9 * r(x, n + 1000, n + 7000), '말소리 유지');
+});
+
+test('FCPE 음높이(10ms 간격)로도 변환: 길이와 음높이 전달', { skip: !require('node:fs').existsSync(path.join(__dirname, '../assets/fcpe.onnx')) }, async () => {
+  const open = (f: string) => InferenceSession.create(f);
+  const e = new VoiceEngine(Tensor as any, await open(path.join(dir, 'contentvec.onnx')), await open(path.join(__dirname, '../assets/fcpe.onnx')),
+    await open(path.join(dir, 'voice.onnx')), { name: 't', sr: 40000 }, null, 160);
+  const harm = Float32Array.from({ length: 16000 }, (_, i) => { const p = (2 * Math.PI * 220 * i) / 16000; return 0.3 * (Math.sin(p) + 0.5 * Math.sin(2 * p) + 0.3 * Math.sin(3 * p)); });
+  const y = await e.convert(harm);
+  assert.equal(y.length, 40000);
+  assert.ok(Math.abs(y[20000] - 0.22) < 0.01, `got ${y[20000]}`);
+});
+
+test('긴 소리는 20초씩 나눠 음높이를 읽고, 시간 순서가 그대로 이어짐', async () => {
+  const { PitchReader, PITCH_PIECE } = await import('../src/voice/engine');
+  const sizes: number[] = [];
+  const fake = {
+    async run(feeds: Record<string, any>) {
+      const len = feeds.audio.dims[1] as number;
+      sizes.push(len);
+      const n = Math.floor(len / 160) + 1;
+      // 1초마다 음높이가 바뀌는 가짜 결과 (시간이 어긋나면 값이 틀어짐)
+      const start = sizes.slice(0, -1).reduce((a, b) => a + b, 0);
+      const p = Float32Array.from({ length: n }, (_, i) => 150 + Math.floor((start + i * 160) / 16000) * 5);
+      return { pitch: { data: p, dims: [1, n] }, confidence: { data: new Float32Array(n).fill(0.9), dims: [1, n] } };
+    },
+  };
+  class T { constructor(public type: string, public data: any, public dims: number[]) {} }
+  const reader = new PitchReader(T as any, fake, 160);
+  const x = new Float32Array(50 * 16000).fill(0.1);
+  const f0 = await reader.pitch(x, 5000);
+  assert.ok(Math.max(...sizes) <= PITCH_PIECE, '한 번에 20초 이하');
+  assert.equal(sizes.length, 3);
+  assert.ok(Math.abs(f0[50] - 150) < 1, `${f0[50]}`);   // 0.5초
+  assert.ok(Math.abs(f0[2500] - 275) < 1, `${f0[2500]}`); // 25초 (두 번째 조각)
+  assert.ok(Math.abs(f0[4500] - 375) < 1, `${f0[4500]}`); // 45초 (세 번째 조각)
+});

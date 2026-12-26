@@ -1,0 +1,82 @@
+# PC 없이 안드로이드 APK 만들기: 푸시할 때마다 GitHub에서 빌드해 Releases의 "latest-apk"에 올립니다.
+# (Actions Artifacts 저장 용량 제한을 피하려고 릴리스 파일로 올립니다)
+name: Android APK
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["mobile/**", ".github/workflows/android-apk.yml"]
+  pull_request:
+    paths: ["mobile/**", ".github/workflows/android-apk.yml"]
+  workflow_dispatch:
+
+# 테스트에는 CPU용 onnxruntime-node만 필요해요. GPU용 파일을 받다가 네트워크 문제로 실패하지 않도록 건너뜁니다.
+env:
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: mobile } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  apk:
+    needs: test
+    # APK는 하린님이 만들어 달라고 할 때만 만듭니다 (Actions에서 수동 실행)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults: { run: { working-directory: mobile } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - name: Get FCPE pitch model
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release download fcpe-model -p fcpe.onnx -D assets --clobber && ls -la assets/fcpe.onnx
+      # APK마다 버전을 하나씩 올립니다: 1.0.1 → 1.0.2 → ... (예전 APK 모음에 있는 개수 + 1)
+      # 설정 > 앱 정보의 버전과 앱 화면의 버전이 똑같습니다.
+      - name: Set version
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          N=$(gh release view apk-archive --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name | select(test("^voice-tts-1\\.0\\.[0-9]+\\.apk$"))] | length' 2>/dev/null || echo 0)
+          N=$((N + 1))
+          echo "VERSION_CODE=${N}" >> $GITHUB_ENV
+          echo "APP_VERSION=1.0.${N}" >> $GITHUB_ENV
+          echo "EXPO_PUBLIC_BUILD=1.0.${N}" >> $GITHUB_ENV
+          echo "BUILD_NOTE=1.0.${N} · $(TZ=Asia/Seoul date '+%m-%d %H:%M') · ${GITHUB_SHA::7}" >> $GITHUB_ENV
+      - run: npx expo prebuild --platform android --no-install
+      - name: Apply version to Android build
+        run: |
+          sed -i -E "s/versionCode [0-9]+/versionCode ${VERSION_CODE}/; s/versionName \"[^\"]*\"/versionName \"${APP_VERSION}\"/" android/app/build.gradle
+          grep -E "versionCode|versionName" android/app/build.gradle
+      # 폴드8 (arm64) 전용으로 빌드해 시간과 용량을 줄입니다. 서명은 Expo 기본 디버그 키 (개인 설치용)
+      - run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+        working-directory: mobile/android
+      - name: Upload to release "latest-apk"
+        working-directory: mobile/android/app/build/outputs/apk/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app-release.apk voice-tts.apk
+          gh release view latest-apk --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create latest-apk --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+              --title "최신 APK" --notes "폰에서 voice-tts.apk 를 눌러 받아 설치하세요."
+          gh release upload latest-apk voice-tts.apk --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit latest-apk --repo "$GITHUB_REPOSITORY" --notes "폰에서 voice-tts.apk 를 눌러 받아 설치하세요. 버전: ${BUILD_NOTE}"
+          # 예전 APK도 버전별로 남깁니다 (apk-archive 릴리스)
+          cp app-release.apk "voice-tts-${APP_VERSION}.apk"
+          gh release view apk-archive --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create apk-archive --repo "$GITHUB_REPOSITORY" --prerelease --title "예전 APK 모음" --notes "버전별 APK. 파일 이름의 숫자가 앱 화면에 보이는 버전입니다."
+          gh release upload apk-archive "voice-tts-${APP_VERSION}.apk" --clobber --repo "$GITHUB_REPOSITORY"

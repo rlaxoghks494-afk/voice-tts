@@ -1,0 +1,44 @@
+# 말 분석 모델(contentvec, Applio와 같은 파일)을 fp16으로 바꿔 원래 결과와 비교하고,
+# 메모리·속도를 잰 뒤 'contentvec-fp16' 릴리스에 올립니다. (모든 사람 모델에 공통인 파일)
+name: contentvec fp16
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["colab/contentvec_fp16.py", ".github/workflows/contentvec-fp16.yml"]
+  workflow_dispatch:
+
+jobs:
+  fp16:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: |
+          pip install -q --index-url https://download.pytorch.org/whl/cpu torch
+          pip install -q transformers onnx onnxruntime onnxscript onnxconverter-common sympy requests tqdm numpy soundfile librosa
+      - name: Export fp32 contentvec (same as the Colab notebook)
+        run: |
+          git clone -q https://github.com/IAHispano/Applio applio && cd applio && git checkout -q a8e5ad4
+          python - <<'PY'
+          import sys, os, torch
+          sys.path.insert(0, os.getcwd())
+          from rvc.lib.utils import load_embedding
+          m = load_embedding("contentvec").eval().float()
+          class W(torch.nn.Module):
+              def __init__(s, m): super().__init__(); s.m = m
+              def forward(s, audio): return s.m(audio)["last_hidden_state"]
+          with torch.no_grad():
+              torch.onnx.export(W(m), (torch.randn(1, 16000),), "../contentvec.onnx", input_names=["audio"], output_names=["feats"],
+                  dynamic_axes={"audio": {1: "N"}, "feats": {1: "T"}}, opset_version=17, do_constant_folding=True, dynamo=False)
+          PY
+          ls -la ../contentvec.onnx
+      - run: python colab/contentvec_fp16.py --src contentvec.onnx --out contentvec_fp16.onnx
+      - name: Publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view contentvec-fp16 >/dev/null 2>&1 || gh release create contentvec-fp16 --title "contentvec fp16" --notes "Applio contentvec exported to ONNX and converted to fp16 (inputs/outputs stay float32)" --prerelease
+          gh release upload contentvec-fp16 contentvec_fp16.onnx --clobber

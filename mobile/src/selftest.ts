@@ -1,0 +1,101 @@
+// 자동 테스트(가상 폰)용: EXPO_PUBLIC_SELFTEST=1 로 빌드하면 테스트 모델을 깔고
+// 평소처럼 앱이 모델을 열게 한 뒤, 변환까지 한 번 돌려서 결과를 기록(logcat)에 남깁니다.
+import { File, Paths } from 'expo-file-system';
+
+import { load16k } from './voice/load';
+import { encodeWav } from './voice/wav';
+
+import type { VoiceEngine } from './voice/engine';
+import { modelDir } from './voice/model';
+import { convertToFile, measureProfile, rms } from './voice/pipeline';
+
+export const SELFTEST = process.env.EXPO_PUBLIC_SELFTEST === '1';
+
+export async function installSelftestModels() {
+  const { Asset } = require('expo-asset') as typeof import('expo-asset');
+  const dir = modelDir();
+  if (!dir.exists) dir.create({ intermediates: true });
+  const mods: Record<string, number> = {
+    'voice.onnx': require('../test/fixtures/voice.onnx'),
+    'contentvec.onnx': require('../test/fixtures/contentvec.onnx'),
+    'index.onnx': require('../test/fixtures/index.onnx'),
+  };
+  for (const [name, mod] of Object.entries(mods)) {
+    const [a] = await Asset.loadAsync(mod);
+    const dest = new File(dir, name);
+    const { copyFile, fileSize } = require('../modules/ort-lite') as typeof import('../modules/ort-lite');
+    const n = await copyFile(a.localUri!, dest.uri);
+    console.log(`SELFTEST installed ${name} ${fileSize(a.localUri!)} bytes -> copied ${n}, now ${fileSize(dest.uri)} bytes`);
+  }
+}
+
+/** 사람 목소리처럼 배음이 있는 200Hz 소리 (SWIFT는 순수한 사인파는 목소리로 안 봅니다) */
+function voiceLike(n: number, hz = 200): Float32Array {
+  const x = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let v = 0;
+    for (let k = 1; k <= 14; k++) v += Math.sin((2 * Math.PI * hz * k * i) / 16000) / k;
+    x[i] = 0.15 * v;
+  }
+  return x;
+}
+
+function pitchStats(f0: Float32Array) {
+  const v = [...f0].filter((a) => a > 0).sort((a, b) => a - b);
+  return { voiced: v.length / Math.max(1, f0.length), median: v.length ? v[v.length >> 1] : 0 };
+}
+
+const fail = (msg: string) => { throw new Error(msg); };
+
+export async function runSelftest(engine: VoiceEngine) {
+  try {
+    // 앱과 똑같이: 파일로 저장 → load16k로 읽기 → convertToFile (TTS·파일 변환 버튼과 같은 함수)
+    const wav = new File(Paths.cache, 'selftest.wav');
+    wav.create({ overwrite: true });
+    wav.write(encodeWav(voiceLike(16000 * 3), 16000));
+    const x = await load16k(wav.uri);
+    const x2 = await load16k(wav.uri.replace(/^file:\/\//, ''));
+    console.log(`SELFTEST decoded ${x.length} / ${x2.length} samples`);
+
+    const p = pitchStats(await engine.pitch(x, 300));
+    console.log(`SELFTEST pitch voiced ${(p.voiced * 100).toFixed(0)}% median ${p.median.toFixed(1)} Hz`);
+    if (p.voiced < 0.8 || Math.abs(p.median - 200) > 20) fail(`pitch wrong: voiced ${p.voiced}, median ${p.median}`);
+
+    if (!engine.hasIndex) fail('index.onnx was not opened');
+    const t0 = Date.now();
+    const r = await convertToFile(engine, x, 0, 'selftest', () => {}, 0.75);
+    // 테스트용 목소리 모델은 음높이/1000을 소리로 내보냅니다: 200Hz면 약 0.2
+    console.log(`SELFTEST convert ${r.samples} samples in ${Date.now() - t0} ms, rms ${r.rms.toFixed(3)}`);
+    if (Math.abs(r.rms - 0.2) > 0.05) fail(`convert output wrong: rms ${r.rms}`);
+    // 가상 폰에서 방금 쓴 파일을 바로 읽으면 가끔 '읽을 수 없는 형식'이 나와서 (파일 쓰기가 늦게 끝남) 몇 번 다시 읽습니다
+    let back: Float32Array | null = null;
+    for (let i = 0; i < 4 && !back; i++) {
+      try { back = await load16k(r.uri); }
+      catch (e) { if (i === 3) throw e; console.log(`SELFTEST reload retry ${i + 1}`); await new Promise((ok) => setTimeout(ok, 500)); }
+    }
+    if (!back) throw new Error('saved result could not be read');
+    console.log(`SELFTEST saved file reloads: ${back.length} samples, rms ${rms(back).toFixed(3)}`);
+    if (rms(back) < 0.05) fail('saved result is silent');
+
+    // 폰 TTS → 같은 변환 (TTS 버튼과 같은 길)
+    const { synthesizeToFile } = require('../modules/phone-tts') as typeof import('../modules/phone-tts');
+    const tts = await synthesizeToFile('안녕하세요. 오늘 날씨가 정말 좋네요.', { language: 'ko-KR' });
+    const tx = await load16k(tts);
+    const tp = pitchStats(await engine.pitch(tx, Math.floor(tx.length / 160)));
+    console.log(`SELFTEST tts ${tx.length} samples, rms ${rms(tx).toFixed(3)}, voiced ${(tp.voiced * 100).toFixed(0)}% median ${tp.median.toFixed(0)} Hz`);
+    if (tp.voiced < 0.2 || tp.median < 70 || tp.median > 500) fail('tts pitch wrong');
+    const tr = await convertToFile(engine, tx, 0, 'selftest-tts', () => {}, 0.75);
+    console.log(`SELFTEST tts convert rms ${tr.rms.toFixed(3)}`);
+    if (tr.rms < 0.01) fail('tts convert silent');
+    // 내 목소리 특징(200Hz 목소리로 잼)에 맞추면, TTS도 200Hz 근처로 나와야 합니다 (테스트 모델은 음높이/1000을 소리로 냄)
+    const prof = await measureProfile(engine, x, null);
+    console.log(`SELFTEST profile ${prof ? `${prof.pitchHz} Hz sd ${prof.sd.toFixed(3)} bands ${prof.bands.length}` : 'none'}`);
+    if (!prof || Math.abs(prof.pitchHz - 200) > 20) fail('profile wrong');
+    const tm = await convertToFile(engine, tx, 0, 'selftest-tts-matched', () => {}, 0.75, prof);
+    console.log(`SELFTEST tts matched rms ${tm.rms.toFixed(3)} (expect ~0.2 x voiced share)`);
+    if (tm.rms < 0.01) fail('tts matched silent');
+    console.log('SELFTEST OK all');
+  } catch (e: any) {
+    console.log(`SELFTEST FAIL ${e?.message ?? e}`);
+  }
+}
