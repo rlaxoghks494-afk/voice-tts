@@ -58,8 +58,6 @@ export default function App() {
   const [btMic, setBtMic] = useState(prefs.btMic ?? false);
   const [monitor, setMonitor] = useState(prefs.monitor ?? false);
   const [ambientGate, setAmbientGate] = useState(prefs.ambientGate ?? false);
-  const [fastCompute, setFastComputeState] = useState(prefs.fastCompute ?? false);
-  const [fcpe, setFcpe] = useState(prefs.pitchModel === 'fcpe');
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
 
   const [callWatch, setCallWatch] = useState(false);
@@ -69,7 +67,7 @@ export default function App() {
   const [recording, setRecording] = useState(false);
   const [source, setSource] = useState<AudioFile | null>(null);
   const [text, setText] = useState(prefs.text ?? '안녕하세요, 제 목소리로 읽어 주는 TTS입니다.');
-  useEffect(() => { savePrefs({ semitones, indexRate, speakerMode, tone, ttsRate, text, btMic, monitor, fastCompute }); }, [semitones, indexRate, speakerMode, tone, ttsRate, text, btMic, monitor, fastCompute]);
+  useEffect(() => { savePrefs({ semitones, indexRate, speakerMode, tone, ttsRate, text, btMic, monitor }); }, [semitones, indexRate, speakerMode, tone, ttsRate, text, btMic, monitor]);
   const [resultUri, setResultUri] = useState<string | null>(null);
   const player = useAudioPlayer(resultUri ? { uri: resultUri } : null);
   const realtime = useRealtime();
@@ -80,8 +78,10 @@ export default function App() {
     setModelState('loading');
     try {
       // 가상 폰 테스트는 빠른 계산 쪽을 확인합니다 (안 되면 자동으로 기본 계산)
-      setFastCompute(SELFTEST || (loadPrefs().fastCompute ?? false));
-      setPitchModel(SELFTEST || loadPrefs().pitchModel === 'fcpe' ? 'fcpe' : 'swift');
+      // 빠른 계산(XNNPACK)과 음높이 읽기 FCPE는 켜짐으로 고정 (폰에서 이 조합이 가장 덜 끊김, 12-28)
+      // 안 되는 기기·모델이면 각각 자동으로 기본 계산·SWIFT로 엽니다
+      setFastCompute(true);
+      setPitchModel('fcpe');
       // 다시 열 때는 예전 모델을 먼저 닫아 메모리가 두 배로 쌓이지 않게 합니다
       setEngine((old) => { old?.close(); return null; });
       const e = await loadEngine();
@@ -204,19 +204,6 @@ export default function App() {
           {(modelState === 'loaded-not-open' || modelState === 'error') && hasModel() && (
             <Button title="모델 열기" disabled={registering} onPress={openModel} />
           )}
-          <Button
-            title={fastCompute ? '빠른 계산(XNNPACK): 켜짐' : '빠른 계산(XNNPACK): 꺼짐'}
-            kind={fastCompute ? undefined : 'secondary'}
-            onPress={() => setFastComputeState((v) => { savePrefs({ fastCompute: !v }); return !v; })}
-          />
-          <Text style={styles.small}>폰 칩에 맞춘 계산 방식이에요. 끊김이 줄 수 있어요. 앱을 다시 켜거나 "다른 모델로 바꾸기" 후 적용되고, 안 맞는 폰이면 자동으로 기본 계산을 써요.</Text>
-          <Button
-            title={fcpe ? '음높이 읽기: FCPE (더 부드럽게)' : '음높이 읽기: SWIFT (기본)'}
-            kind={fcpe ? undefined : 'secondary'}
-            onPress={() => setFcpe((v) => { savePrefs({ pitchModel: v ? 'swift' : 'fcpe' }); return !v; })}
-          />
-          <Text style={styles.small}>목소리가 떨리거나 음이 튀면 FCPE를 켜 보세요. 실시간 변환에서 음높이를 더 고르게 읽어요. 조금 더 계산해서 폰이 더 일할 수 있어요.</Text>
-          <Text style={styles.small}>{engine ? `지금 쓰는 방식: ${engine.f0Hop === 160 ? 'FCPE' : 'SWIFT'}` : ''}</Text>
           <Button title="녹음 파일로 내 목소리 등록" kind="secondary" busy={registering}
             disabled={callWatch || recording || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
             onPress={registerFile} />
