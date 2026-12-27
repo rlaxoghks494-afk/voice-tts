@@ -1,5 +1,5 @@
 // 내 목소리 모델 파일(Colab에서 만든 4개)을 앱 폴더로 가져오고 불러옵니다.
-import { Directory, File, Paths } from 'expo-file-system';
+import { Directory, File, FileMode, Paths } from 'expo-file-system';
 
 import { FCPE_HOP, SWIFT_HOP } from './dsp';
 import { PitchReader, VoiceEngine, VoiceMeta } from './engine';
@@ -20,7 +20,7 @@ export const modelDir = () => new Directory(Paths.document, 'voice-model');
 // 예전처럼 voice-model/ 바로 아래에 있는 모델은 '처음 넣은 모델'(id '')로 그대로 씁니다.
 const modelsDir = () => new Directory(modelDir(), 'models');
 const activeFile = () => new File(modelDir(), 'active.txt');
-const VOICE_FILES = ['voice.onnx', 'voice.json', 'index.onnx', 'swift.onnx'] as const;
+const VOICE_FILES = ['voice.onnx', 'voice.weights', 'voice.json', 'index.onnx', 'swift.onnx'] as const;
 
 export type ModelEntry = { id: string; name: string };
 
@@ -78,10 +78,14 @@ const toPath = (uri: string) => decodeURIComponent(uri.replace(/^file:\/\//, '')
 /** 고른 파일들 중 이름이 맞는 것을 앱 폴더에 복사합니다. 빠진 필수 파일 이름을 돌려줍니다.
  *  voice.onnx가 들어 있으면 새 모델로 따로 저장하고(예전 모델은 그대로 남음) 그 모델을 고릅니다.
  *  voice.onnx 없이 index.onnx 등만 고르면 지금 모델에 합칩니다. */
-export async function importModelFiles(picked: { uri: string; name: string }[]): Promise<string[]> {
+export async function importModelFiles(picked: { uri: string; name: string }[], onStatus: (s: string) => void = () => {}): Promise<string[]> {
   const { copyFile } = require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
   const root = modelDir();
   if (!root.exists) root.create({ intermediates: true });
+  // .pth (RVC v2)는 앱 안에서 폰용으로 바꿔 새 모델로 넣습니다
+  for (const p of picked.filter((x) => /\.pth$/i.test(x.name))) await importPth(p, onStatus);
+  picked = picked.filter((x) => !/\.pth$/i.test(x.name));
+  if (!picked.length) return missingFiles();
   const files = picked.map((p) => ({ ...p, as: matchModelFile(p.name) })).filter((p) => p.as);
   let target = voiceDir();
   let newId: string | null = null;
@@ -106,6 +110,61 @@ export async function importModelFiles(picked: { uri: string; name: string }[]):
   }
   if (newId) setActiveModel(newId);
   return missingFiles();
+}
+
+/** 앱에 들어 있는 RVC v2 계산 틀 (가중치 없음). 32k·40k·48k */
+async function rvcTemplate(sr: number): Promise<{ onnx: string; manifest: import('./pth').Manifest }> {
+  const { Asset } = require('expo-asset') as typeof import('expo-asset');
+  const all: Record<number, [number, unknown]> = {
+    32000: [require('../../assets/rvc/rvc_v2_32k.onnx'), require('../../assets/rvc/rvc_v2_32k.json')],
+    40000: [require('../../assets/rvc/rvc_v2_40k.onnx'), require('../../assets/rvc/rvc_v2_40k.json')],
+    48000: [require('../../assets/rvc/rvc_v2_48k.onnx'), require('../../assets/rvc/rvc_v2_48k.json')],
+  };
+  const t = all[sr];
+  if (!t) throw new Error(`${sr ? `${sr / 1000}kHz` : '알 수 없는 속도'} 모델은 지원하지 않아요 (32k·40k·48k만).`);
+  const [a] = await Asset.loadAsync(t[0]);
+  if (!a.localUri) throw new Error('앱에 들어 있는 계산 틀을 찾지 못했어요.');
+  return { onnx: a.localUri, manifest: t[1] as import('./pth').Manifest };
+}
+
+/** RVC v2 .pth → 새 모델 (voice.onnx = 계산 틀, voice.weights = .pth에서 꺼낸 숫자) */
+async function importPth(p: { uri: string; name: string }, onStatus: (s: string) => void) {
+  const { copyFile } = require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
+  const { checkCompatible, pthInfo, readPth, writeWeights } = require('./pth') as typeof import('./pth');
+  onStatus('.pth 읽는 중…');
+  const tmp = new File(Paths.cache, 'import.pth');
+  await copyFile(p.uri, tmp.uri);
+  let model: ReturnType<typeof readPth>;
+  try {
+    model = readPth(await tmp.bytes());
+  } finally {
+    if (tmp.exists) tmp.delete();
+  }
+  const info = pthInfo(model, p.name);
+  const { onnx, manifest } = await rvcTemplate(info.sr);
+  checkCompatible(model, manifest);
+  const md = modelsDir();
+  if (!md.exists) md.create({ intermediates: true });
+  let n = listModels().length + 1;
+  while (new Directory(md, `model${n}`).exists) n++;
+  const id = `model${n}`;
+  const dir = new Directory(md, id);
+  dir.create({ intermediates: true });
+  try {
+    onStatus('폰용으로 바꾸는 중…');
+    await copyFile(onnx, new File(dir, 'voice.onnx').uri);
+    const wf = new File(dir, manifest.weights);
+    wf.create({ overwrite: true });
+    const h = wf.open(FileMode.WriteOnly);
+    try { await writeWeights(model, manifest, (b) => h.writeBytes(b)); } finally { h.close(); }
+    const meta = new File(dir, 'voice.json');
+    meta.create({ overwrite: true });
+    meta.write(JSON.stringify({ name: info.name, sr: info.sr, version: 'v2', from: 'pth', format: 1 }));
+  } catch (e) {
+    if (dir.exists) dir.delete();
+    throw e;
+  }
+  setActiveModel(id);
 }
 
 /** 필수 파일 중 없거나 비어 있는 것 */

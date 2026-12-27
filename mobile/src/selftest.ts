@@ -94,8 +94,45 @@ export async function runSelftest(engine: VoiceEngine) {
     const tm = await convertToFile(engine, tx, 0, 'selftest-tts-matched', () => {}, 0.75, prof);
     console.log(`SELFTEST tts matched rms ${tm.rms.toFixed(3)} (expect ~0.2 x voiced share)`);
     if (tm.rms < 0.01) fail('tts matched silent');
+    await pthSelftest();
     console.log('SELFTEST OK all');
   } catch (e: any) {
     console.log(`SELFTEST FAIL ${e?.message ?? e}`);
   }
+}
+
+/** .pth 바로 넣기: 시험용 RVC v2 .pth(40k) → 새 모델로 넣고, 그 voice.onnx(틀 + 숫자 파일)를 열어 한 번 계산 */
+async function pthSelftest() {
+  const { Asset } = require('expo-asset') as typeof import('expo-asset');
+  const model = require('./voice/model') as typeof import('./voice/model');
+  const { Session, Tensor } = require('../modules/ort-lite') as typeof import('../modules/ort-lite');
+  const before = model.activeModelId();
+  const [a] = await Asset.loadAsync(require('../test/fixtures/test.pth'));
+  const t0 = Date.now();
+  await model.importModelFiles([{ uri: a.localUri!, name: 'test.pth' }]);
+  const id = model.activeModelId();
+  const entry = model.listModels().find((m) => m.id === id);
+  console.log(`SELFTEST pth imported as ${id} "${entry?.name}" in ${Date.now() - t0} ms`);
+  if (!id || id === before) throw new Error('pth import did not add a model');
+  const dir = new (require('expo-file-system').Directory)(model.modelDir(), 'models', id);
+  const voice = await Session.create(decodeURIComponent(new File(dir, 'voice.onnx').uri.replace(/^file:\/\//, '')));
+  const T = 60;
+  const phone = new Float32Array(T * 768);
+  for (let i = 0; i < phone.length; i++) phone[i] = Math.sin(i * 0.37) * 0.5;
+  const out = await voice.run({
+    phone: new Tensor('float32', phone, [1, T, 768]),
+    phone_lengths: new Tensor('int64', BigInt64Array.from([BigInt(T)]), [1]),
+    sid: new Tensor('int64', BigInt64Array.from([0n]), [1]),
+    rate: new Tensor('float32', new Float32Array([1]), [1]),
+    pitch: new Tensor('int64', BigInt64Array.from({ length: T }, () => 100n), [1, T]),
+    nsff0: new Tensor('float32', new Float32Array(T).fill(220), [1, T]),
+  });
+  voice.close();
+  const audio = out.audio.data;
+  let ok = audio.length > 0;
+  for (const v of audio) if (!Number.isFinite(v)) { ok = false; break; }
+  console.log(`SELFTEST pth voice ran: ${audio.length} samples (expect ${T * 400}), rms ${rms(audio).toFixed(4)}`);
+  if (!ok || audio.length !== T * 400) throw new Error('pth model output wrong');
+  model.deleteModel(id);
+  model.setActiveModel(before);
 }

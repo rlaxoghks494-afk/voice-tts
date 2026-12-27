@@ -24,8 +24,8 @@ jobs:
           git clone -q https://github.com/IAHispano/Applio applio
           cd applio && git checkout -q a8e5ad4
       - run: |
-          pip install -q --index-url https://download.pytorch.org/whl/cpu torch torchaudio
-          pip install -q numpy scipy onnx onnxruntime onnxscript onnxslim librosa soundfile einops transformers
+          pip install -q --index-url https://download.pytorch.org/whl/cpu torch==2.11.0 torchaudio==2.11.0
+          pip install -q numpy==2.4.6 onnx==1.23.1 scipy onnxruntime onnxscript onnxslim librosa soundfile einops transformers
       - name: 틀 만들기 + 검사 준비
         working-directory: applio
         run: python ../colab/pth_templates.py --out ../out/templates --check

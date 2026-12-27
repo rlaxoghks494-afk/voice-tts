@@ -198,6 +198,10 @@ export function readPth(buf: Uint8Array): PthModel {
           storages.set(st.key, s);
         }
         const n = size.reduce((a, b) => a * b, 1);
+        // 연속된 배열이면 복사하지 않고 그대로 씁니다 (폰 메모리 아끼기)
+        let contiguous = true;
+        for (let d = size.length - 1, step = 1; d >= 0; d--) { if (size[d] > 1 && stride[d] !== step) contiguous = false; step *= size[d]; }
+        if (contiguous) return { dtype: s.dtype, shape: [...size], data: s.values.subarray(offset, offset + n) } as PthTensor;
         const out = new Float32Array(n);
         // 보폭(stride)대로 모아서 연속된 배열로 (보통은 그냥 복사)
         const idx = new Array(size.length).fill(0);
