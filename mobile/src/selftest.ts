@@ -116,15 +116,14 @@ async function pthSelftest() {
   if (!id || id === before) throw new Error('pth import did not add a model');
   const dir = new (require('expo-file-system').Directory)(model.modelDir(), 'models', id);
   const path = decodeURIComponent(new File(dir, 'voice.onnx').uri.replace(/^file:\/\//, ''));
-  // 기본 계산과 빠른 계산(XNNPACK) 둘 다 확인합니다 (어느 쪽에서 문제인지 기록에 남게)
-  for (const fast of [false, true]) {
-    model.setFastCompute(fast);
-    console.log(`SELFTEST pth open fast=${fast}`);
-    const voice = await Session.create(path);
-    console.log(`SELFTEST pth opened fast=${fast}`);
-    await runPthVoice(voice);
-    voice.close();
-  }
+  // 앱과 똑같이: 빠른 계산이 켜져 있어도 .pth 모델의 목소리 부분은 기본 계산으로 엽니다
+  // (XNNPACK으로 열면 ONNX Runtime 안에서 꺼짐: 12-27 가상 폰 기록)
+  model.setFastCompute(true);
+  console.log('SELFTEST pth open (fast on, voice noFast)');
+  const voice = await Session.create(path, 0, true);
+  console.log(`SELFTEST pth opened fast=${require('../modules/ort-lite').lastFast()}`);
+  await runPthVoice(voice);
+  voice.close();
   model.setFastCompute(true);
   model.deleteModel(id);
   model.setActiveModel(before);
