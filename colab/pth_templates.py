@@ -53,6 +53,11 @@ def build(config: list, state: dict | None = None):
     net.forward = types.MethodType(onnx_infer, net)
     if state is not None:
         net.load_state_dict(state, strict=False)
+    else:
+        # 틀용 가짜 숫자는 모두 다르게: 같은 값(LayerNorm의 1, 0 등)이면 ONNX 내보내기가 하나로 합쳐 이름이 사라집니다
+        with torch.no_grad():
+            for p in net.parameters():
+                p.add_(torch.randn_like(p) * 1e-3)
     net.eval().float()
     net.remove_weight_norm()
     strip_parametrizations(net)
