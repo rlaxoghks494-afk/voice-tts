@@ -26,7 +26,7 @@ export function sanitize(x: Float32Array): Float32Array {
 export async function convertToFile(
   engine: VoiceEngine, wav16kIn: Float32Array, semitones: number, prefix: string,
   onProgress: (p: number) => void = () => {}, indexRate?: number, profile: VoiceProfile | null = null,
-  tone: Tone = DEFAULT_TONE, endings: Ending[] = [], song = false,
+  tone: Tone = DEFAULT_TONE, endings: Ending[] = [],
 ): Promise<{ uri: string; rms: number; samples: number }> {
   if (rms(wav16kIn) < 1e-4) throw new Error('입력 소리가 비어 있어요 (무음).');
   const wav16k = normalizeInput(wav16kIn);
@@ -37,9 +37,8 @@ export async function convertToFile(
     const st = pitchStats(pitch ?? await engine.pitch(wav16k, Math.floor(wav16k.length / 160)));
     if (st.n >= 20) source = st;
   }
-  // 노래 모드: 멜로디의 오르내림 폭은 그대로 두고, 평균 높이(키)만 내 음역으로 옮깁니다. 억양 조절도 끕니다.
-  const target = profile && source ? (song ? { ...profile, sd: source.sd } : profile) : undefined;
-  const options = { semitones, indexRate, source, target, expression: song ? 1 : tone.expression };
+  const target = profile && source ? profile : undefined;
+  const options = { semitones, indexRate, source, target, expression: tone.expression };
   if (pitch) {
     stylePitch(pitch, options);
     shapeEndings(pitch, endings, tone.expression);

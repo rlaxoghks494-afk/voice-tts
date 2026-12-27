@@ -265,3 +265,16 @@ test('노래 모드: 키만 옮기고 멜로디 폭은 그대로', async () => {
   }
   assert.ok(Math.abs(k - 218 / 300) < 1e-3);
 });
+
+test('내 노래(음 폭이 말할 때보다 넓음)는 멜로디를 누르지 않고 키만 옮김', async () => {
+  const { mapPitch } = await import('../src/voice/timbre');
+  const melody = Float32Array.from([196, 262, 392, 330, 247]);
+  const f0 = Float32Array.from(melody);
+  mapPitch(f0, { mu: Math.log2(280), sd: 0.45 }, { mu: Math.log2(218), sd: 0.15 });
+  const k = f0[0] / melody[0];
+  for (let i = 1; i < f0.length; i++) assert.ok(Math.abs(f0[i] / melody[i] - k) < 1e-3, '음정 유지');
+  // 말(폭이 비슷함)은 예전처럼 내 폭에 맞춤
+  const s = Float32Array.from([200, 260]);
+  mapPitch(s, { mu: Math.log2(228), sd: 0.2 }, { mu: Math.log2(218), sd: 0.15 });
+  assert.ok(Math.abs(s[1] / s[0] - 260 / 200) > 0.01, '말은 폭을 맞춤');
+});

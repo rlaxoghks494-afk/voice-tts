@@ -1,5 +1,5 @@
 // 폰 안에서 내 목소리로 바꾸는 엔진. modules/ort-lite(폰)와 onnxruntime-node(테스트)에서 똑같이 돕니다.
-import { mapPitch, pitchStats } from './timbre';
+import { isSinging, mapPitch, pitchStats } from './timbre';
 import { alignF0, repairSubharmonics, f0ToCoarse, F0_MAX, F0_MIN, FRAME_HOP, repeatFrames, smoothF0, SWIFT_HOP } from './dsp';
 
 export type VoiceMeta = { name: string; sr: number; version?: string; embedder?: string; epoch?: number; format?: number };
@@ -112,7 +112,8 @@ export type ConvertOptions = {
 export function stylePitch(f0: Float32Array, opts: ConvertOptions) {
   const src = opts.source ?? (opts.pitchTracker?.mu ? { mu: opts.pitchTracker.mu, sd: opts.pitchTracker.sd } : null);
   if (opts.target && src) mapPitch(f0, src, opts.target);
-  const ex = opts.expression ?? 1;
+  // 노래면 억양 크기 조절도 하지 않습니다 (멜로디가 틀어짐)
+  const ex = opts.target && src && isSinging(src, opts.target) ? 1 : opts.expression ?? 1;
   if (ex !== 1) {
     // 억양 크기: 평소 높이를 중심으로 오르내림을 키우거나 줄입니다
     const center = opts.target && src ? opts.target.mu : src?.mu ?? pitchStats(f0).mu;

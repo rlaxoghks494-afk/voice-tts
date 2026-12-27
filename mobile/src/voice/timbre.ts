@@ -84,10 +84,16 @@ export function pitchStats(f0: ArrayLike<number>): { mu: number; sd: number; n: 
   return { mu, sd, n: v.length };
 }
 
-/** 음높이를 말하는 사람의 높이·억양 폭(from)에서 내 높이·억양 폭(to)으로 옮깁니다 */
+/** 노래처럼 음 폭이 내 말할 때보다 훨씬 넓으면(1.5배 이상) 노래로 봅니다 */
+export function isSinging(from: { sd: number }, to: { sd: number }) {
+  return to.sd > 0.01 && from.sd > to.sd * 1.5;
+}
+
+/** 음높이를 말하는 사람의 높이·억양 폭(from)에서 내 높이·억양 폭(to)으로 옮깁니다.
+ *  노래는 멜로디(음 폭)를 그대로 두고 키(평균 높이)만 옮깁니다. 말 폭에 맞추면 멜로디가 눌려 음이 틀어졌어요. */
 export function mapPitch(f0: Float32Array, from: { mu: number; sd: number }, to: { mu: number; sd: number }) {
   if (!from.mu || !to.mu) return;
-  const r = from.sd > 0.01 && to.sd > 0.01 ? Math.max(0.7, Math.min(1.4, to.sd / from.sd)) : 1;
+  const r = isSinging(from, to) ? 1 : from.sd > 0.01 && to.sd > 0.01 ? Math.max(0.7, Math.min(1.4, to.sd / from.sd)) : 1;
   for (let i = 0; i < f0.length; i++) {
     if (f0[i] > 0) f0[i] = Math.pow(2, to.mu + (Math.log2(f0[i]) - from.mu) * r);
   }
