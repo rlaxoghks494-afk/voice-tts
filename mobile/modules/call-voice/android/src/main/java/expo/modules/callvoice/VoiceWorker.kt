@@ -65,9 +65,6 @@ class VoiceWorker(private val app: Context) : Binder() {
   private var lastSeen = 0L // 선택한 앱이 마지막으로 마이크를 쓰던 시각
   private var failedAt = 0L // 변환이 멈춘 시각 (자동 다시 시작용)
   private var retries = 0 // 연달아 자동으로 다시 시작한 횟수
-  private var msSum = 0 // 최근 계산 시간 합 (팝업 표시용)
-  private var msCount = 0
-  private var skipped = 0
   private val uid by lazy { AudioRecordingConfiguration::class.java.getMethod("getClientUid") }
   private val name by lazy { AudioRecordingConfiguration::class.java.getMethod("getClientPackageName") }
 
@@ -95,16 +92,8 @@ class VoiceWorker(private val app: Context) : Binder() {
               received = seq
               mark = SystemClock.elapsedRealtime()
               if (received == 40) retries = 0 // 20초 넘게 잘 이어지면 다시 시작 횟수를 초기화
-              val ms = packet.getInt("ms",-1)
-              if (ms >= 0) { msSum += ms; msCount++ } else skipped++
               if (received++ == 0) status(if (gate.target == PHONE)
                 "변환 목소리 보내는 중" else "변환 목소리 보내는 중 · 통화 앱 연결 확인됨")
-              else if (received % 10 == 0) {
-                // 5초마다 폰 여유를 보여 줌: 조각(0.5초)을 몇 초 만에 계산했는지, 몇 개 건너뛰었는지
-                val avg = if (msCount > 0) msSum / msCount else 0
-                status("변환 목소리 보내는 중 · 계산 %.2f초/0.5초".format(avg / 1000f) + (if (skipped > 0) " · 건너뜀 $skipped" else ""))
-                msSum = 0; msCount = 0; skipped = 0
-              }
             }
           }
           STOP -> shutdown()

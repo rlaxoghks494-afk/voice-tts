@@ -78,8 +78,7 @@ export class CallPipe {
   private queue = Promise.resolve();
   private next = 0;
 
-  /** ms: 이 조각 계산에 걸린 시간 (건너뛴 조각은 -1). 팝업에 보여 줘서 폰 여유를 확인 */
-  constructor(private deliver: (key: string, seq: number, pcm: string, ms: number) => void) {}
+  constructor(private deliver: (key: string, seq: number, pcm: string) => void) {}
 
   reset(key: string) {
     this.key = key;
@@ -104,17 +103,16 @@ export class CallPipe {
         // (말소리를 버리면 "여/전히/끈/ㅎ키"처럼 음절이 빠져서)
         if (this.convert && (this.waiting >= 5 || (this.waiting >= 1 && quiet(pcm)))) {
           this.convert.skip(pcm);
-          this.deliver(key, seq, fromByteArray(new Uint8Array(rate)), -1);
+          this.deliver(key, seq, fromByteArray(new Uint8Array(rate)));
           return;
         }
         this.convert ??= converter(settings.engine, settings.profile);
-        const t0 = Date.now();
         const result = await this.convert(pcm, settings, seq, rate);
-        if (key === this.key) this.deliver(key, seq, result, Date.now() - t0);
+        if (key === this.key) this.deliver(key, seq, result);
       } catch {
         if (key === this.key) {
           this.reset('');
-          this.deliver(key, seq, '', -1);
+          this.deliver(key, seq, '');
         }
       }
     });

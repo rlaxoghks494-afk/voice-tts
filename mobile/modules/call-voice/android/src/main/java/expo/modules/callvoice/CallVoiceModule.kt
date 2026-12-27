@@ -49,8 +49,8 @@ class CallVoiceModule : Module() {
     Function("setBtMic") { on: Boolean -> CallBus.current?.setBtMic(on); Unit }
     Function("setMonitor") { on: Boolean -> CallBus.current?.monitor = on; Unit }
     Function("stop") { ctx.stopService(Intent(ctx,CallWatch::class.java)); Unit }
-    Function("deliver") { key: String, seq: Int, pcm: String, ms: Int ->
-      CallBus.current?.deliver(key,seq,pcm,ms)
+    Function("deliver") { key: String, seq: Int, pcm: String ->
+      CallBus.current?.deliver(key,seq,pcm)
       Unit
     }
   }
