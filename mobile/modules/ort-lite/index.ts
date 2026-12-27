@@ -24,8 +24,9 @@ let native: Native | null = null;
 let fast = false;
 /** 빠른 계산(XNNPACK) 켜기/끄기. 다음에 여는 모델부터 적용됩니다. 안 되는 기기면 자동으로 기본 계산 */
 export function setFastCompute(on: boolean) { fast = on; }
-let cores = 4;
-/** 계산에 쓸 코어 수 (기본 4). 다음에 여는 모델부터 적용 */
+/** 계산에 쓸 코어 수: 폴드8(8코어) 기준 6개. 나머지 2개는 통화 앱·소리 처리용 */
+let cores = 6;
+/** 다음에 여는 모델부터 적용 */
 export function setComputeCores(n: number) { cores = n; }
 /** 마지막으로 연 파일이 빠른 계산으로 열렸는지 */
 export function lastFast(): boolean { try { return getNative().lastFast(); } catch { return false; } }
