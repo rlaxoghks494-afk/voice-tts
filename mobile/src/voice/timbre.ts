@@ -207,7 +207,7 @@ export class Brightness {
   }
 }
 
-export type Tone = { expression: number; brightness: number };
+export type Tone = { expression: number; brightness: number; /** 떨림 줄이기 */ steady?: boolean };
 export const DEFAULT_TONE: Tone = { expression: 1, brightness: 0 };
 
 /** 치찰음 줄이기(디에서): ㅅ·ㅊ·ㅆ, 파열음처럼 4.5kHz 위 소리가 낮은 소리보다 훨씬 셀 때

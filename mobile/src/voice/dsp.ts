@@ -251,6 +251,20 @@ export function smoothF0(f0: Float32Array): Float32Array {
   return y;
 }
 
+/** 떨림 줄이기 (옵션): 염소 소리처럼 빠르게 떨리는 음높이(초당 5~10번 흔들림)를,
+ *  유성음 구간 안에서 90ms(9프레임) 평균(로그 음높이)으로 고르게 합니다. 억양처럼 느린 오르내림은 남습니다. */
+export function steadyF0(f0: Float32Array, half = 4): Float32Array {
+  const n = f0.length;
+  const y = Float32Array.from(f0);
+  for (let i = 0; i < n; i++) {
+    if (f0[i] <= 0) continue;
+    let s = 0, m = 0;
+    for (let k = Math.max(0, i - half); k <= Math.min(n - 1, i + half); k++) if (f0[k] > 0) { s += Math.log2(f0[k]); m++; }
+    y[i] = Math.pow(2, s / m);
+  }
+  return y;
+}
+
 /** 잡음 문턱(노이즈 게이트): 말이 없는 동안의 숨소리·배경 잡음은 변환하면 '말처럼' 들리고,
  *  닮은 정도(인덱스)가 내 녹음 조각을 끼워 넣어 말이 반복되는 것처럼 들립니다.
  *  20ms마다 배경 잡음 수준을 따라가며, 그보다 충분히 크지 않은 소리는 부드럽게 0으로 줄입니다. */

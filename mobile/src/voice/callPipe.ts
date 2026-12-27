@@ -29,7 +29,7 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
   let fast = false;
   const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, {
     tailFrames, pitchTracker, indexRate: fast ? 0 : params.indexRate, semitones: params.semitones,
-    target: profile ?? undefined, expression: params.tone.expression,
+    target: profile ?? undefined, expression: params.tone.expression, steady: params.tone.steady,
   }), engine.outHop, { blockFrames: chunk, contextFrames: 50, stableJoin: true });
   const grouped = chunk !== 50;
   // 긴 조각: 통화 쪽은 계속 0.5초씩 주고받고, 변환은 chunk만큼 모일 때마다 한 번에 합니다.

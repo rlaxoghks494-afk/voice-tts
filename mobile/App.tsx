@@ -233,6 +233,9 @@ export default function App() {
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setTone((t) => ({ ...t, expression: Math.max(0.5, Math.round((t.expression - 0.1) * 10) / 10) }))} /></View>
             <View style={{ width: 56 }}><Button title="+" kind="secondary" onPress={() => setTone((t) => ({ ...t, expression: Math.min(1.5, Math.round((t.expression + 0.1) * 10) / 10) }))} /></View>
           </View>
+          <Button title={tone.steady ? '떨림 줄이기: 켜짐' : '떨림 줄이기: 꺼짐'} kind={tone.steady ? undefined : 'secondary'}
+            onPress={() => setTone((t) => ({ ...t, steady: !t.steady }))} />
+          <Text style={styles.small}>목소리가 염소처럼 빠르게 떨리면 켜 보세요. 억양은 남기고 떨림만 고르게 해요. 억양 크기를 100%로 낮추는 것도 도움이 돼요.</Text>
           <View style={[styles.row, { alignItems: 'center' }]}>
             <Text style={[styles.small, { flex: 1 }]}>목소리 밝기: {tone.brightness > 0 ? `+${tone.brightness}` : tone.brightness}{'\n'}(낮추면 굵고 따뜻하게, 높이면 맑고 또렷하게)</Text>
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setTone((t) => ({ ...t, brightness: Math.max(-6, t.brightness - 1) }))} /></View>

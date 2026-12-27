@@ -38,7 +38,7 @@ export async function convertToFile(
     if (st.n >= 20) source = st;
   }
   const target = profile && source ? profile : undefined;
-  const options = { semitones, indexRate, source, target, expression: tone.expression };
+  const options = { semitones, indexRate, source, target, expression: tone.expression, steady: tone.steady };
   if (pitch) {
     stylePitch(pitch, options);
     shapeEndings(pitch, endings, tone.expression);

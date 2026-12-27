@@ -278,3 +278,13 @@ test('내 노래(음 폭이 말할 때보다 넓음)는 멜로디를 누르지 �
   mapPitch(s, { mu: Math.log2(228), sd: 0.2 }, { mu: Math.log2(218), sd: 0.15 });
   assert.ok(Math.abs(s[1] / s[0] - 260 / 200) > 0.01, '말은 폭을 맞춤');
 });
+
+test('떨림 줄이기: 빠른 떨림(초당 8번)은 줄이고 느린 억양은 남김', async () => {
+  const { steadyF0 } = await import('../src/voice/dsp');
+  const n = 200;
+  const f0 = new Float32Array(n).map((_, i) => 200 * Math.pow(2, (0.08 * Math.sin(2 * Math.PI * 8 * i / 100) + 0.3 * i / n) / 1));
+  const y = steadyF0(f0);
+  const wob = (a: Float32Array) => { let s = 0; for (let i = 20; i < n - 20; i++) s += Math.abs(Math.log2(a[i]) - (Math.log2(a[i - 1]) + Math.log2(a[i + 1])) / 2); return s; };
+  assert.ok(wob(y) < wob(f0) * 0.5, `떨림 ${wob(y)} vs ${wob(f0)}`);
+  assert.ok(y[n - 10] / y[10] > 1.15, '억양(느린 오르내림) 유지');
+});
