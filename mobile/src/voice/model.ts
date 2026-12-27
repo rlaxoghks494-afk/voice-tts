@@ -15,27 +15,104 @@ const DEFAULT_META: VoiceMeta = { name: '내 목소리', sr: 40000 };
 
 export const modelDir = () => new Directory(Paths.document, 'voice-model');
 
-const toPath = (uri: string) => decodeURIComponent(uri.replace(/^file:\/\//, ''));
+// 목소리 모델 여러 개: 모델마다 voice.onnx·voice.json·index.onnx를 models/<이름>/ 에 따로 둡니다.
+// contentvec.onnx(말 분석, 약 380MB)는 어느 모델이나 같아서 voice-model/ 에 하나만 둡니다.
+// 예전처럼 voice-model/ 바로 아래에 있는 모델은 '처음 넣은 모델'(id '')로 그대로 씁니다.
+const modelsDir = () => new Directory(modelDir(), 'models');
+const activeFile = () => new File(modelDir(), 'active.txt');
+const VOICE_FILES = ['voice.onnx', 'voice.json', 'index.onnx', 'swift.onnx'] as const;
 
-/** 고른 파일들 중 이름이 맞는 것을 앱 폴더에 복사합니다. 빠진 필수 파일 이름을 돌려줍니다. */
-export async function importModelFiles(picked: { uri: string; name: string }[]): Promise<string[]> {
-  const { copyFile } = require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
+export type ModelEntry = { id: string; name: string };
+
+function slotDir(id: string) { return id ? new Directory(modelsDir(), id) : modelDir(); }
+
+function readName(dir: Directory, fallback: string): string {
+  const f = new File(dir, 'voice.json');
+  if (f.exists) {
+    try { const m = JSON.parse(f.textSync()) as { name?: string }; if (m.name) return m.name; } catch { /* 이름 없음 */ }
+  }
+  return fallback;
+}
+
+/** 들어 있는 목소리 모델 목록 */
+export function listModels(): ModelEntry[] {
+  const out: ModelEntry[] = [];
+  if (new File(modelDir(), 'voice.onnx').exists) out.push({ id: '', name: readName(modelDir(), '처음 넣은 모델') });
+  const md = modelsDir();
+  if (md.exists) {
+    for (const d of md.list()) {
+      if (d instanceof Directory && new File(d, 'voice.onnx').exists) out.push({ id: d.name, name: readName(d, d.name) });
+    }
+  }
+  return out;
+}
+
+export function activeModelId(): string {
+  const f = activeFile();
+  let id = '';
+  if (f.exists) { try { id = f.textSync().trim(); } catch { id = ''; } }
+  const list = listModels();
+  if (list.some((m) => m.id === id)) return id;
+  return list[0]?.id ?? '';
+}
+
+export function setActiveModel(id: string) {
   const dir = modelDir();
   if (!dir.exists) dir.create({ intermediates: true });
-  for (const p of picked) {
-    const name = matchModelFile(p.name);
-    if (!name) continue;
-    const bytes = await copyFile(p.uri, new File(dir, name).uri);
-    if (bytes <= 0) throw new Error(`${p.name} 파일이 비어 있어요. 드라이브에서 다시 받아 주세요.`);
+  const f = activeFile();
+  f.create({ overwrite: true });
+  f.write(id);
+}
+
+/** 모델 지우기 (contentvec와 내 목소리 등록은 그대로) */
+export function deleteModel(id: string) {
+  if (id) { const d = slotDir(id); if (d.exists) d.delete(); }
+  else for (const n of VOICE_FILES) { const f = new File(modelDir(), n); if (f.exists) f.delete(); }
+  setActiveModel(listModels()[0]?.id ?? '');
+}
+
+const voiceDir = () => slotDir(activeModelId());
+
+const toPath = (uri: string) => decodeURIComponent(uri.replace(/^file:\/\//, ''));
+
+/** 고른 파일들 중 이름이 맞는 것을 앱 폴더에 복사합니다. 빠진 필수 파일 이름을 돌려줍니다.
+ *  voice.onnx가 들어 있으면 새 모델로 따로 저장하고(예전 모델은 그대로 남음) 그 모델을 고릅니다.
+ *  voice.onnx 없이 index.onnx 등만 고르면 지금 모델에 합칩니다. */
+export async function importModelFiles(picked: { uri: string; name: string }[]): Promise<string[]> {
+  const { copyFile } = require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
+  const root = modelDir();
+  if (!root.exists) root.create({ intermediates: true });
+  const files = picked.map((p) => ({ ...p, as: matchModelFile(p.name) })).filter((p) => p.as);
+  let target = voiceDir();
+  let newId: string | null = null;
+  if (files.some((p) => p.as === 'voice.onnx')) {
+    const md = modelsDir();
+    if (!md.exists) md.create({ intermediates: true });
+    let n = listModels().length + 1;
+    while (new Directory(md, `model${n}`).exists) n++;
+    newId = `model${n}`;
+    target = new Directory(md, newId);
+    target.create({ intermediates: true });
   }
+  try {
+    for (const p of files) {
+      const dest = p.as === 'contentvec.onnx' ? new File(root, p.as) : new File(target, p.as!);
+      const bytes = await copyFile(p.uri, dest.uri);
+      if (bytes <= 0) throw new Error(`${p.name} 파일이 비어 있어요. 드라이브에서 다시 받아 주세요.`);
+    }
+  } catch (e) {
+    if (newId && target.exists) target.delete();
+    throw e;
+  }
+  if (newId) setActiveModel(newId);
   return missingFiles();
 }
 
 /** 필수 파일 중 없거나 비어 있는 것 */
 export function missingFiles(): string[] {
   const { fileSize } = require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
-  const dir = modelDir();
-  return REQUIRED.filter((m) => { const f = new File(dir, m); return !f.exists || fileSize(f.uri) <= 0; });
+  const where = (m: string) => (m === 'contentvec.onnx' ? modelDir() : voiceDir());
+  return REQUIRED.filter((m) => { const f = new File(where(m), m); return !f.exists || fileSize(f.uri) <= 0; });
 }
 
 export function hasModel(): boolean {
@@ -44,7 +121,7 @@ export function hasModel(): boolean {
   try {
     return missingFiles().length === 0;
   } catch {
-    return REQUIRED.every((m) => new File(dir, m).exists);
+    return REQUIRED.every((m) => new File(m === 'contentvec.onnx' ? dir : voiceDir(), m).exists);
   }
 }
 
@@ -99,7 +176,8 @@ export async function withPitchReader<T>(engine: VoiceEngine | null, analyze: (r
 }
 
 export async function loadEngine(): Promise<VoiceEngine> {
-  const dir = modelDir();
+  const dir = voiceDir();
+  const root = modelDir();
   // 어느 단계에서 꺼졌는지 남기는 기록일 뿐이라, 기록이 실패해도 모델은 엽니다
   // (가상 폰에서 파일 만들기가 가끔 거절돼 모델 열기 전체가 실패한 적이 있음)
   const mark = (stage: string) => {
@@ -125,7 +203,7 @@ export async function loadEngine(): Promise<VoiceEngine> {
     return Session.create(toPath(uri ?? new File(dir, name).uri));
   };
   // 하나씩 열어서 메모리를 한꺼번에 쓰지 않게 하고, 어느 파일에서 문제인지 알 수 있게 합니다.
-  const vec = await open('contentvec.onnx');
+  const vec = await open('contentvec.onnx', new File(root, 'contentvec.onnx').uri);
   const ownSwift = new File(dir, 'swift.onnx');
   let f0: Awaited<ReturnType<typeof open>> | null = null;
   let f0Hop = SWIFT_HOP;

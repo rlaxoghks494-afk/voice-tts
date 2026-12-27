@@ -15,7 +15,7 @@ import { Button, Card, colors, styles } from './src/ui';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
-import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, setFastCompute, setPitchModel, withPitchReader } from './src/voice/model';
+import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, setFastCompute, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel } from './src/voice/model';
 import { convertToFile, measureProfile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
 import { useRealtime } from './src/voice/useRealtime';
@@ -43,6 +43,9 @@ async function readRegistrationAudio(uri: string) {
 
 export default function App() {
   const [engine, setEngine] = useState<VoiceEngine | null>(null);
+  const [models, setModels] = useState(() => listModels());
+  const [activeId, setActiveId] = useState(() => activeModelId());
+  const refreshModels = () => { setModels(listModels()); setActiveId(activeModelId()); };
   const [modelState, setModelState] = useState<'none' | 'loaded-not-open' | 'loading' | 'ready' | 'error'>(hasModel() ? 'loaded-not-open' : 'none');
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
@@ -158,11 +161,27 @@ export default function App() {
         <Text style={styles.small}>버전 {process.env.EXPO_PUBLIC_BUILD ?? '개발용'}</Text>
 
         <Card title="내 목소리 모델"
-          hint={'드라이브 voice-tts/model 에서 voice.onnx, contentvec.onnx, index.onnx 를 골라 주세요. 나머지는 없어도 돼요. 여러 번 나눠 골라도 합쳐집니다.'}>
+          hint={'드라이브 voice-tts/model 에서 voice.onnx, contentvec.onnx, index.onnx 를 골라 주세요. voice.onnx를 넣을 때마다 새 모델로 따로 저장돼서, 여러 모델을 넣고 골라 쓸 수 있어요. contentvec.onnx는 한 번만 넣으면 모든 모델이 같이 써요.'}>
           <Text style={styles.small}>
             {modelState === 'ready' ? `● 준비됨: ${engine?.meta.name} (${engine!.sr / 1000}kHz)` : modelState === 'loading' ? '불러오는 중…' : modelState === 'error' ? '○ 불러오기 실패' : modelState === 'loaded-not-open' ? '✓ 모델 파일이 들어 있어요. 아래 "모델 열기"를 눌러 주세요.' : '○ 아직 모델이 없습니다'}
           </Text>
-          <Button title={ready ? '다른 모델로 바꾸기' : '모델 파일 불러오기'} kind={ready ? 'secondary' : 'primary'} disabled={registering || callWatch} busy={modelState === 'loading'}
+          {models.length > 1 ? (
+            <>
+              <Text style={styles.small}>넣어 둔 모델 ({models.length}개) · 눌러서 바꾸기</Text>
+              {models.map((m) => (
+                <Button key={m.id || 'first'} title={`${m.id === activeId ? '● ' : ''}${m.name}`}
+                  kind={m.id === activeId ? undefined : 'secondary'}
+                  disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live' || (m.id === activeId && ready)}
+                  onPress={() => { setActiveModel(m.id); refreshModels(); openModel(); }} />
+              ))}
+              <Button title="지금 모델 지우기" kind="danger" disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live'}
+                onPress={() => Alert.alert('모델 지우기', `"${models.find((m) => m.id === activeId)?.name}" 모델을 지울까요? 내 목소리 등록은 그대로예요.`, [
+                  { text: '취소', style: 'cancel' },
+                  { text: '지우기', style: 'destructive', onPress: () => { setEngine((old) => { old?.close(); return null; }); deleteModel(activeId); refreshModels(); setModelState(hasModel() ? 'loaded-not-open' : 'none'); } },
+                ])} />
+            </>
+          ) : null}
+          <Button title={models.length ? '모델 추가하기' : '모델 파일 불러오기'} kind={ready ? 'secondary' : 'primary'} disabled={registering || callWatch} busy={modelState === 'loading'}
             onPress={async () => {
               const res = await DocumentPicker.getDocumentAsync({ type: '*/*', multiple: true, copyToCacheDirectory: false });
               if (res.canceled) return;
@@ -175,6 +194,7 @@ export default function App() {
                 Alert.alert('파일을 넣지 못했어요', e?.message ?? String(e));
                 return;
               }
+              refreshModels();
               setModelState(hasModel() ? 'loaded-not-open' : 'none');
               if (missing.length) { Alert.alert('파일이 빠졌어요', `다음 파일도 함께 골라 주세요:\n${missing.join('\n')}`); return; }
               setEngine((old) => { old?.close(); return null; });
