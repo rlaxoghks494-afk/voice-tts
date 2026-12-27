@@ -1,0 +1,47 @@
+# RVC v2 .pth를 폰 앱에서 바로 쓰기 위한 계산 틀(32k·40k·48k)을 만들고, 앱의 .pth 변환 코드(pth.ts)가
+# Applio와 같은 결과를 내는지 검사한 뒤 'rvc-templates' 릴리스에 올립니다. 앱 빌드는 여기서 받아 넣습니다.
+name: RVC pth templates
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["colab/pth_templates.py", "colab/pth_check.py", "mobile/src/voice/pth.ts", "mobile/scripts/pth2weights.ts", ".github/workflows/rvc-templates.yml"]
+  workflow_dispatch:
+
+jobs:
+  templates:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - name: Applio (검증한 버전)
+        run: |
+          git clone -q https://github.com/IAHispano/Applio applio
+          cd applio && git checkout -q a8e5ad4
+      - run: |
+          pip install -q --index-url https://download.pytorch.org/whl/cpu torch torchaudio
+          pip install -q numpy scipy onnx onnxruntime onnxscript onnxslim librosa soundfile einops transformers
+      - name: 틀 만들기 + 검사 준비
+        working-directory: applio
+        run: python ../colab/pth_templates.py --out ../out/templates --check
+      - name: 앱 코드로 .pth 변환
+        working-directory: mobile
+        run: |
+          npm ci --no-audit --no-fund
+          npx tsx scripts/pth2weights.ts ../out/pth-check/test.pth ../out/pth-check/manifest.json ../out/pth-check/app.weights
+      - name: Applio 결과와 비교
+        working-directory: applio
+        run: python ../colab/pth_check.py ../out/pth-check ../out/templates
+      - run: ls -la out/templates
+      - name: Publish
+        if: github.ref_type == 'branch'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view rvc-templates >/dev/null 2>&1 || gh release create rvc-templates --title "RVC v2 templates" --notes "Weightless ONNX graphs (Applio a8e5ad4, HiFi-GAN, f0) for importing .pth on the phone" --prerelease
+          gh release upload rvc-templates out/templates/* --clobber
+          gh release upload rvc-templates out/pth-check/test.pth --clobber
