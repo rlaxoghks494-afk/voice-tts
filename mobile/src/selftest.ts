@@ -105,7 +105,7 @@ export async function runSelftest(engine: VoiceEngine) {
 async function pthSelftest() {
   const { Asset } = require('expo-asset') as typeof import('expo-asset');
   const model = require('./voice/model') as typeof import('./voice/model');
-  const { Session, Tensor } = require('../modules/ort-lite') as typeof import('../modules/ort-lite');
+  const { Session } = require('../modules/ort-lite') as typeof import('../modules/ort-lite');
   const before = model.activeModelId();
   const [a] = await Asset.loadAsync(require('../test/fixtures/test.pth'));
   const t0 = Date.now();
@@ -115,7 +115,23 @@ async function pthSelftest() {
   console.log(`SELFTEST pth imported as ${id} "${entry?.name}" in ${Date.now() - t0} ms`);
   if (!id || id === before) throw new Error('pth import did not add a model');
   const dir = new (require('expo-file-system').Directory)(model.modelDir(), 'models', id);
-  const voice = await Session.create(decodeURIComponent(new File(dir, 'voice.onnx').uri.replace(/^file:\/\//, '')));
+  const path = decodeURIComponent(new File(dir, 'voice.onnx').uri.replace(/^file:\/\//, ''));
+  // 기본 계산과 빠른 계산(XNNPACK) 둘 다 확인합니다 (어느 쪽에서 문제인지 기록에 남게)
+  for (const fast of [false, true]) {
+    model.setFastCompute(fast);
+    console.log(`SELFTEST pth open fast=${fast}`);
+    const voice = await Session.create(path);
+    console.log(`SELFTEST pth opened fast=${fast}`);
+    await runPthVoice(voice);
+    voice.close();
+  }
+  model.setFastCompute(true);
+  model.deleteModel(id);
+  model.setActiveModel(before);
+}
+
+async function runPthVoice(voice: import('../modules/ort-lite').Session) {
+  const { Tensor } = require('../modules/ort-lite') as typeof import('../modules/ort-lite');
   const T = 60;
   const phone = new Float32Array(T * 768);
   for (let i = 0; i < phone.length; i++) phone[i] = Math.sin(i * 0.37) * 0.5;
@@ -127,12 +143,9 @@ async function pthSelftest() {
     pitch: new Tensor('int64', BigInt64Array.from({ length: T }, () => 100n), [1, T]),
     nsff0: new Tensor('float32', new Float32Array(T).fill(220), [1, T]),
   });
-  voice.close();
   const audio = out.audio.data;
   let ok = audio.length > 0;
   for (const v of audio) if (!Number.isFinite(v)) { ok = false; break; }
   console.log(`SELFTEST pth voice ran: ${audio.length} samples (expect ${T * 400}), rms ${rms(audio).toFixed(4)}`);
   if (!ok || audio.length !== T * 400) throw new Error('pth model output wrong');
-  model.deleteModel(id);
-  model.setActiveModel(before);
 }
