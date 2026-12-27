@@ -42,7 +42,9 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
             val range = ((bounds.width() - box.width) / 2).coerceAtLeast(0)
             windowParams.x = (e.rawX.toInt()+dx).coerceIn(-range,range)
             windowParams.y = (e.rawY.toInt()+dy).coerceIn(0,(bounds.height()-box.height).coerceAtLeast(0))
-            runCatching { window.updateViewLayout(box,windowParams) }
+            // 지금 크기(접힌 동그라미는 작게 고정)는 그대로 두고 위치만 옮김
+            val lp = WindowManager.LayoutParams().apply { copyFrom(box.layoutParams as WindowManager.LayoutParams); x = windowParams.x; y = windowParams.y }
+            runCatching { window.updateViewLayout(box,lp) }
           }
         }
         MotionEvent.ACTION_UP -> if (!moved) onTap() else place.edit().putInt("x",windowParams.x).putInt("y",windowParams.y).apply()
@@ -67,10 +69,9 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
         setImageResource(android.R.drawable.ic_btn_speak_now)
         imageTintList = android.content.res.ColorStateList.valueOf(-1)
         scaleType = ImageView.ScaleType.CENTER_INSIDE
-        val pad = dp(9)
+        // 크기: 예전(42dp)의 70% 정도
+        val pad = dp(6)
         setPadding(pad, pad, pad, pad)
-        val size = dp(42)
-        minimumWidth = size; minimumHeight = size
         contentDescription = if (converting) "변환 목소리" else "내 목소리"
         background = GradientDrawable().apply {
           shape = GradientDrawable.OVAL
@@ -79,7 +80,7 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
         }
       }
       draggable(bubble, { bubble }) { expanded = true; last?.invoke() }
-      window.addView(bubble, windowParams)
+      window.addView(bubble, WindowManager.LayoutParams().apply { copyFrom(windowParams); width = dp(30); height = dp(30) })
       view = bubble
       return
     }
