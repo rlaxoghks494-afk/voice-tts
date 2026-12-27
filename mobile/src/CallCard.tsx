@@ -20,7 +20,7 @@ declare class Calls extends NativeModule<{
   setMonitor(on: boolean): void;
   setBtMic(on: boolean): void;
   stop(): void;
-  deliver(key: string, seq: number, pcm: string): void;
+  deliver(key: string, seq: number, pcm: string, ms: number): void;
 }
 
 const api = Platform.OS === 'android' ? requireOptionalNativeModule<Calls>('CallVoice') : null;
@@ -31,7 +31,7 @@ let piping = false;
 function startPipe() {
   if (!api || piping) return;
   piping = true;
-  const pipe = new CallPipe((key, seq, pcm) => api.deliver(key, seq, pcm));
+  const pipe = new CallPipe((key, seq, pcm, ms) => api.deliver(key, seq, pcm, ms));
   api.addListener('callReset', e => pipe.reset(e.key));
   api.addListener('callInput', p => { if (latestSettings) void pipe.push(p, latestSettings); });
 }

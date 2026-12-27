@@ -174,11 +174,11 @@ class CallWatch : Service(), ServiceConnection {
     }
   }
 
-  fun deliver(token: String, seq: Int, pcm: String) {
+  fun deliver(token: String, seq: Int, pcm: String, ms: Int = -1) {
     main.post {
       if (!ending && token == key) {
         val audio = Base64.decode(pcm,Base64.NO_WRAP)
-        send(OUTPUT,Bundle().apply { putInt("epoch",epoch); putInt("seq",seq); putByteArray("audio",audio) })
+        send(OUTPUT,Bundle().apply { putInt("epoch",epoch); putInt("seq",seq); putInt("ms",ms); putByteArray("audio",audio) })
         runCatching { hear(audio) } // 듣기용 소리가 실패해도 통화 변환에는 영향 없음
       }
     }
