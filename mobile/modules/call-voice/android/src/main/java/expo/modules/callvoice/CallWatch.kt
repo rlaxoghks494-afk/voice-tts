@@ -158,7 +158,7 @@ class CallWatch : Service(), ServiceConnection {
         }
         val target = b.getString("target")
         val label = b.getString("label") ?: "통화 대기 중"
-        if (target == null) popup.hide() else {
+        if (target == null) popup.end() else {
           check(target in apps || AUTO in apps)
           popup.show(target,epoch,msg.arg2 == 1,b.getBoolean("failed"),label,b.getStringArrayList("others").orEmpty())
         }

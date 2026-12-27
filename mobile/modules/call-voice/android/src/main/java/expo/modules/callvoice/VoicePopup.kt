@@ -15,12 +15,18 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
       gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
       // 옮긴 자리를 기억해서 다음에도 그 자리에 띄웁니다
       x = place.getInt("x",0); y = place.getInt("y",dp(64))
+      alpha = 0.7f // 뒤 화면이 비쳐 보이게 (투명도 70%)
     }
   private val place get() = context.getSharedPreferences("voice_popup",0)
   private var view: View? = null
   /** 작은 동그라미(접힘)로 떠 있다가 누르면 펼쳐짐. 다시 보여 줄 때도 상태를 기억 */
   private var expanded = false
   private var last: (() -> Unit)? = null
+  /** 지금 팝업을 띄운 통화 앱. 새 통화가 시작되면 펼친 상태로 띄웁니다 */
+  private var shownFor: String? = null
+
+  /** 통화가 끝나면 닫고, 다음 통화는 펼친 상태로 시작 */
+  fun end() { hide(); shownFor = null }
 
   /** 끌면 옮기고, 거의 안 움직이고 떼면 누른 것으로 봄 */
   private fun draggable(v: View, target: () -> View, onTap: () -> Unit) {
@@ -53,6 +59,7 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
 
   fun show(pkg: String, epoch: Int, converting: Boolean, failed: Boolean, label: String, others: List<String> = emptyList()) {
     last = { show(pkg, epoch, converting, failed, label, others) }
+    if (pkg != shownFor) { shownFor = pkg; expanded = true } // 통화 시작: 펼쳐서 바로 고를 수 있게
     hide()
     if (!expanded) {
       // 글자 대신 마이크 아이콘. 색으로 상태를 보여 줍니다 (회색=내 목소리, 파랑=변환, 주황=문제)
@@ -105,7 +112,8 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
       isSelected = !failed && enable == (converting && !probeOnly)
       setTextColor(if (isEnabled) -1 else 0xff969fab.toInt())
       backgroundTintList = android.content.res.ColorStateList.valueOf(if (isSelected) 0xff2462d3.toInt() else 0xff33445d.toInt())
-      setOnClickListener { select(epoch,enable) }
+      // 내 목소리·변환 목소리를 고르면 동그라미로 접힘
+      setOnClickListener { select(epoch,enable); expanded = false; last?.invoke() }
     })
     box.addView(row)
     // 통화 중 마이크를 쓰는 다른 앱이 있으면 눌러서 바꿀 수 있게 (기본은 처음 잡은 앱)
