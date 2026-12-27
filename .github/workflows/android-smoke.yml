@@ -42,6 +42,13 @@ jobs:
       - name: Get FCPE pitch model
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh release download fcpe-model -p fcpe.onnx -D assets --clobber && ls -la assets/fcpe.onnx
+      - name: Get .pth templates and test .pth
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p assets/rvc
+          gh release download rvc-templates -p 'rvc_v2_*' -D assets/rvc --clobber
+          gh release download rvc-templates -p test.pth -D test/fixtures --clobber
+          ls -la assets/rvc test/fixtures/test.pth
       # 목소리 고정 검사 포함: 괜찮았던 APK(e75508f)와 통화 변환 결과가 달라지면 여기서 멈춥니다
       - name: Unit tests (voice golden check)
         if: matrix.models == 'small'

@@ -45,6 +45,12 @@ jobs:
       - name: Get FCPE pitch model
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh release download fcpe-model -p fcpe.onnx -D assets --clobber && ls -la assets/fcpe.onnx
+      - name: Get .pth templates
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p assets/rvc
+          gh release download rvc-templates -p 'rvc_v2_*' -D assets/rvc --clobber
+          ls -la assets/rvc
       # APK마다 버전을 하나씩 올립니다: 1.0.1 → 1.0.2 → ... (예전 APK 모음에 있는 개수 + 1)
       # 설정 > 앱 정보의 버전과 앱 화면의 버전이 똑같습니다.
       - name: Set version
