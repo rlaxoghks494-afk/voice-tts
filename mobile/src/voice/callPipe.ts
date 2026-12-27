@@ -88,9 +88,9 @@ export class CallPipe {
       if (!key || key !== this.key) return;
       try {
         if (!settings.engine || seq !== this.next++) throw new Error('통화 전환 중단');
-        // 계산이 밀려 뒤에 2조각 이상 기다리면, 이 조각은 무음으로 보내 따라잡습니다.
-        // (그대로 두면 계속 밀리다가 '변환 지연'으로 멈춥니다)
-        if (this.waiting >= 2 && this.convert) {
+        // 계산이 밀려 뒤에 3조각 이상 기다리면, 이 조각은 무음으로 보내 따라잡습니다.
+        // (그대로 두면 계속 밀리다가 '변환 지연'으로 멈춥니다. 2조각이면 너무 자주 건너뛰어 말이 뚝뚝 끊겼어요)
+        if (this.waiting >= 3 && this.convert) {
           this.convert.skip(pcm);
           this.deliver(key, seq, fromByteArray(new Uint8Array(rate)));
           return;

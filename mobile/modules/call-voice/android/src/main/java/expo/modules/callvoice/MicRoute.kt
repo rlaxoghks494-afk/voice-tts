@@ -22,7 +22,8 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
   }
   private var io: Thread? = null
   @Volatile private var paused = false
-  private val queue = ArrayBlockingQueue<ByteArray>(3)
+  // 밀렸던 조각이 한꺼번에 도착해도 넘치지 않게 6조각(3초)까지 받아 둡니다 (넘치면 '변환 지연'으로 멈췄음)
+  private val queue = ArrayBlockingQueue<ByteArray>(6)
 
   /** uid: 통화 앱. also: 같은 변환음을 함께 넣어 줄 앱(예: 삼성 음성 녹음 → 녹음에도 변환 목소리) */
   fun open(uid: Int, also: Collection<Int> = emptyList()) {
