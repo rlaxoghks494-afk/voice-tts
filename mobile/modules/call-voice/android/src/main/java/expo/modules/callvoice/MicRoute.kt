@@ -111,8 +111,10 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
         var offset = 0
         // 여유분(지터 버퍼): 변환 조각은 0.3~0.6초 간격으로 들쭉날쭉 도착합니다. 바로 틀면 조금만 늦어도
         // 그 사이에 무음이 끼어 말이 뚝뚝 끊겼어요. 조각 2개(1초)가 모이면 틀기 시작하고,
-        // 다 떨어지면 다시 2개가 모일 때까지 기다립니다. (대신 0.5초 더 늦게 나감)
+        // 다 떨어지면 다시 모일 때까지 기다립니다. 다 떨어질 때마다 여유분을 1개씩(최대 4개, 2초) 늘려서
+        // 폰이 자주 밀리는 통화일수록 덜 끊기게 합니다. (대신 그만큼 늦게 나감)
         var primed = false
+        var need = 2
         while (!paused) {
           if (cellular != null && android.os.SystemClock.elapsedRealtime() >= lastCheck) {
             check(cellular.canWrite(out))
@@ -129,9 +131,16 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
             count = 0
           }
           if (pending == null) {
-            if (!primed && queue.size >= 2) primed = true
+            var start = false
+            if (!primed && queue.size >= need) { primed = true; start = true }
             pending = if (primed) queue.poll() else null
-            if (pending == null) primed = false
+            if (pending == null && primed) { primed = false; need = minOf(4, need + 1) }
+            pending?.let { p ->
+              // 끊기는 자리를 자연스럽게: 다시 시작할 때는 20ms 동안 소리를 키우고,
+              // 다음 조각이 아직 없으면(곧 끊김) 마지막 20ms를 줄여서 '뚝' 소리 없이 이어지게
+              if (start) fade(p, true)
+              if (queue.isEmpty()) fade(p, false)
+            }
           }
           val block = pending ?: silence
           val wrote = out.write(block, offset, minOf(silence.size,block.size - offset), AudioTrack.WRITE_NON_BLOCKING)
@@ -143,6 +152,19 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
           if (read == 0 && wrote == 0) Thread.sleep(3)
         }
       } catch (_: Throwable) { if (!paused) error() }
+    }
+  }
+
+  /** 16비트 소리의 앞(fadeIn) 또는 뒤 20ms를 부드럽게 키우거나 줄임 */
+  private fun fade(pcm: ByteArray, fadeIn: Boolean) {
+    val n = minOf(pcm.size / 2, rate / 50)
+    val total = pcm.size / 2
+    for (k in 0 until n) {
+      val i = if (fadeIn) k else total - 1 - k
+      val g = k.toFloat() / n
+      val v = ((pcm[2 * i].toInt() and 0xff) or (pcm[2 * i + 1].toInt() shl 8)).toShort()
+      val w = (v * g).toInt()
+      pcm[2 * i] = (w and 0xff).toByte(); pcm[2 * i + 1] = (w shr 8).toByte()
     }
   }
 
