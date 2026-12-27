@@ -99,7 +99,7 @@ export function quiet(pcm: string) {
   const x = new Int16Array(b.buffer, b.byteOffset, b.length >> 1);
   let s = 0;
   for (let i = 0; i < x.length; i++) s += x[i] * x[i];
-  return Math.sqrt(s / Math.max(1, x.length)) < 0.008 * 32768;
+  return Math.sqrt(s / Math.max(1, x.length)) < 0.003 * 32768; // 작게 말한 소리까지 버리지 않게 아주 조용할 때만
 }
 
 export class CallPipe {
@@ -133,7 +133,8 @@ export class CallPipe {
         // 밀렸을 때는 말 사이 조용한 조각부터 건너뛰고, 말소리 조각은 2.5초(5조각) 넘게 밀렸을 때만 버립니다.
         // (말소리를 버리면 "여/전히/끈/ㅎ키"처럼 음절이 빠져서)
         if (this.convert && this.chunk !== (settings.chunk ?? 50)) this.convert = undefined; // 조각 길이를 바꾸면 새로
-        if (this.convert && (this.waiting >= 5 || (this.waiting >= 1 && quiet(pcm)))) {
+        // (긴 조각은 모으는 중인 소리까지 버리게 되므로 조용한 조각 건너뛰기를 하지 않음)
+        if (this.convert && (this.waiting >= 5 || (this.waiting >= 1 && this.chunk === 50 && quiet(pcm)))) {
           this.deliver(key, seq, this.convert.skip(pcm, rate) ?? fromByteArray(new Uint8Array(rate)));
           return;
         }

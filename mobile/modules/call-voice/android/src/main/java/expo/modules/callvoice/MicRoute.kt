@@ -109,6 +109,10 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
         var count = 0
         var pending: ByteArray? = null
         var offset = 0
+        // 여유분(지터 버퍼): 변환 조각은 0.3~0.6초 간격으로 들쭉날쭉 도착합니다. 바로 틀면 조금만 늦어도
+        // 그 사이에 무음이 끼어 말이 뚝뚝 끊겼어요. 조각 2개(1초)가 모이면 틀기 시작하고,
+        // 다 떨어지면 다시 2개가 모일 때까지 기다립니다. (대신 0.5초 더 늦게 나감)
+        var primed = false
         while (!paused) {
           if (cellular != null && android.os.SystemClock.elapsedRealtime() >= lastCheck) {
             check(cellular.canWrite(out))
@@ -124,7 +128,11 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
             samples(input.copyOf())
             count = 0
           }
-          if (pending == null) pending = queue.poll()
+          if (pending == null) {
+            if (!primed && queue.size >= 2) primed = true
+            pending = if (primed) queue.poll() else null
+            if (pending == null) primed = false
+          }
           val block = pending ?: silence
           val wrote = out.write(block, offset, minOf(silence.size,block.size - offset), AudioTrack.WRITE_NON_BLOCKING)
           check(wrote >= 0)
