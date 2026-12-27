@@ -11,8 +11,6 @@ export type Prefs = {
   btMic?: boolean;
   monitor?: boolean;
   ambientGate?: boolean;
-  /** 통화 조각 길이 (10ms 단위): 50 / 75 / 100 */
-  chunk?: number;
   fastCompute?: boolean;
   pitchModel?: 'swift' | 'fcpe';
   lastExitSeen?: number;
