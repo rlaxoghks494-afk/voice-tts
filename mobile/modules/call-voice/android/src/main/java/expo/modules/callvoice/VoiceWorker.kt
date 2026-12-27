@@ -183,7 +183,7 @@ class VoiceWorker(private val app: Context) : Binder() {
       val recorders = all.filter { it.second in COMPANIONS }.map { it.first }.toSet()
       // 통화 앱이 아직 연결 중이라 마이크가 준비되지 않았으면 실패로 끝내지 않고,
       // 통화가 잡히는 대로 자동으로 변환 목소리로 바꿉니다.
-      val modeOk = audio.mode == AudioManager.MODE_IN_COMMUNICATION || (pkg in COMPANIONS && audio.mode == AudioManager.MODE_NORMAL)
+      val modeOk = audio.mode == AudioManager.MODE_IN_COMMUNICATION || audio.mode == AudioManager.MODE_NORMAL
       if (!modeOk || audio.isMicrophoneMute ||
         active.isEmpty() || !active.all { it.first == id && it.second == pkg }) {
         gate.select(gate.epoch,false)
@@ -269,11 +269,15 @@ class VoiceWorker(private val app: Context) : Binder() {
     try {
       val mode = audio.mode
       val voip = mode == AudioManager.MODE_IN_COMMUNICATION
-      // 통화가 아닐 때 삼성 음성 녹음이 녹음 중이면, 녹음 앱을 대상으로 변환 목소리를 넣습니다 (녹음본도 변환 목소리로)
+      // 통화가 아닐 때도 마이크를 쓰는 앱(녹음 앱, 음성 메시지, 방송 앱 등)이 있으면 그 앱에 변환 목소리를 넣습니다.
+      // 호출어를 늘 듣는 음성 비서(AUTO_SKIP)와 이 앱 자신은 빼요.
       val idle = mode == AudioManager.MODE_NORMAL
       val active = if ((voip && (auto || selected.isNotEmpty())) || idle) inputs() else emptyList()
-      if (idle) for ((id, name) in active.map { it.first to it.second }.distinct())
-        if (name in COMPANIONS && selected[id] != name && context.packageManager.getPackagesForUid(id)?.singleOrNull() == name) selected[id] = name
+      val idleApps = if (idle) active.map { it.first to it.second }.distinct().filter { (id, name) ->
+        id >= 10000 && id != app.applicationInfo.uid && name !in AUTO_SKIP &&
+          context.packageManager.getPackagesForUid(id)?.singleOrNull() == name
+      } else emptyList()
+      for ((id, name) in idleApps) selected[id] = name
       if (auto) for ((id, name) in active.map { it.first to it.second }.distinct()) {
         if (id in selected || id < 10000 || id == app.applicationInfo.uid || name in AUTO_SKIP || name in COMPANIONS) continue
         if (context.packageManager.getPackagesForUid(id)?.singleOrNull() == name) selected[id] = name
@@ -281,7 +285,8 @@ class VoiceWorker(private val app: Context) : Binder() {
       val pairs = active.map { it.first to it.second }
       val found = if (voip) pairs.distinct().filter { (id, name) -> selected[id] == name && name !in COMPANIONS }.map { it.second }.distinct() else emptyList()
       if (preferred != null && preferred !in found && SystemClock.elapsedRealtime() - lastSeen > HOLD_MS) preferred = null
-      val recorder = if (idle) pairs.firstOrNull { (id, name) -> name in COMPANIONS && selected[id] == name }?.second else null
+      // 지금 잡은 앱이 계속 마이크를 쓰면 그대로, 아니면 처음 보이는 앱
+      val recorder = idleApps.map { it.second }.let { names -> gate.target?.takeIf { it in names } ?: names.firstOrNull() }
       val pkg = recorder ?: callTarget(phone,mode == AudioManager.MODE_IN_CALL,voip,selected,pairs,preferred?.takeIf { it in found } ?: gate.target)
       val changedChoices = found != candidates
       candidates = found
