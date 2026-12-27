@@ -10,6 +10,7 @@ export type Prefs = {
   text?: string;
   btMic?: boolean;
   monitor?: boolean;
+  songMode?: boolean;
   fastCompute?: boolean;
   pitchModel?: 'swift' | 'fcpe';
   lastExitSeen?: number;

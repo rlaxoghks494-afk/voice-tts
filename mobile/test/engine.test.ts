@@ -251,3 +251,17 @@ test('긴 소리는 20초씩 나눠 음높이를 읽고, 시간 순서가 그대
   assert.ok(Math.abs(f0[2500] - 275) < 1, `${f0[2500]}`); // 25초 (두 번째 조각)
   assert.ok(Math.abs(f0[4500] - 375) < 1, `${f0[4500]}`); // 45초 (세 번째 조각)
 });
+
+test('노래 모드: 키만 옮기고 멜로디 폭은 그대로', async () => {
+  const { mapPitch } = await import('../src/voice/timbre');
+  const melody = Float32Array.from([220, 330, 440, 262, 0, 392]);
+  const src = { mu: Math.log2(300), sd: 0.6 };
+  const f0 = Float32Array.from(melody);
+  mapPitch(f0, src, { mu: Math.log2(218), sd: src.sd });
+  const k = f0[0] / melody[0];
+  for (let i = 0; i < f0.length; i++) {
+    if (melody[i] === 0) { assert.equal(f0[i], 0); continue; }
+    assert.ok(Math.abs(f0[i] / melody[i] - k) < 1e-3, '모든 음이 같은 비율로 옮겨짐 (음정 유지)');
+  }
+  assert.ok(Math.abs(k - 218 / 300) < 1e-3);
+});

@@ -54,6 +54,7 @@ export default function App() {
   const [ttsRate, setTtsRate] = useState(prefs.ttsRate ?? 1);
   const [btMic, setBtMic] = useState(prefs.btMic ?? false);
   const [monitor, setMonitor] = useState(prefs.monitor ?? false);
+  const [songMode, setSongMode] = useState(prefs.songMode ?? false);
   const [fastCompute, setFastComputeState] = useState(prefs.fastCompute ?? false);
   const [fcpe, setFcpe] = useState(prefs.pitchModel === 'fcpe');
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
@@ -117,10 +118,10 @@ export default function App() {
     try { await fn(); } catch (e: any) { Alert.alert('문제가 생겼어요', e?.message ?? String(e)); } finally { setBusy(null); setProgress(null); }
   }, []);
 
-  const convertAndSave = useCallback(async (wav16k: Float32Array, prefix: string, endings?: Ending[]) => {
+  const convertAndSave = useCallback(async (wav16k: Float32Array, prefix: string, endings?: Ending[], song = false) => {
     if (!engine) return;
     const t0 = Date.now();
-    const r = await convertToFile(engine, wav16k, semitones, prefix, setProgress, indexRate, profile, tone, endings);
+    const r = await convertToFile(engine, wav16k, semitones, prefix, setProgress, indexRate, profile, tone, endings, song);
     setResultUri(r.uri);
     console.log(`변환 ${(wav16k.length / SR_16K).toFixed(1)}초 → ${((Date.now() - t0) / 1000).toFixed(1)}초 걸림`);
   }, [engine, semitones, indexRate, profile, tone]);
@@ -271,8 +272,11 @@ export default function App() {
           <Button title={busy === 'convert' && progress !== null ? `변환 중… ${Math.round(progress * 100)}%` : '내 목소리로 변환'}
             disabled={callWatch || registering || !ready || !source} busy={busy === 'convert' && progress === null}
             onPress={() => run('convert', async () => {
-              await convertAndSave(await load16k(source!.uri), 'converted');
+              await convertAndSave(await load16k(source!.uri), 'converted', undefined, songMode);
             })} />
+          <Button title={songMode ? '노래 모드: 켜짐' : '노래 모드: 꺼짐'} kind={songMode ? undefined : 'secondary'}
+            onPress={() => setSongMode((v) => { savePrefs({ songMode: !v }); return !v; })} />
+          <Text style={styles.small}>노래를 바꿀 때 켜세요. 멜로디는 그대로 두고 키만 내 음역으로 옮겨요. 반주 없이 목소리만 있는 파일이어야 잘 돼요.</Text>
         </Card>
 
         {resultUri ? (
