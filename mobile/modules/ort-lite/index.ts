@@ -24,6 +24,9 @@ let native: Native | null = null;
 let fast = false;
 /** 빠른 계산(XNNPACK) 켜기/끄기. 다음에 여는 모델부터 적용됩니다. 안 되는 기기면 자동으로 기본 계산 */
 export function setFastCompute(on: boolean) { fast = on; }
+let cores = 4;
+/** 계산에 쓸 코어 수 (기본 4). 다음에 여는 모델부터 적용 */
+export function setComputeCores(n: number) { cores = n; }
 /** 마지막으로 연 파일이 빠른 계산으로 열렸는지 */
 export function lastFast(): boolean { try { return getNative().lastFast(); } catch { return false; } }
 const getNative = () => (native ??= requireNativeModule<Native>('OrtLite'));
@@ -47,8 +50,8 @@ export class Session {
   private constructor(private id: number) {}
 
   /** noFast: 빠른 계산(XNNPACK)을 이 모델만 끔 (.pth에서 만든 모델은 XNNPACK에서 꺼짐) */
-  static async create(path: string, threads = 4, noFast = false): Promise<Session> {
-    return new Session(await getNative().open(path, threads, fast && !noFast));
+  static async create(path: string, threads = 0, noFast = false): Promise<Session> {
+    return new Session(await getNative().open(path, threads || cores, fast && !noFast));
   }
 
   /** 한 세션은 한 번에 하나씩만 계산합니다 (입력/출력 버퍼를 같이 쓰므로). */

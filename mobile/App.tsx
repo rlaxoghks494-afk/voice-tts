@@ -15,7 +15,7 @@ import { Button, Card, colors, styles } from './src/ui';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
-import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, setFastCompute, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel } from './src/voice/model';
+import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, setFastCompute, setComputeCores, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel } from './src/voice/model';
 import { convertToFile, measureProfile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
 import { useRealtime } from './src/voice/useRealtime';
@@ -59,6 +59,7 @@ export default function App() {
   const [monitor, setMonitor] = useState(prefs.monitor ?? false);
   const [ambientGate, setAmbientGate] = useState(prefs.ambientGate ?? false);
   const [fastCompute, setFastComputeState] = useState(prefs.fastCompute ?? false);
+  const [cores, setCores] = useState(prefs.cores ?? 4);
   const [fcpe, setFcpe] = useState(prefs.pitchModel === 'fcpe');
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
 
@@ -81,6 +82,7 @@ export default function App() {
     try {
       // 가상 폰 테스트는 빠른 계산 쪽을 확인합니다 (안 되면 자동으로 기본 계산)
       setFastCompute(SELFTEST || (loadPrefs().fastCompute ?? false));
+      setComputeCores(loadPrefs().cores ?? 4);
       setPitchModel(SELFTEST || loadPrefs().pitchModel === 'fcpe' ? 'fcpe' : 'swift');
       // 다시 열 때는 예전 모델을 먼저 닫아 메모리가 두 배로 쌓이지 않게 합니다
       setEngine((old) => { old?.close(); return null; });
@@ -209,6 +211,12 @@ export default function App() {
             kind={fastCompute ? undefined : 'secondary'}
             onPress={() => setFastComputeState((v) => { savePrefs({ fastCompute: !v }); return !v; })}
           />
+          <Button
+            title={`계산에 쓸 코어: ${cores}개${cores === 4 ? ' (기본)' : ''}`}
+            kind={cores === 4 ? 'secondary' : undefined}
+            onPress={() => setCores((v) => { const n = v === 4 ? 6 : 4; savePrefs({ cores: n }); return n; })}
+          />
+          <Text style={styles.small}>코어를 6개로 늘리면 계산이 빨라져 덜 끊길 수 있지만, 폰이 더 뜨거워지고 통화 앱이 느려질 수도 있어요. "다른 모델로 바꾸기" 후 적용돼요.</Text>
           <Text style={styles.small}>폰 칩에 맞춘 계산 방식이에요. 끊김이 줄 수 있어요. 앱을 다시 켜거나 "다른 모델로 바꾸기" 후 적용되고, 안 맞는 폰이면 자동으로 기본 계산을 써요.</Text>
           <Button
             title={fcpe ? '음높이 읽기: FCPE (더 부드럽게)' : '음높이 읽기: SWIFT (기본)'}

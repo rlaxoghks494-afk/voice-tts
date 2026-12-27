@@ -12,6 +12,8 @@ export type Prefs = {
   monitor?: boolean;
   ambientGate?: boolean;
   fastCompute?: boolean;
+  /** 계산 코어 수 (4 기본, 6) */
+  cores?: number;
   pitchModel?: 'swift' | 'fcpe';
   lastExitSeen?: number;
 };

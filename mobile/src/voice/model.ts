@@ -222,6 +222,7 @@ export function setPitchModel(kind: 'swift' | 'fcpe') { pitchKind = kind; }
 const ort = () => require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
 /** 빠른 계산(XNNPACK) 켜기/끄기. 다음에 모델을 열 때부터 적용 */
 export function setFastCompute(on: boolean) { ort().setFastCompute(on); }
+export function setComputeCores(n: number) { ort().setComputeCores(n); }
 
 export async function withPitchReader<T>(engine: VoiceEngine | null, analyze: (reader: PitchReader) => Promise<T>): Promise<T> {
   if (engine) return analyze(engine);
@@ -259,7 +260,7 @@ export async function loadEngine(): Promise<VoiceEngine> {
   }
   const open = async (name: string, uri?: string, noFast = false) => {
     mark(name);
-    return Session.create(toPath(uri ?? new File(dir, name).uri), 4, noFast);
+    return Session.create(toPath(uri ?? new File(dir, name).uri), 0, noFast);
   };
   // 하나씩 열어서 메모리를 한꺼번에 쓰지 않게 하고, 어느 파일에서 문제인지 알 수 있게 합니다.
   const vec = await open('contentvec.onnx', new File(root, 'contentvec.onnx').uri);
