@@ -63,6 +63,15 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
   return Object.assign(run, { skip });
 }
 
+/** 말이 없는 조용한 조각인지 (원래 마이크 소리 기준, 약 -42dB 아래) */
+export function quiet(pcm: string) {
+  const b = toByteArray(pcm);
+  const x = new Int16Array(b.buffer, b.byteOffset, b.length >> 1);
+  let s = 0;
+  for (let i = 0; i < x.length; i++) s += x[i] * x[i];
+  return Math.sqrt(s / Math.max(1, x.length)) < 0.008 * 32768;
+}
+
 export class CallPipe {
   private key = '';
   private convert?: ReturnType<typeof converter>;
@@ -90,7 +99,9 @@ export class CallPipe {
         if (!settings.engine || seq !== this.next++) throw new Error('통화 전환 중단');
         // 계산이 밀려 뒤에 3조각 이상 기다리면, 이 조각은 무음으로 보내 따라잡습니다.
         // (그대로 두면 계속 밀리다가 '변환 지연'으로 멈춥니다. 2조각이면 너무 자주 건너뛰어 말이 뚝뚝 끊겼어요)
-        if (this.waiting >= 3 && this.convert) {
+        // 밀렸을 때는 말 사이 조용한 조각부터 건너뛰고, 말소리 조각은 2.5초(5조각) 넘게 밀렸을 때만 버립니다.
+        // (말소리를 버리면 "여/전히/끈/ㅎ키"처럼 음절이 빠져서)
+        if (this.convert && (this.waiting >= 5 || (this.waiting >= 1 && quiet(pcm)))) {
           this.convert.skip(pcm);
           this.deliver(key, seq, fromByteArray(new Uint8Array(rate)));
           return;
