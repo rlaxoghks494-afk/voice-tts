@@ -83,9 +83,13 @@ class VoiceWorker(private val app: Context) : Binder() {
           GUARD -> guardService = packet.getBinder("service")
           OUTPUT -> if (capturing && gate.accepts(packet.getInt("epoch")) && !failed) {
             val bytes = packet.getByteArray("audio")
-            if (received >= sent || packet.getInt("seq") != received || bytes == null || route?.offer(bytes) != true)
-              fail("변환 지연 또는 오류")
+            val seq = packet.getInt("seq")
+            // 늦게 온 예전 조각은 버리고, 앱이 건너뛴 번호는 그대로 따라감 (멈추지 않음)
+            if (seq < received) Unit
+            else if (seq >= sent || bytes == null || route?.offer(bytes) != true)
+              fail("변환 오류")
             else {
+              received = seq
               mark = SystemClock.elapsedRealtime()
               if (received == 40) retries = 0 // 20초 넘게 잘 이어지면 다시 시작 횟수를 초기화
               if (received++ == 0) status(if (gate.target == PHONE)
@@ -154,6 +158,8 @@ class VoiceWorker(private val app: Context) : Binder() {
 
   private fun select(epoch: Int, enable: Boolean) {
     val pkg = gate.target ?: return
+    // 멈춘 상태에서 변환 목소리를 다시 누르면 처음부터 다시 연결
+    if (enable && failed && gate.converting && epoch == gate.epoch) { retries = 0; gate.select(epoch,false); select(gate.epoch,true); return }
     if (!gate.select(epoch,enable)) return
     if (!reset()) {
       if (enable) gate.select(gate.epoch,false)

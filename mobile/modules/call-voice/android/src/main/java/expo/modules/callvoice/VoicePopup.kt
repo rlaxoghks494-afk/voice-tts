@@ -101,7 +101,7 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
         converting -> "검사 중"
         else -> "송신 경로 검사"
       }
-      isEnabled = !(enable && (failed || (probeOnly && converting)))
+      isEnabled = !(enable && probeOnly && converting && !failed) // 멈췄을 때는 변환 목소리를 다시 눌러 바로 다시 시작
       isSelected = !failed && enable == (converting && !probeOnly)
       setTextColor(if (isEnabled) -1 else 0xff969fab.toInt())
       backgroundTintList = android.content.res.ColorStateList.valueOf(if (isSelected) 0xff2462d3.toInt() else 0xff33445d.toInt())

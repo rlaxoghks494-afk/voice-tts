@@ -138,7 +138,12 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
     }
   }
 
-  fun offer(data: ByteArray) = !paused && data.size == rate && queue.offer(data)
+  /** 받아 둔 조각이 넘치면 가장 오래된 조각을 버리고 넣는다 (한꺼번에 몰려 와도 변환을 멈추지 않게). */
+  fun offer(data: ByteArray): Boolean {
+    if (paused || data.size != rate) return false
+    while (!queue.offer(data)) queue.poll()
+    return true
+  }
 
   /** 변환 실패 시 원음을 자동으로 재개하지 않고 기존 가상 경로를 유지한다. */
   fun silence() {

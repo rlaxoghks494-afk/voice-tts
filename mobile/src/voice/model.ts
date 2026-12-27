@@ -257,9 +257,9 @@ export async function loadEngine(): Promise<VoiceEngine> {
       if (m.sr) meta = { ...DEFAULT_META, ...m };
     } catch { /* 기본값 사용 */ }
   }
-  const open = async (name: string, uri?: string) => {
+  const open = async (name: string, uri?: string, noFast = false) => {
     mark(name);
-    return Session.create(toPath(uri ?? new File(dir, name).uri));
+    return Session.create(toPath(uri ?? new File(dir, name).uri), 4, noFast);
   };
   // 하나씩 열어서 메모리를 한꺼번에 쓰지 않게 하고, 어느 파일에서 문제인지 알 수 있게 합니다.
   const vec = await open('contentvec.onnx', new File(root, 'contentvec.onnx').uri);
@@ -273,7 +273,9 @@ export async function loadEngine(): Promise<VoiceEngine> {
     } catch (e) { console.log(`ENGINE fcpe unavailable ${(e as Error)?.message ?? e}`); }
   }
   f0 ??= await open('swift.onnx', ownSwift.exists ? ownSwift.uri : await bundledSwift());
-  const voice = await open('voice.onnx');
+  // .pth에서 만든 모델(가중치를 voice.weights에 따로 둔 것)은 빠른 계산(XNNPACK)으로 열면 앱이 꺼져서,
+  // 목소리 모델만 기본 계산으로 엽니다. 나머지(말 분석·음높이)는 그대로 빠른 계산.
+  const voice = await open('voice.onnx', undefined, (meta as { from?: string }).from === 'pth');
   console.log(`ENGINE fast=${ort().lastFast()} pitch=${f0Hop === FCPE_HOP ? 'fcpe' : 'swift'}`);
   // index.onnx는 없어도 됩니다 (있으면 더 닮게)
   const idxFile = new File(dir, 'index.onnx');

@@ -46,8 +46,9 @@ export class Session {
   private queue: Promise<unknown> = Promise.resolve();
   private constructor(private id: number) {}
 
-  static async create(path: string, threads = 4): Promise<Session> {
-    return new Session(await getNative().open(path, threads, fast));
+  /** noFast: 빠른 계산(XNNPACK)을 이 모델만 끔 (.pth에서 만든 모델은 XNNPACK에서 꺼짐) */
+  static async create(path: string, threads = 4, noFast = false): Promise<Session> {
+    return new Session(await getNative().open(path, threads, fast && !noFast));
   }
 
   /** 한 세션은 한 번에 하나씩만 계산합니다 (입력/출력 버퍼를 같이 쓰므로). */
