@@ -1,5 +1,5 @@
 import { fromByteArray, toByteArray } from 'base64-js';
-import { InputLevel, resample } from './dsp';
+import { InputLevel, resample, NoiseGate } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
 import { JOIN_FRAMES, StreamProcessor } from './stream';
 import { Brightness, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
@@ -8,6 +8,8 @@ export type Packet = { key: string; seq: number; rate?: number; pcm: string };
 export type CallSettings = {
   engine: VoiceEngine | null; profile: VoiceProfile | null;
   tone: Tone; indexRate: number; semitones: number;
+  /** 주변 소리 막기 (옵션, 기본 꺼짐): 내 말소리보다 작은 TV·바람 소리는 변환하지 않고 조용히 보냅니다 */
+  ambientGate?: boolean;
 };
 
 function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
@@ -16,6 +18,8 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
   const bright = new Brightness(engine.sr);
   const deEss = new DeEsser(engine.sr);
   const level = new InputLevel();
+  // 문턱: 주변 소리 수준을 천천히 따라가다가 그보다 3배 넘게 큰 소리(내 말)만 통과. 닫히면 5%만 남김
+  const gate = new NoiseGate(3, 0.006, 0.05);
   let params: CallSettings;
   // 통화는 0.5초 조각을 0.5초 안에 끝내야 합니다. 밀리기 시작하면(평균 420ms 초과)
   // 가장 무거운 닮은 정도(인덱스) 계산을 잠시 끄고, 여유가 생기면(300ms 미만) 다시 켭니다.
@@ -33,7 +37,8 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
   const run = async (pcm: string, settings: CallSettings, seq: number, rate: number) => {
     if (rate !== 16000 && rate !== 48000) throw new Error("송신 형식 오류");
     params = settings;
-    const input = decode(pcm);
+    const raw = decode(pcm);
+    const input = settings.ambientGate ? gate.process(raw) : raw;
     const t0 = Date.now();
     let [out] = await proc.feed(level.process(input));
     const ms = Date.now() - t0;
@@ -51,7 +56,10 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
   };
   /** 밀린 조각: 변환은 건너뛰고 앞 문맥으로만 씁니다. 음높이·음색 맞춤 상태는 그대로 이어 가서,
    *  다음 조각부터 같은 목소리로 계속됩니다. (변환하는 조각의 소리 처리는 바뀌지 않음) */
-  const skip = (pcm: string) => proc.skip(level.process(decode(pcm)));
+  const skip = (pcm: string) => {
+    const raw = decode(pcm);
+    proc.skip(level.process(params?.ambientGate ? gate.process(raw) : raw));
+  };
   return Object.assign(run, { skip });
 }
 

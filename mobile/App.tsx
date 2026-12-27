@@ -57,6 +57,7 @@ export default function App() {
   const [ttsRate, setTtsRate] = useState(prefs.ttsRate ?? 1);
   const [btMic, setBtMic] = useState(prefs.btMic ?? false);
   const [monitor, setMonitor] = useState(prefs.monitor ?? false);
+  const [ambientGate, setAmbientGate] = useState(prefs.ambientGate ?? false);
   const [fastCompute, setFastComputeState] = useState(prefs.fastCompute ?? false);
   const [fcpe, setFcpe] = useState(prefs.pitchModel === 'fcpe');
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
@@ -247,7 +248,8 @@ export default function App() {
           ))}
         </Card>
 
-        <CallCard btMic={btMic} monitor={monitor} setMonitor={setMonitor} settings={{ engine: ready ? engine : null, profile, tone, indexRate, semitones }}
+        <CallCard btMic={btMic} monitor={monitor} setMonitor={setMonitor} settings={{ engine: ready ? engine : null, profile, tone, indexRate, semitones, ambientGate }}
+          ambientGate={ambientGate} setAmbientGate={(on) => { setAmbientGate(on); savePrefs({ ambientGate: on }); }}
           blocked={recording || !!busy || realtime.status === 'live' || realtime.status === 'starting'}
           onActive={setCallWatch} />
 

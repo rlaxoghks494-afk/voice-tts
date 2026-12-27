@@ -37,9 +37,9 @@ function startPipe() {
 }
 const showError = () => Alert.alert('통화 팝업', '권한과 Shizuku 연결을 확인하고 다시 시도해 주세요.');
 
-export function CallCard({ settings, blocked, onActive, btMic = false, monitor = false, setMonitor }: {
+export function CallCard({ settings, blocked, onActive, btMic = false, monitor = false, setMonitor, ambientGate = false, setAmbientGate }: {
   settings: CallSettings; blocked: boolean; onActive: (active: boolean) => void; btMic?: boolean;
-  monitor?: boolean; setMonitor?: (on: boolean) => void;
+  monitor?: boolean; setMonitor?: (on: boolean) => void; ambientGate?: boolean; setAmbientGate?: (on: boolean) => void;
 }) {
   const [state, setState] = useState(() => api?.state());
   const [waiting, setWaiting] = useState(false);
@@ -95,6 +95,9 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
         kind={monitor ? undefined : 'secondary'}
         onPress={() => { const on = !monitor; setMonitor?.(on); try { api.setMonitor(on); } catch {} }} />
       <Text style={styles.small}>이어폰(유선·블루투스)으로 통화할 때만 들려요. 스피커·수화기에선 메아리 때문에 틀지 않아요. 통화 중에도 바로 켜고 끌 수 있어요.</Text>
+      <Button title={ambientGate ? '주변 소리 막기: 켜짐' : '주변 소리 막기: 꺼짐'} kind={ambientGate ? undefined : 'secondary'}
+        onPress={() => setAmbientGate?.(!ambientGate)} />
+      <Text style={styles.small}>TV·바람 소리가 내 목소리로 바뀌어 나가면 켜세요. 내 말보다 작은 소리는 변환하지 않아요. 말 시작이 살짝 잘리면 꺼 주세요. 통화 중에도 바로 바뀌어요.</Text>
       <Text style={styles.small}>{state.text}</Text>
       {state.active ? <Button title="통화 팝업 끄기" kind="danger" onPress={() => api.stop()} />
         : <Button title={settings.engine ? '통화 팝업 켜기' : '먼저 모델을 열어 주세요'} busy={waiting}
