@@ -1,5 +1,5 @@
 import { fromByteArray, toByteArray } from 'base64-js';
-import { InputLevel, resample, NoiseGate } from './dsp';
+import { concat, InputLevel, resample, NoiseGate } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
 import { JOIN_FRAMES, StreamProcessor } from './stream';
 import { Brightness, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
@@ -10,9 +10,11 @@ export type CallSettings = {
   tone: Tone; indexRate: number; semitones: number;
   /** 주변 소리 막기 (옵션, 기본 꺼짐): 내 말소리보다 작은 TV·바람 소리는 변환하지 않고 조용히 보냅니다 */
   ambientGate?: boolean;
+  /** 조각 길이 (10ms 단위): 50 = 0.5초(기본), 75, 100. 길수록 덜 끊기고 더 늦게 나감 */
+  chunk?: number;
 };
 
-function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
+function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50) {
   const pitchTracker = new PitchTracker();
   const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
   const bright = new Brightness(engine.sr);
@@ -28,7 +30,21 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
   const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, {
     tailFrames, pitchTracker, indexRate: fast ? 0 : params.indexRate, semitones: params.semitones,
     target: profile ?? undefined, expression: params.tone.expression,
-  }), engine.outHop, { blockFrames: 50, contextFrames: 50, stableJoin: true });
+  }), engine.outHop, { blockFrames: chunk, contextFrames: 50, stableJoin: true });
+  const grouped = chunk !== 50;
+  // 긴 조각: 통화 쪽은 계속 0.5초씩 주고받고, 변환은 chunk만큼 모일 때마다 한 번에 합니다.
+  // 나온 소리는 여기 쌓아 두고 0.5초씩 꺼내 보냅니다 (처음에 0.5초 무음을 깔아 늦게 나가는 대신 끊기지 않게).
+  let fifo: Float32Array = new Float32Array(0);
+  let primed = false;
+  const pop = (rate: number) => {
+    const n = rate / 2;
+    if (!primed) { primed = true; fifo = concat([new Float32Array(n), fifo]); }
+    const audio = new Int16Array(n);
+    const m = Math.min(n, fifo.length);
+    for (let i = 0; i < m; i++) audio[i] = Math.round(Math.max(-1, Math.min(1, fifo[i])) * 32767);
+    fifo = fifo.slice(m);
+    return fromByteArray(new Uint8Array(audio.buffer));
+  };
   const decode = (pcm: string) => {
     const bytes = toByteArray(pcm);
     if (bytes.length !== 16000) throw new Error('입력 길이 오류');
@@ -40,6 +56,19 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
     const raw = decode(pcm);
     const input = settings.ambientGate ? gate.process(raw) : raw;
     const t0 = Date.now();
+    if (grouped) {
+      for (let out of (await proc.feed(level.process(input))) as Float32Array[]) {
+        const ms = (Date.now() - t0) * 50 / chunk; // 0.5초 기준으로 맞춰 같은 문턱 사용
+        avgMs = avgMs ? 0.6 * avgMs + 0.4 * ms : ms;
+        if (!fast && (avgMs > 420 || ms > 480)) fast = true;
+        else if (fast && avgMs < 300) fast = false;
+        if (eq) { eq.observe(out); out = eq.process(out); }
+        const y = resample(bright.process(deEss.process(out), params.tone.brightness), engine.sr, rate);
+        if (!y.every(Number.isFinite)) throw new Error('출력 오류');
+        fifo = concat([fifo, y]);
+      }
+      return pop(rate);
+    }
     let [out] = await proc.feed(level.process(input));
     const ms = Date.now() - t0;
     avgMs = avgMs ? 0.6 * avgMs + 0.4 * ms : ms;
@@ -56,9 +85,10 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null) {
   };
   /** 밀린 조각: 변환은 건너뛰고 앞 문맥으로만 씁니다. 음높이·음색 맞춤 상태는 그대로 이어 가서,
    *  다음 조각부터 같은 목소리로 계속됩니다. (변환하는 조각의 소리 처리는 바뀌지 않음) */
-  const skip = (pcm: string) => {
+  const skip = (pcm: string, rate: number): string | null => {
     const raw = decode(pcm);
     proc.skip(level.process(params?.ambientGate ? gate.process(raw) : raw));
+    return grouped ? pop(rate) : null; // 긴 조각은 쌓아 둔 소리를 먼저 보냄
   };
   return Object.assign(run, { skip });
 }
@@ -77,6 +107,7 @@ export class CallPipe {
   private convert?: ReturnType<typeof converter>;
   private queue = Promise.resolve();
   private next = 0;
+  private chunk = 50;
 
   constructor(private deliver: (key: string, seq: number, pcm: string) => void) {}
 
@@ -101,12 +132,13 @@ export class CallPipe {
         // (그대로 두면 계속 밀리다가 '변환 지연'으로 멈춥니다. 2조각이면 너무 자주 건너뛰어 말이 뚝뚝 끊겼어요)
         // 밀렸을 때는 말 사이 조용한 조각부터 건너뛰고, 말소리 조각은 2.5초(5조각) 넘게 밀렸을 때만 버립니다.
         // (말소리를 버리면 "여/전히/끈/ㅎ키"처럼 음절이 빠져서)
+        if (this.convert && this.chunk !== (settings.chunk ?? 50)) this.convert = undefined; // 조각 길이를 바꾸면 새로
         if (this.convert && (this.waiting >= 5 || (this.waiting >= 1 && quiet(pcm)))) {
-          this.convert.skip(pcm);
-          this.deliver(key, seq, fromByteArray(new Uint8Array(rate)));
+          this.deliver(key, seq, this.convert.skip(pcm, rate) ?? fromByteArray(new Uint8Array(rate)));
           return;
         }
-        this.convert ??= converter(settings.engine, settings.profile);
+        this.chunk = settings.chunk ?? 50;
+        this.convert ??= converter(settings.engine, settings.profile, this.chunk);
         const result = await this.convert(pcm, settings, seq, rate);
         if (key === this.key) this.deliver(key, seq, result);
       } catch {

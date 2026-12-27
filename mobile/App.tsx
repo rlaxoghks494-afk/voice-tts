@@ -58,6 +58,7 @@ export default function App() {
   const [btMic, setBtMic] = useState(prefs.btMic ?? false);
   const [monitor, setMonitor] = useState(prefs.monitor ?? false);
   const [ambientGate, setAmbientGate] = useState(prefs.ambientGate ?? false);
+  const [chunk, setChunk] = useState(prefs.chunk ?? 50);
   const [fastCompute, setFastComputeState] = useState(prefs.fastCompute ?? false);
   const [fcpe, setFcpe] = useState(prefs.pitchModel === 'fcpe');
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
@@ -248,8 +249,9 @@ export default function App() {
           ))}
         </Card>
 
-        <CallCard btMic={btMic} monitor={monitor} setMonitor={setMonitor} settings={{ engine: ready ? engine : null, profile, tone, indexRate, semitones, ambientGate }}
+        <CallCard btMic={btMic} monitor={monitor} setMonitor={setMonitor} settings={{ engine: ready ? engine : null, profile, tone, indexRate, semitones, ambientGate, chunk }}
           ambientGate={ambientGate} setAmbientGate={(on) => { setAmbientGate(on); savePrefs({ ambientGate: on }); }}
+          chunk={chunk} setChunk={(n) => { setChunk(n); savePrefs({ chunk: n }); }}
           blocked={recording || !!busy || realtime.status === 'live' || realtime.status === 'starting'}
           onActive={setCallWatch} />
 

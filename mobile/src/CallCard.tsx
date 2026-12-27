@@ -37,9 +37,10 @@ function startPipe() {
 }
 const showError = () => Alert.alert('통화 팝업', '권한과 Shizuku 연결을 확인하고 다시 시도해 주세요.');
 
-export function CallCard({ settings, blocked, onActive, btMic = false, monitor = false, setMonitor, ambientGate = false, setAmbientGate }: {
+export function CallCard({ settings, blocked, onActive, btMic = false, monitor = false, setMonitor, ambientGate = false, setAmbientGate, chunk = 50, setChunk }: {
   settings: CallSettings; blocked: boolean; onActive: (active: boolean) => void; btMic?: boolean;
   monitor?: boolean; setMonitor?: (on: boolean) => void; ambientGate?: boolean; setAmbientGate?: (on: boolean) => void;
+  chunk?: number; setChunk?: (n: number) => void;
 }) {
   const [state, setState] = useState(() => api?.state());
   const [waiting, setWaiting] = useState(false);
@@ -98,6 +99,9 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
       <Button title={ambientGate ? '주변 소리 막기: 켜짐' : '주변 소리 막기: 꺼짐'} kind={ambientGate ? undefined : 'secondary'}
         onPress={() => setAmbientGate?.(!ambientGate)} />
       <Text style={styles.small}>TV·바람 소리가 내 목소리로 바뀌어 나가면 켜세요. 내 말보다 작은 소리는 변환하지 않아요. 말 시작이 살짝 잘리면 꺼 주세요. 통화 중에도 바로 바뀌어요.</Text>
+      <Button title={`조각 길이: ${chunk / 100}초${chunk === 50 ? ' (기본)' : ''}`} kind={chunk === 50 ? 'secondary' : undefined}
+        onPress={() => setChunk?.(chunk === 50 ? 75 : chunk === 75 ? 100 : 50)} />
+      <Text style={styles.small}>길게 하면 폰이 할 일이 줄어 덜 끊기는 대신 목소리가 늦게 나가요 (0.75초는 약 0.25~0.5초, 1초는 약 0.5초 더). 통화 중에도 바뀌어요.</Text>
       <Text style={styles.small}>{state.text}</Text>
       {state.active ? <Button title="통화 팝업 끄기" kind="danger" onPress={() => api.stop()} />
         : <Button title={settings.engine ? '통화 팝업 켜기' : '먼저 모델을 열어 주세요'} busy={waiting}

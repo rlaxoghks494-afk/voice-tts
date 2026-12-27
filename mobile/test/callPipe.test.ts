@@ -75,3 +75,21 @@ test('계산이 밀리면 조각을 무음으로 건너뛰어 따라잡고, 변�
   assert.equal(outputs.length, 8);
   assert.notEqual(outputs[7], '');
 });
+
+test('긴 조각(0.75초·1초): 통화 쪽에는 계속 0.5초씩 보내고, 처음 0.5초 무음 뒤로 변환 소리가 이어짐', async () => {
+  for (const chunk of [75, 100]) {
+    let calls = 0;
+    // 엔진 출력: 요청한 길이(tail)만큼 0.5 값으로 채움 (40kHz, 10ms = 400샘플)
+    const { pipe, settings, outputs } = setup(async () => new Float32Array(0));
+    settings.engine = { sr: 40000, outHop: 400, convert: async (_w: Float32Array, o: { tailFrames: number }) => { calls++; return new Float32Array(o.tailFrames * 400).fill(0.5); } } as unknown as VoiceEngine;
+    settings.chunk = chunk;
+    const loud = Buffer.from(new Int16Array(8000).fill(8000).buffer).toString('base64');
+    for (let seq = 0; seq < 12; seq++) await pipe.push({ key: 'A', seq, pcm: loud }, settings);
+    assert.equal(outputs.length, 12);
+    for (const pcm of outputs) assert.equal(Buffer.from(pcm, 'base64').length, 48000);
+    const level = (pcm: string) => { const a = new Int16Array(Buffer.from(pcm, 'base64').buffer.slice(0)); return Math.max(...a.map(Math.abs)); };
+    assert.equal(level(outputs[0]), 0, '처음 0.5초는 무음');
+    for (let i = 3; i < 12; i++) assert.ok(level(outputs[i]) > 1000, `${chunk}: ${i}번째 조각에 소리`);
+    assert.ok(calls <= Math.ceil(12 * 50 / chunk), `${chunk}: 계산 횟수 ${calls}`);
+  }
+});
