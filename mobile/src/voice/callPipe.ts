@@ -90,7 +90,7 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
     proc.skip(level.process(params?.ambientGate ? gate.process(raw) : raw));
     return grouped ? pop(rate) : null; // 긴 조각은 쌓아 둔 소리를 먼저 보냄
   };
-  return Object.assign(run, { skip });
+  return Object.assign(run, { skip, idle: () => proc.idle });
 }
 
 /** 말이 없는 조용한 조각인지 (원래 마이크 소리 기준, 약 -42dB 아래) */
@@ -134,7 +134,7 @@ export class CallPipe {
         // (말소리를 버리면 "여/전히/끈/ㅎ키"처럼 음절이 빠져서)
         if (this.convert && this.chunk !== (settings.chunk ?? 50)) this.convert = undefined; // 조각 길이를 바꾸면 새로
         // (긴 조각은 모으는 중인 소리까지 버리게 되므로 조용한 조각 건너뛰기를 하지 않음)
-        if (this.convert && (this.waiting >= 5 || (this.waiting >= 1 && this.chunk === 50 && quiet(pcm)))) {
+        if (this.convert && (this.waiting >= 5 || (this.waiting >= 1 && quiet(pcm) && (this.chunk === 50 || this.convert.idle())))) {
           this.deliver(key, seq, this.convert.skip(pcm, rate) ?? fromByteArray(new Uint8Array(rate)));
           return;
         }

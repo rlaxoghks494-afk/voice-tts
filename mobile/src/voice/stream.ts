@@ -48,6 +48,9 @@ export class StreamProcessor {
   }
 
   /** 밀렸을 때: 이 입력은 변환하지 않고 다음 블록의 앞 문맥으로만 씁니다 (상태는 그대로 이어 감) */
+  /** 다음 블록을 채우려고 모아 둔 소리가 없는지 (건너뛰어도 말이 사라지지 않는 때) */
+  get idle() { return this.pending.length === 0; }
+
   skip(chunk: Float32Array) {
     const window = concat([this.history, this.pending, chunk]);
     this.pending = new Float32Array(0);
