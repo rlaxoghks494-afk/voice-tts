@@ -2,7 +2,7 @@ import { NativeModule, requireOptionalNativeModule } from 'expo-modules-core';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, PermissionsAndroid, Platform, Text } from 'react-native';
 import { Button, Card, colors, styles } from './ui';
-import { CallPipe, warmCall, type CallSettings, type Packet } from './voice/callPipe';
+import { CallPipe, type CallSettings, type Packet } from './voice/callPipe';
 
 type Choice = { pkg: string; name: string };
 type State = { active: boolean; text: string; inCall?: boolean };
@@ -63,7 +63,10 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
     const engine = settings.engine;
     if (!state?.active || state?.inCall || !engine || warmed.current === engine) return;
     warmed.current = engine;
-    void warmCall(engine, settings).catch(() => { warmed.current = null; });
+    // 1.0.5 방식: 1초짜리 한 번만 (8번 돌리던 1.0.6~1.0.8은 팝업을 켜자마자 통화하면 첫 조각들이 밀렸음, 12-28 되돌림)
+    const x = new Float32Array(16000);
+    for (let i = 0; i < x.length; i++) x[i] = 0.1 * Math.sin(i / 8) * Math.sin(i / 3000);
+    void engine.convert(x, { tailFrames: 50 }).catch(() => { warmed.current = null; });
   }, [state?.active, state?.inCall, settings.engine]);
   // 팝업을 켜 둔 것만으로는 잠그지 않고, 실제로 통화가 잡혔을 때만 다른 기능을 잠급니다
   useEffect(() => { onActive(!!state?.inCall || waiting); }, [state?.inCall, waiting, onActive]);
