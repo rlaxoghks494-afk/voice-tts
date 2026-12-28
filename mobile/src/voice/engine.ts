@@ -98,6 +98,8 @@ export type ConvertOptions = {
   tailFrames?: number;
   /** 0~1: 내 녹음에서 찾은 소리 조각을 얼마나 섞을지 (index.onnx가 있을 때) */
   indexRate?: number;
+  /** 가볍게: 무거운 index.onnx(1만 묶음) 대신 내 녹음 조각(128묶음)만 찾기. 통화가 밀릴 때 씀 */
+  lite?: boolean;
   /** 실시간: 조각 사이 음높이 이어 주기 */
   pitchTracker?: PitchTracker;
   /** 내 목소리의 높이·억양 폭. 누가 말하든 여기에 맞춥니다 */
@@ -212,6 +214,20 @@ export class VoiceEngine extends PitchReader {
   setMine(m: MineFeats | null) { this.mine = m; }
   get hasMine() { return !!this.mine; }
 
+  /** 내 녹음 조각이 모델 index에 이미 있는 것과 거의 같은지 (같은 녹음으로 학습·등록한 경우). 평균 코사인 유사도 */
+  async indexSimilarity(m: MineFeats): Promise<number | null> {
+    if (!this.index) return null;
+    const T = this.Tensor;
+    const got = (await this.index.run({ feats: new T('float32', m.centers, [1, m.k, m.c]), rate: new T('float32', new Float32Array([1]), [1]) })).mixed.data as Float32Array;
+    let sum = 0;
+    for (let j = 0; j < m.k; j++) {
+      let ab = 0, aa = 0, bb = 0;
+      for (let e = 0; e < m.c; e++) { const a = m.centers[j * m.c + e], b = got[j * m.c + e]; ab += a * b; aa += a * a; bb += b * b; }
+      sum += ab / Math.sqrt(aa * bb + 1e-12);
+    }
+    return sum / m.k;
+  }
+
   /** 녹음에서 말소리가 있는 프레임의 말 분석 특징만 모읍니다 (10초씩, 최대 3분) */
   async speechFeatures(wav16k: Float32Array): Promise<{ data: Float32Array; n: number; c: number }> {
     const T = this.Tensor;
@@ -255,7 +271,8 @@ export class VoiceEngine extends PitchReader {
     let feats50 = vecOut.data as Float32Array;
     const orig50 = feats50;
     const indexRate = opts.indexRate ?? DEFAULT_INDEX_RATE;
-    if (this.index && indexRate > 0) {
+    const lite = !!opts.lite && !!this.mine;
+    if (this.index && indexRate > 0 && !lite) {
       // 내 녹음에서 가장 가까운 소리 조각을 섞어 더 닮게 (Applio index_rate와 같음)
       // 실시간은 뒤쪽(새로 내보낼 부분)만 섞습니다. 인덱스 계산(프레임 × 1만 묶음)이 무거워서
       // 앞쪽 문맥까지 섞으면 폰이 0.5초 안에 못 끝내 끊겼습니다.
@@ -268,7 +285,7 @@ export class VoiceEngine extends PitchReader {
       const out = from ? Float32Array.from(feats50) : new Float32Array(t50 * c);
       out.set(mixed.mixed.data as Float32Array, from * c);
       // 등록한 내 녹음의 말소리 조각도 반반 섞기: 모델이 찾은 조각(idx)과 내 녹음에서 찾은 조각(mine)을 같은 비율로
-      if (this.mine && this.mine.c === c) {
+      if (this.mine && this.mine.c === c && !this.mine.same) {
         const mine = retrieve(orig50, from, t50, this.mine);
         for (let i = 0; i < mine.length; i++) {
           const o = from * c + i;
@@ -277,7 +294,7 @@ export class VoiceEngine extends PitchReader {
         }
       }
       feats50 = out;
-    } else if (this.mine && this.mine.c === c && indexRate > 0) {
+    } else if (this.mine && this.mine.c === c && indexRate > 0 && (lite || !this.index)) {
       // 모델에 index.onnx가 없으면 내 녹음 조각만 섞기
       const tail50 = opts.tailFrames ? Math.min(t50, Math.ceil(opts.tailFrames / 2) + 3) : t50;
       const from = t50 - tail50;

@@ -1,7 +1,8 @@
 /** 내 녹음의 말소리 조각 (녹음 파일로 등록할 때 만듦).
  *  모델의 index.onnx는 학습할 때 쓴 녹음에서만 비슷한 조각을 찾습니다. 여기서는 등록한 녹음 파일의
  *  말소리 특징(contentvec)도 K개 묶음으로 저장해 두고, 변환할 때 같이 찾아 섞어서 지금 내 녹음에 더 가깝게 합니다. */
-export type MineFeats = { k: number; c: number; centers: Float32Array };
+/** same: 모델 index에 이미 있는 말소리와 거의 같음 → 평소엔 섞지 않고, 통화가 밀릴 때 가벼운 대신용으로만 씀 */
+export type MineFeats = { k: number; c: number; centers: Float32Array; same?: boolean };
 
 export const MINE_K = 128;
 
@@ -64,10 +65,10 @@ export function retrieve(feats: Float32Array, from: number, t: number, mine: Min
   return out;
 }
 
-/** 저장 형식: [k, c] (float32 2개) + 묶음 */
+/** 저장 형식: [k, c, same] (float32 3개) + 묶음 */
 export function encodeMine(m: MineFeats): Uint8Array {
-  const a = new Float32Array(2 + m.centers.length);
-  a[0] = m.k; a[1] = m.c; a.set(m.centers, 2);
+  const a = new Float32Array(3 + m.centers.length);
+  a[0] = m.k; a[1] = m.c; a[2] = m.same ? 1 : 0; a.set(m.centers, 3);
   return new Uint8Array(a.buffer);
 }
 
@@ -75,6 +76,6 @@ export function decodeMine(bytes: Uint8Array): MineFeats | null {
   if (bytes.byteLength < 8 || bytes.byteLength % 4) return null;
   const a = new Float32Array(bytes.slice().buffer);
   const k = a[0], c = a[1];
-  if (!(k > 0 && c > 0) || a.length !== 2 + k * c || !a.every(Number.isFinite)) return null;
-  return { k, c, centers: a.slice(2) };
+  if (!(k > 0 && c > 0) || a.length !== 3 + k * c || !a.every(Number.isFinite)) return null;
+  return { k, c, same: a[2] === 1, centers: a.slice(3) };
 }

@@ -315,3 +315,23 @@ test('녹음 말소리 조각: 묶기·찾기·저장 형식, 엔진에 넣으�
   const zero1 = await e.convert(x, { indexRate: 0 });
   assert.deepEqual(Array.from(zero1), Array.from(zero0));
 });
+
+test('가볍게(lite): 내 녹음 조각이 있으면 index 대신 그걸로 찾고, 없으면 지금과 같음', async () => {
+  const { kmeans } = await import('../src/voice/mine');
+  const open = (f: string) => InferenceSession.create(path.join(dir, f));
+  const e = new VoiceEngine(Tensor as any, await open('contentvec.onnx'), await open('swift.onnx'), await open('voice.onnx'), { name: 't', sr: 40000 }, await open('index.onnx'));
+  const x = tone(16000);
+  const a = await e.convert(x, { indexRate: 0.75 });
+  const b = await e.convert(x, { indexRate: 0.75, lite: true });
+  assert.deepEqual(Array.from(b), Array.from(a), '조각 없으면 lite도 index 그대로');
+  const f = await e.speechFeatures(x);
+  const m = { k: 4, c: f.c, centers: kmeans(f.data, f.n, f.c, 4, 3), same: true };
+  const sim = await e.indexSimilarity(m);
+  assert.ok(sim !== null && Number.isFinite(sim));
+  e.setMine(m);
+  const same = await e.convert(x, { indexRate: 0.75 });
+  assert.deepEqual(Array.from(same), Array.from(a), '같은 녹음(same)이면 평소엔 섞지 않음');
+  const lite = await e.convert(x, { indexRate: 0.75, lite: true });
+  assert.equal(lite.length, a.length);
+  assert.ok(lite.every(Number.isFinite));
+});

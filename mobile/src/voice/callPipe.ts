@@ -28,7 +28,7 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
   let avgMs = 0;
   let fast = false;
   const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, {
-    tailFrames, pitchTracker, indexRate: fast ? 0 : params.indexRate, semitones: params.semitones,
+    tailFrames, pitchTracker, indexRate: fast && !engine.hasMine ? 0 : params.indexRate, lite: fast, semitones: params.semitones,
     target: profile ?? undefined, expression: params.tone.expression, steady: params.tone.steady,
   }), engine.outHop, { blockFrames: chunk, contextFrames: chunk === 50 ? 50 : 30, stableJoin: true });
   const grouped = chunk !== 50;

@@ -320,7 +320,12 @@ export async function saveMineFrom(engine: VoiceEngine, samples: Float32Array): 
   const pick = new Float32Array(use * c);
   for (let i = 0; i < use; i++) { const j = Math.floor((i * n) / use); pick.set(data.subarray(j * c, j * c + c), i * c); }
   const centers = kmeans(pick, use, c, MINE_K, 6);
-  const m = { k: centers.length / c, c, centers };
+  const m: MineFeats = { k: centers.length / c, c, centers };
+  // 학습에 쓴 녹음과 같은 파일이면 index에 이미 있는 말소리라 평소엔 섞지 않습니다 (발음이 뭉개지지 않게).
+  // 이때도 통화가 밀릴 때 무거운 index 대신 쓰는 가벼운 조각으로는 남겨 둡니다
+  const sim = await engine.indexSimilarity(m).catch(() => null);
+  m.same = sim !== null && sim > 0.93;
+  console.log(`MINE ${m.k} groups, index similarity ${sim?.toFixed(3) ?? 'none'} same=${m.same}`);
   const dir = modelDir();
   if (!dir.exists) dir.create({ intermediates: true });
   const tmp = new File(dir, 'my_feats.tmp');
