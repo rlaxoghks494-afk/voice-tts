@@ -4,7 +4,7 @@ import { PitchTracker, type VoiceEngine } from './engine';
 import { JOIN_FRAMES, StreamProcessor } from './stream';
 import { Brightness, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
 
-export type Packet = { key: string; seq: number; rate?: number; pcm: string };
+export type Packet = { key: string; seq: number; rate?: number; pcm: string; phone?: boolean };
 export type CallSettings = {
   engine: VoiceEngine | null; profile: VoiceProfile | null;
   tone: Tone; indexRate: number; semitones: number;
@@ -97,11 +97,14 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
 /** 통화 전에 실제 통화와 똑같은 길이·설정으로 몇 번 돌려 둡니다. 빠른 계산(XNNPACK)은 처음 보는 길이마다
  *  준비 작업을 해서, 통화 첫 몇 초가 느리고 밀렸어요 (0.75초 조각은 첫 블록과 그다음 블록 길이가 달라요). */
 export async function warmCall(engine: VoiceEngine, settings: CallSettings) {
-  const run = converter(engine, settings.profile, settings.chunk ?? 50);
+  // 앱 통화(설정한 길이)와 기본 전화(0.5초) 둘 다
+  for (const chunk of new Set([settings.chunk ?? 50, 50])) {
+  const run = converter(engine, settings.profile, chunk);
   const x = new Int16Array(8000);
   for (let k = 0; k < 4; k++) {
     for (let i = 0; i < x.length; i++) x[i] = Math.round(3000 * Math.sin((k * 8000 + i) / 8) * Math.sin((k * 8000 + i) / 3000));
     await run(fromByteArray(new Uint8Array(x.buffer)), { ...settings, engine }, k, 16000);
+  }
   }
 }
 
@@ -132,7 +135,9 @@ export class CallPipe {
   /** 아직 처리하지 못하고 기다리는 조각 수 */
   private waiting = 0;
 
-  push({ key, seq, pcm, rate = 48000 }: Packet, settings: CallSettings) {
+  push({ key, seq, pcm, rate = 48000, phone = false }: Packet, settings: CallSettings) {
+    // 기본 전화는 1.0.5처럼 0.5초 조각 (0.75초 고정 뒤 기본 전화가 더 끊겼음). 앱 통화는 설정대로
+    const want = phone ? 50 : settings.chunk ?? 50;
     this.waiting++;
     this.queue = this.queue.then(async () => {
       this.waiting--;
@@ -143,13 +148,13 @@ export class CallPipe {
         // (그대로 두면 계속 밀리다가 '변환 지연'으로 멈춥니다. 2조각이면 너무 자주 건너뛰어 말이 뚝뚝 끊겼어요)
         // 밀렸을 때는 말 사이 조용한 조각부터 건너뛰고, 말소리 조각은 2.5초(5조각) 넘게 밀렸을 때만 버립니다.
         // (말소리를 버리면 "여/전히/끈/ㅎ키"처럼 음절이 빠져서)
-        if (this.convert && this.chunk !== (settings.chunk ?? 50)) this.convert = undefined; // 조각 길이를 바꾸면 새로
+        if (this.convert && this.chunk !== want) this.convert = undefined; // 조각 길이를 바꾸면 새로
         // (긴 조각은 모으는 중인 소리까지 버리게 되므로 조용한 조각 건너뛰기를 하지 않음)
         if (this.convert && (this.waiting >= 5 || (this.waiting >= 1 && quiet(pcm) && (this.chunk === 50 || this.convert.idle())))) {
           this.deliver(key, seq, this.convert.skip(pcm, rate) ?? fromByteArray(new Uint8Array(rate)));
           return;
         }
-        this.chunk = settings.chunk ?? 50;
+        this.chunk = want;
         this.convert ??= converter(settings.engine, settings.profile, this.chunk);
         const result = await this.convert(pcm, settings, seq, rate);
         if (key === this.key) this.deliver(key, seq, result);

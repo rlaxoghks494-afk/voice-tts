@@ -17,6 +17,7 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
   private var track: AudioTrack? = null
   private var phone: PhoneRoute? = null
   val rate get() = track?.sampleRate ?: 48000
+  val onPhone get() = phone != null
   private var mic: AudioRecord? = null
 
   fun usePhoneTrack(out: AudioTrack, current: PhoneRoute) {
@@ -136,12 +137,18 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
           count += read
           if (count == input.size) {
             val silenced = source.activeRecordingConfiguration?.isClientSilenced
-            check(source.routedDevice?.type == micType)
+            // 블루투스 이어폰을 끼면 안드로이드가 마이크를 잠깐씩 이어폰 쪽으로 돌리기도 해요. 예전엔 그때마다 '오류'로 보고
+            // 변환을 다시 연결해서 끊겼어요. 내 목소리를 받는 마이크(폰·블루투스)면 그대로 이어 가고, 그 밖의 경로만 멈춥니다
+            check(source.routedDevice?.type.let { it == micType || it == AudioDeviceInfo.TYPE_BUILTIN_MIC ||
+              it == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it == AudioDeviceInfo.TYPE_BLE_HEADSET })
             check(if (cellular == null) silenced != true else silenced == false)
             samples(input.copyOf())
             count = 0
           }
-          if (pending == null) {
+          if (pending == null && cellular != null) {
+            // 기본 전화는 1.0.5 방식 그대로: 도착한 조각을 바로 보냄 (여유분을 넣은 1.0.6에서 오히려 더 끊겼음)
+            pending = queue.poll()
+          } else if (pending == null) {
             var start = false
             if (!primed && queue.size >= need) { primed = true; start = true }
             pending = if (primed) queue.poll() else null

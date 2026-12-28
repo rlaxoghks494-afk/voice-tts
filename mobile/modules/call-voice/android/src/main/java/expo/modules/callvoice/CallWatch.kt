@@ -171,7 +171,7 @@ class CallWatch : Service(), ServiceConnection {
       INPUT -> if (epoch == msg.arg1) {
         rate = b.getInt("rate",48000)
         CallBus.send?.invoke("callInput",mapOf(
-          "key" to key,"seq" to msg.arg2,"rate" to rate,"pcm" to Base64.encodeToString(b.getByteArray("audio"),Base64.NO_WRAP)))
+          "key" to key,"seq" to msg.arg2,"rate" to rate,"phone" to b.getBoolean("phone",false),"pcm" to Base64.encodeToString(b.getByteArray("audio"),Base64.NO_WRAP)))
       }
     }
   }

@@ -229,7 +229,7 @@ class VoiceWorker(private val app: Context) : Binder() {
           if (gate.accepts(epoch) && !failed) {
             // 조각이 늦어도 앱 쪽에서 건너뛰며 따라잡으므로 5초(10조각) 넘게 밀릴 때만 멈춤
             if (sent - received >= 10) fail("변환 지연")
-            else try { post(INPUT,Bundle().apply { putByteArray("audio",block); putInt("rate",link.rate) },sent++) }
+            else try { post(INPUT,Bundle().apply { putByteArray("audio",block); putInt("rate",link.rate); putBoolean("phone",link.onPhone) },sent++) }
             catch (_: Throwable) { shutdown() }
           }
         }
