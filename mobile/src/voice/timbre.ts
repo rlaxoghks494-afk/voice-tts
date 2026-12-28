@@ -73,6 +73,8 @@ export type VoiceProfile = {
   mu: number;        // log2(음높이) 평균
   sd: number;        // log2(음높이) 퍼짐 (억양 폭)
   bands: number[];   // 평균 음색 (띠별 파워)
+  /** 어떤 음높이 읽기·앱 버전으로 쟀는지. 지금 엔진과 다르면 저장해 둔 등록 녹음으로 다시 잼 */
+  by?: string;
 };
 
 export function pitchStats(f0: ArrayLike<number>): { mu: number; sd: number; n: number } {

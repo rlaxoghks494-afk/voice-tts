@@ -15,7 +15,7 @@ import { Button, Card, colors, styles } from './src/ui';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
-import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, setFastCompute, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel } from './src/voice/model';
+import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, saveRegistration, registrationUri, setFastCompute, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel } from './src/voice/model';
 import { convertToFile, measureProfile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
 import { useRealtime } from './src/voice/useRealtime';
@@ -85,6 +85,17 @@ export default function App() {
       // 다시 열 때는 예전 모델을 먼저 닫아 메모리가 두 배로 쌓이지 않게 합니다
       setEngine((old) => { old?.close(); return null; });
       const e = await loadEngine();
+      // 등록값을 다른 방식(예전 버전, 다른 음높이 읽기)으로 쟀으면 보관한 등록 녹음으로 다시 잽니다.
+      // 업데이트 뒤 목소리가 이상해지고 다시 등록해야 돌아오던 문제
+      const reg = registrationUri();
+      const old = loadProfile();
+      if (reg && old && old.by !== e.measureTag) {
+        try {
+          const samples = await load16k(reg);
+          const p = await profileFromFile(e, samples);
+          if (p) { p.by = e.measureTag; saveProfile(p); setProfile(p); await saveMineFrom(e, samples).catch(() => false); }
+        } catch { /* 못 재면 예전 등록값 그대로 */ }
+      }
       setEngine(e);
       setModelState('ready');
       if (SELFTEST) { console.log('SELFTEST loaded'); await runSelftest(e); }
@@ -146,6 +157,10 @@ export default function App() {
       });
       if (!replace) return;
     }
+    // 등록 녹음을 보관해 두고, 지금 엔진과 같은 방식으로 쟀는지 표시합니다.
+    // (업데이트하거나 음높이 읽기가 바뀌면 모델을 열 때 자동으로 다시 재서, 다시 등록하지 않아도 되게)
+    saveRegistration(samples);
+    if (ready && engine) next.by = engine.measureTag;
     saveProfile(next);
     setProfile(next);
     // 모델이 열려 있으면 녹음의 말소리 조각도 저장해서 변환 때 학습 조각과 같이 섞습니다
@@ -277,7 +292,8 @@ export default function App() {
             <View style={{ flex: 1 }}><RecordButton onActiveChange={setRecording} disabled={callWatch || registering} label="녹음하기" onRecorded={async (f) => {
               setSource(f);
               // 내가 직접 녹음한 목소리라서, 평소 목소리 높이를 재 둡니다 (TTS 높이 맞추기용)
-              if (engine) {
+              // 녹음 파일로 등록해 둔 게 있으면 그 등록을 바꾸지 않습니다 (녹음할 때마다 등록값이 조금씩 바뀌었음)
+              if (engine && !registrationUri()) {
                 try {
                   const p = await measureProfile(engine, await load16k(f.uri), profile);
                   if (p) { saveProfile(p); setProfile(p); }

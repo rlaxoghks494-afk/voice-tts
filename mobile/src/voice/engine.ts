@@ -129,6 +129,9 @@ export class PitchReader {
   /** f0Hop: 음높이 모델의 프레임 간격 (SWIFT 256, FCPE 160) */
   constructor(protected Tensor: TensorCtor, protected f0: SessionLike, readonly f0Hop = SWIFT_HOP) {}
 
+  /** 등록값을 잰 방식 표시 (음높이 읽기 종류 + 앱 버전) */
+  get measureTag() { return `${this.f0Hop === SWIFT_HOP ? 'swift' : 'fcpe'}:${process.env.EXPO_PUBLIC_BUILD ?? 'dev'}`; }
+
   private async readRaw(wav: Float32Array) {
     const T = this.Tensor;
     const res = await this.f0.run({

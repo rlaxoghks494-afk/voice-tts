@@ -1,5 +1,6 @@
 // 내 목소리 모델 파일(Colab에서 만든 4개)을 앱 폴더로 가져오고 불러옵니다.
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
+import { encodeWav } from './wav';
 import { decodeMine, encodeMine, kmeans, MINE_K, type MineFeats } from './mine';
 
 import { FCPE_HOP, SWIFT_HOP } from './dsp';
@@ -286,6 +287,21 @@ export async function loadEngine(): Promise<VoiceEngine> {
   const engine = new VoiceEngine(Tensor, vec, f0, voice, meta, index, f0Hop);
   engine.setMine(await loadMine());
   return engine;
+}
+
+/** 녹음 파일로 등록한 녹음을 보관합니다 (업데이트나 음높이 읽기가 바뀌면 자동으로 다시 재려고) */
+export function saveRegistration(samples: Float32Array) {
+  const dir = modelDir();
+  if (!dir.exists) dir.create({ intermediates: true });
+  const tmp = new File(dir, 'my_reg.tmp');
+  tmp.create({ overwrite: true });
+  tmp.write(encodeWav(samples, 16000));
+  tmp.move(new File(dir, 'my_reg.wav'), { overwrite: true });
+}
+
+export function registrationUri(): string | null {
+  const f = new File(modelDir(), 'my_reg.wav');
+  return f.exists ? f.uri : null;
 }
 
 /** 녹음 파일 등록 때 만든 내 말소리 조각 (모든 모델이 같이 씀, contentvec가 같아서) */
