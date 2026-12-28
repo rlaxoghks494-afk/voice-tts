@@ -94,6 +94,17 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
 }
 
 /** 말이 없는 조용한 조각인지 (원래 마이크 소리 기준, 약 -42dB 아래) */
+/** 통화 전에 실제 통화와 똑같은 길이·설정으로 몇 번 돌려 둡니다. 빠른 계산(XNNPACK)은 처음 보는 길이마다
+ *  준비 작업을 해서, 통화 첫 몇 초가 느리고 밀렸어요 (0.75초 조각은 첫 블록과 그다음 블록 길이가 달라요). */
+export async function warmCall(engine: VoiceEngine, settings: CallSettings) {
+  const run = converter(engine, settings.profile, settings.chunk ?? 50);
+  const x = new Int16Array(8000);
+  for (let k = 0; k < 4; k++) {
+    for (let i = 0; i < x.length; i++) x[i] = Math.round(3000 * Math.sin((k * 8000 + i) / 8) * Math.sin((k * 8000 + i) / 3000));
+    await run(fromByteArray(new Uint8Array(x.buffer)), { ...settings, engine }, k, 16000);
+  }
+}
+
 export function quiet(pcm: string) {
   const b = toByteArray(pcm);
   const x = new Int16Array(b.buffer, b.byteOffset, b.length >> 1);

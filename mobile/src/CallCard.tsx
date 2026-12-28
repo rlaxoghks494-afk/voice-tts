@@ -2,7 +2,7 @@ import { NativeModule, requireOptionalNativeModule } from 'expo-modules-core';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, PermissionsAndroid, Platform, Text } from 'react-native';
 import { Button, Card, colors, styles } from './ui';
-import { CallPipe, type CallSettings, type Packet } from './voice/callPipe';
+import { CallPipe, warmCall, type CallSettings, type Packet } from './voice/callPipe';
 
 type Choice = { pkg: string; name: string };
 type State = { active: boolean; text: string; inCall?: boolean };
@@ -19,6 +19,7 @@ declare class Calls extends NativeModule<{
   start(btMic: boolean, monitor: boolean): Promise<string>;
   setMonitor(on: boolean): void;
   setBtMic(on: boolean): void;
+  setNoiseCut?(on: boolean): void;
   stop(): void;
   deliver(key: string, seq: number, pcm: string): void;
 }
@@ -45,6 +46,8 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
   const [waiting, setWaiting] = useState(false);
   // 블루투스 마이크 옵션을 바꾸면 켜 둔 통화 팝업에도 바로 알려 줍니다 (다음 변환 연결부터 적용)
   useEffect(() => { try { api?.setBtMic(btMic); } catch {} }, [btMic]);
+  // 주변 소리 막기: 폰 잡음 제거도 같이 켜고 끔 (통화 중에도 바로 적용)
+  useEffect(() => { try { api?.setNoiseCut?.(ambientGate); } catch {} }, [ambientGate, state?.active]);
   useEffect(() => { latestSettings = settings; }, [settings]);
   useEffect(() => {
     if (!api) return;
@@ -60,9 +63,7 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
     const engine = settings.engine;
     if (!state?.active || state?.inCall || !engine || warmed.current === engine) return;
     warmed.current = engine;
-    const x = new Float32Array(16000);
-    for (let i = 0; i < x.length; i++) x[i] = 0.1 * Math.sin(i / 8) * Math.sin(i / 3000);
-    void engine.convert(x, { tailFrames: 50 }).catch(() => { warmed.current = null; });
+    void warmCall(engine, settings).catch(() => { warmed.current = null; });
   }, [state?.active, state?.inCall, settings.engine]);
   // 팝업을 켜 둔 것만으로는 잠그지 않고, 실제로 통화가 잡혔을 때만 다른 기능을 잠급니다
   useEffect(() => { onActive(!!state?.inCall || waiting); }, [state?.inCall, waiting, onActive]);

@@ -8,7 +8,11 @@ import java.util.concurrent.ArrayBlockingQueue
 import kotlin.concurrent.thread
 
 /** 선택한 앱 하나의 통화 입력에만 연결한다. 상대방 오디오는 열지 않는다. */
-internal class MicRoute(private val context: Context, private val audio: AudioManager, private val btMic: Boolean = false) : Closeable {
+internal class MicRoute(private val context: Context, private val audio: AudioManager, private val btMic: Boolean = false, private var cut: Boolean = false) : Closeable {
+  // 주변 소리 막기: 폰에 들어 있는 잡음 제거(통화 앱들이 쓰는 것). 옵션을 켰을 때만 켜고, 끄면 소리는 그대로
+  private var suppressor: android.media.audiofx.NoiseSuppressor? = null
+  fun noiseCut(on: Boolean) { cut = on; runCatching { suppressor?.enabled = on } }
+
   private var policy: Any? = null
   private var track: AudioTrack? = null
   private var phone: PhoneRoute? = null
@@ -90,6 +94,9 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
         .apply { if (cellular == null) setPrivacySensitive(false) }.build()
       try {
         check(source.setPreferredDevice(checkNotNull(inputDevice())))
+        if (android.media.audiofx.NoiseSuppressor.isAvailable()) suppressor = runCatching {
+          android.media.audiofx.NoiseSuppressor.create(source.audioSessionId)?.apply { enabled = cut }
+        }.getOrNull()
         source.startRecording()
         check(source.recordingState == AudioRecord.RECORDSTATE_RECORDING)
         return source
@@ -206,6 +213,8 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
 
   override fun close() {
     silence()
+    runCatching { suppressor?.release() }
+    suppressor = null
     if (phone == null) runCatching { track?.release() }
     policy?.let { AudioManager::class.java.getMethod("unregisterAudioPolicy", it.javaClass).invoke(audio,it) }
     policy = null

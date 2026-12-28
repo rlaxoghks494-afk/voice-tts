@@ -33,6 +33,8 @@ class CallWatch : Service(), ServiceConnection {
   private var btMic = false
   /** 이어폰으로 내 변환 목소리 듣기 (옵션, 통화 중에도 켜고 끌 수 있음). 스피커·수화기에선 메아리 때문에 안 틀어요 */
   @Volatile var monitor = false
+  private var noiseCut = false
+  fun setNoiseCut(on: Boolean) = main.post { noiseCut = on; if (!ending) runCatching { send(NOISE_CUT,Bundle().apply { putBoolean("on",on) }) } }
   fun setBtMic(on: Boolean) = main.post { btMic = on; if (!ending) runCatching { send(BT_MIC,Bundle().apply { putBoolean("on",on) }) } }
   private var rate = 48000
   private var ear: AudioTrack? = null
@@ -130,7 +132,7 @@ class CallWatch : Service(), ServiceConnection {
     remote = service
     try {
       service.linkToDeath({ main.post { finish("연결 종료 · 원음 주의") } },0)
-      send(START,Bundle().apply { putBinder("owner",inbox.binder); putStringArrayList("apps",apps); putBoolean("btMic",btMic) })
+      send(START,Bundle().apply { putBinder("owner",inbox.binder); putStringArrayList("apps",apps); putBoolean("btMic",btMic); putBoolean("noiseCut",noiseCut) })
       attachGuard()
     } catch (_: Throwable) { finish("연결 실패") }
   }
