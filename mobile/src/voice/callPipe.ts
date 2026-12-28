@@ -116,7 +116,7 @@ export function quiet(pcm: string) {
   const x = new Int16Array(b.buffer, b.byteOffset, b.length >> 1);
   let s = 0;
   for (let i = 0; i < x.length; i++) s += x[i] * x[i];
-  return Math.sqrt(s / Math.max(1, x.length)) < 0.003 * 32768; // 작게 말한 소리까지 버리지 않게 아주 조용할 때만
+  return Math.sqrt(s / Math.max(1, x.length)) < 0.008 * 32768; // 1.0.5 값 (약 -42dB). 0.003으로 낮췄더니 잡음 섞인 말 사이를 못 건너뛰어 밀리다 말소리가 버려졌음 (12-28 되돌림)
 }
 
 export class CallPipe {
