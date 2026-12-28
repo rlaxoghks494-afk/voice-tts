@@ -268,7 +268,7 @@ export default function App() {
           ))}
         </Card>
 
-        <CallCard btMic={btMic} monitor={monitor} setMonitor={setMonitor} settings={{ engine: ready ? engine : null, profile, tone, indexRate, semitones, ambientGate, chunk: 50 }}
+        <CallCard btMic={btMic} monitor={monitor} setMonitor={setMonitor} settings={{ engine: ready ? engine : null, profile, tone, indexRate, semitones, ambientGate, chunk: 75 }}
           ambientGate={ambientGate} setAmbientGate={(on) => { setAmbientGate(on); savePrefs({ ambientGate: on }); }}
           blocked={recording || !!busy || realtime.status === 'live' || realtime.status === 'starting'}
           onActive={setCallWatch} />
