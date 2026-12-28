@@ -142,6 +142,9 @@ class CallWatch : Service(), ServiceConnection {
 
   private fun send(code: Int, b: Bundle) {
     if (ending && code != STOP) return
+    // 아직 변환 쪽과 연결 전이면 보낼 곳이 없을 뿐 오류가 아님 (설정 값은 연결될 때 START로 같이 감).
+    // 예전엔 이걸 실패로 보고 팝업을 꺼 버렸어요(1.0.7)
+    if (remote == null) return
     val p = Parcel.obtain()
     try {
       p.writeBundle(b)
