@@ -1,5 +1,6 @@
 // 폰 안에서 내 목소리로 바꾸는 엔진. modules/ort-lite(폰)와 onnxruntime-node(테스트)에서 똑같이 돕니다.
 import { isSinging, mapPitch, pitchStats } from './timbre';
+import { retrieve, type MineFeats } from './mine';
 import { alignF0, repairSubharmonics, f0ToCoarse, F0_MAX, F0_MIN, FRAME_HOP, repeatFrames, smoothF0, steadyF0, SWIFT_HOP } from './dsp';
 
 export type VoiceMeta = { name: string; sr: number; version?: string; embedder?: string; epoch?: number; format?: number };
@@ -203,6 +204,45 @@ export class VoiceEngine extends PitchReader {
 
   get hasIndex() { return !!this.index; }
 
+  /** 녹음 파일로 등록한 내 말소리 조각 (있으면 닮은 정도 계산에 같이 섞음) */
+  private mine: MineFeats | null = null;
+  setMine(m: MineFeats | null) { this.mine = m; }
+  get hasMine() { return !!this.mine; }
+
+  /** 녹음에서 말소리가 있는 프레임의 말 분석 특징만 모읍니다 (10초씩, 최대 3분) */
+  async speechFeatures(wav16k: Float32Array): Promise<{ data: Float32Array; n: number; c: number }> {
+    const T = this.Tensor;
+    const step = 10 * 16000;
+    const parts: Float32Array[] = [];
+    let c = 0, n = 0;
+    let peak = 0;
+    for (let i = 0; i + FRAME_HOP <= wav16k.length; i += FRAME_HOP * 2) {
+      let e = 0;
+      for (let k = 0; k < FRAME_HOP * 2 && i + k < wav16k.length; k++) e += wav16k[i + k] * wav16k[i + k];
+      peak = Math.max(peak, Math.sqrt(e / (FRAME_HOP * 2)));
+    }
+    for (let s = 0; s < Math.min(wav16k.length, 180 * 16000); s += step) {
+      const x = wav16k.subarray(s, Math.min(wav16k.length, s + step));
+      if (x.length < FRAME_HOP * 8) break;
+      const out = (await this.vec.run({ audio: new T('float32', Float32Array.from(x), [1, x.length]) })).feats;
+      const [, t50, cc] = out.dims;
+      c = cc;
+      const d = out.data as Float32Array;
+      for (let f = 0; f < t50; f++) {
+        // 말소리 프레임만 (가장 큰 소리의 1/10 넘는 곳)
+        let e = 0;
+        const a = f * FRAME_HOP * 2;
+        for (let k = 0; k < FRAME_HOP * 2 && a + k < x.length; k++) e += x[a + k] * x[a + k];
+        if (Math.sqrt(e / (FRAME_HOP * 2)) < peak * 0.1) continue;
+        parts.push(d.slice(f * c, f * c + c));
+        n++;
+      }
+    }
+    const data = new Float32Array(n * c);
+    parts.forEach((p, i) => data.set(p, i * c));
+    return { data, n, c };
+  }
+
     /** 16kHz 모노 → 내 목소리 (this.sr). tailFrames를 주면 뒤쪽 그만큼만 돌려줍니다. */
   async convert(wav16k: Float32Array, opts: ConvertOptions = {}): Promise<Float32Array> {
     const T = this.Tensor;
@@ -224,6 +264,23 @@ export class VoiceEngine extends PitchReader {
       });
       const out = from ? Float32Array.from(feats50) : new Float32Array(t50 * c);
       out.set(mixed.mixed.data as Float32Array, from * c);
+      // 등록한 내 녹음의 말소리 조각도 반반 섞기: 모델이 찾은 조각(idx)과 내 녹음에서 찾은 조각(mine)을 같은 비율로
+      if (this.mine && this.mine.c === c) {
+        const mine = retrieve(orig50, from, t50, this.mine);
+        for (let i = 0; i < mine.length; i++) {
+          const o = from * c + i;
+          const idx = (out[o] - (1 - indexRate) * orig50[o]) / indexRate;
+          out[o] += 0.5 * indexRate * (mine[i] - idx);
+        }
+      }
+      feats50 = out;
+    } else if (this.mine && this.mine.c === c && indexRate > 0) {
+      // 모델에 index.onnx가 없으면 내 녹음 조각만 섞기
+      const tail50 = opts.tailFrames ? Math.min(t50, Math.ceil(opts.tailFrames / 2) + 3) : t50;
+      const from = t50 - tail50;
+      const mine = retrieve(orig50, from, t50, this.mine);
+      const out = Float32Array.from(feats50);
+      for (let i = 0; i < mine.length; i++) out[from * c + i] = (1 - indexRate) * orig50[from * c + i] + indexRate * mine[i];
       feats50 = out;
     }
     const feats = repeatFrames(feats50, t50, c);

@@ -288,3 +288,30 @@ test('떨림 줄이기: 빠른 떨림(초당 8번)은 줄이고 느린 억양은
   assert.ok(wob(y) < wob(f0) * 0.5, `떨림 ${wob(y)} vs ${wob(f0)}`);
   assert.ok(y[n - 10] / y[10] > 1.15, '억양(느린 오르내림) 유지');
 });
+
+test('녹음 말소리 조각: 묶기·찾기·저장 형식, 엔진에 넣으면 같은 길이로 섞어 변환', async () => {
+  const { kmeans, retrieve, encodeMine, decodeMine } = await import('../src/voice/mine');
+  // 2차원 점 두 무리 → 묶음 2개
+  const pts = Float32Array.from([0, 0, 0.1, 0, 0, 0.1, 5, 5, 5.1, 5, 5, 5.1]);
+  const cen = kmeans(pts, 6, 2, 2, 5);
+  const m = { k: 2, c: 2, centers: cen };
+  const r = retrieve(Float32Array.from([5, 5]), 0, 1, m);
+  assert.ok(Math.abs(r[0] - 5.03) < 0.1 && Math.abs(r[1] - 5.03) < 0.1, `찾은 조각 ${r}`);
+  const back = decodeMine(encodeMine(m))!;
+  assert.deepEqual(Array.from(back.centers), Array.from(cen));
+  const e = await engine();
+  const x = tone(16000);
+  const plain = await e.convert(x, { indexRate: 0.75 });
+  const f = await e.speechFeatures(x);
+  assert.ok(f.n > 20 && f.c > 0);
+  e.setMine({ k: 4, c: f.c, centers: kmeans(f.data, f.n, f.c, 4, 3) });
+  const mixed = await e.convert(x, { indexRate: 0.75 });
+  assert.equal(mixed.length, plain.length);
+  assert.ok(mixed.every(Number.isFinite));
+  // 닮은 정도 0이면 섞지 않음 (지금 목소리 그대로)
+  e.setMine(null);
+  const zero0 = await e.convert(x, { indexRate: 0 });
+  e.setMine({ k: 4, c: f.c, centers: kmeans(f.data, f.n, f.c, 4, 3) });
+  const zero1 = await e.convert(x, { indexRate: 0 });
+  assert.deepEqual(Array.from(zero1), Array.from(zero0));
+});

@@ -15,7 +15,7 @@ import { Button, Card, colors, styles } from './src/ui';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
-import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, setFastCompute, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel } from './src/voice/model';
+import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, setFastCompute, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel } from './src/voice/model';
 import { convertToFile, measureProfile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
 import { useRealtime } from './src/voice/useRealtime';
@@ -148,7 +148,10 @@ export default function App() {
     }
     saveProfile(next);
     setProfile(next);
-    Alert.alert('내 목소리 등록 완료', `${file.name}의 음높이(${next.pitchHz}Hz), 억양 폭, 음색을 저장했어요.`);
+    // 모델이 열려 있으면 녹음의 말소리 조각도 저장해서 변환 때 학습 조각과 같이 섞습니다
+    let speech = false;
+    if (ready && engine) { try { speech = await saveMineFrom(engine, samples); } catch { /* 못 해도 등록은 됨 */ } }
+    Alert.alert('내 목소리 등록 완료', `${file.name}의 음높이(${next.pitchHz}Hz), 억양 폭, 음색${speech ? ', 말소리 조각' : ''}을 저장했어요.${!speech && !ready ? ' 모델을 연 뒤 다시 등록하면 말소리 조각도 같이 써서 더 닮아져요.' : ''}`);
   });
   // 실시간 도중에 조절해도 바로 반영
   useEffect(() => { setParams(semitones, indexRate, profile, speakerMode, tone); }, [setParams, semitones, indexRate, profile, speakerMode, tone]);

@@ -1,5 +1,6 @@
 // 내 목소리 모델 파일(Colab에서 만든 4개)을 앱 폴더로 가져오고 불러옵니다.
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
+import { decodeMine, encodeMine, kmeans, MINE_K, type MineFeats } from './mine';
 
 import { FCPE_HOP, SWIFT_HOP } from './dsp';
 import { PitchReader, VoiceEngine, VoiceMeta } from './engine';
@@ -282,7 +283,36 @@ export async function loadEngine(): Promise<VoiceEngine> {
   const idxFile = new File(dir, 'index.onnx');
   const index = idxFile.exists && fileSize(idxFile.uri) > 0 ? await open('index.onnx') : null;
   clearCrashMarker();
-  return new VoiceEngine(Tensor, vec, f0, voice, meta, index, f0Hop);
+  const engine = new VoiceEngine(Tensor, vec, f0, voice, meta, index, f0Hop);
+  engine.setMine(await loadMine());
+  return engine;
+}
+
+/** 녹음 파일 등록 때 만든 내 말소리 조각 (모든 모델이 같이 씀, contentvec가 같아서) */
+export async function loadMine(): Promise<MineFeats | null> {
+  const f = new File(modelDir(), 'my_feats.bin');
+  if (!f.exists) return null;
+  try { return decodeMine(await f.bytes()); } catch { return null; }
+}
+
+/** 녹음에서 말소리 조각을 뽑아 저장하고 엔진에 바로 씁니다. 말소리가 너무 적으면(5초 미만) 저장하지 않음 */
+export async function saveMineFrom(engine: VoiceEngine, samples: Float32Array): Promise<boolean> {
+  const { data, n, c } = await engine.speechFeatures(samples);
+  if (n < 250) return false;
+  // 폰에서 몇 초 안에 끝나게 최대 2500프레임(50초어치)만 고르게 골라 묶습니다
+  const use = Math.min(n, 2500);
+  const pick = new Float32Array(use * c);
+  for (let i = 0; i < use; i++) { const j = Math.floor((i * n) / use); pick.set(data.subarray(j * c, j * c + c), i * c); }
+  const centers = kmeans(pick, use, c, MINE_K, 6);
+  const m = { k: centers.length / c, c, centers };
+  const dir = modelDir();
+  if (!dir.exists) dir.create({ intermediates: true });
+  const tmp = new File(dir, 'my_feats.tmp');
+  tmp.create({ overwrite: true });
+  tmp.write(encodeMine(m));
+  tmp.move(new File(dir, 'my_feats.bin'), { overwrite: true });
+  engine.setMine(m);
+  return true;
 }
 
 /** 내 목소리 특징(평소 높이, 억양 폭, 평균 음색). 녹음하기로 녹음할 때마다 재서 쌓아 둡니다. */
