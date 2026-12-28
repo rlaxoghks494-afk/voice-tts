@@ -199,7 +199,8 @@ export default function App() {
               setModelState(hasModel() ? 'loaded-not-open' : 'none');
               if (missing.length) { Alert.alert('파일이 빠졌어요', `다음 파일도 함께 골라 주세요:\n${missing.join('\n')}`); return; }
               setEngine((old) => { old?.close(); return null; });
-              setModelState('loaded-not-open');
+              // 넣은 모델을 바로 엽니다 ("모델 열기"를 따로 눌러야 해서 통화 팝업 켜기가 막혀 있었음)
+              await openModel();
             }} />
           {(modelState === 'loaded-not-open' || modelState === 'error') && hasModel() && (
             <Button title="모델 열기" disabled={registering} onPress={openModel} />
