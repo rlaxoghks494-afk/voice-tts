@@ -115,6 +115,9 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
         // 폰이 자주 밀리는 통화일수록 덜 끊기게 합니다. (대신 그만큼 늦게 나감)
         var primed = false
         var need = 2
+        // 늘어난 여유분은 되돌립니다: 20초 동안 안 끊기면 1개씩 줄이고(최소 2개),
+        // 목표보다 많이 쌓여 있을 때는 조용한 조각(말 사이)만 버려서 늦어진 만큼 따라잡아요. 말소리는 버리지 않음
+        var calmSince = android.os.SystemClock.elapsedRealtime()
         while (!paused) {
           if (cellular != null && android.os.SystemClock.elapsedRealtime() >= lastCheck) {
             check(cellular.canWrite(out))
@@ -134,7 +137,10 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
             var start = false
             if (!primed && queue.size >= need) { primed = true; start = true }
             pending = if (primed) queue.poll() else null
-            if (pending == null && primed) { primed = false; need = minOf(4, need + 1) }
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (pending == null && primed) { primed = false; need = minOf(4, need + 1); calmSince = now }
+            if (need > 2 && now - calmSince > 20000) { need--; calmSince = now }
+            while (pending != null && !start && queue.size >= need && quiet(pending!!)) pending = queue.poll()
             pending?.let { p ->
               // 끊기는 자리를 자연스럽게: 다시 시작할 때는 20ms 동안 소리를 키우고,
               // 다음 조각이 아직 없으면(곧 끊김) 마지막 20ms를 줄여서 '뚝' 소리 없이 이어지게
@@ -153,6 +159,16 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
         }
       } catch (_: Throwable) { if (!paused) error() }
     }
+  }
+
+  /** 말이 없는 조용한 조각인지 (약 -45dB 아래) */
+  private fun quiet(pcm: ByteArray): Boolean {
+    var e = 0.0
+    for (i in 0 until pcm.size / 2) {
+      val v = ((pcm[2 * i].toInt() and 0xff) or (pcm[2 * i + 1].toInt() shl 8)).toShort().toDouble()
+      e += v * v
+    }
+    return Math.sqrt(e / (pcm.size / 2).coerceAtLeast(1)) < 180.0
   }
 
   /** 16비트 소리의 앞(fadeIn) 또는 뒤 20ms를 부드럽게 키우거나 줄임 */
