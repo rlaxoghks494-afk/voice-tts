@@ -175,12 +175,15 @@ export default function App() {
                   disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live' || (m.id === activeId && ready)}
                   onPress={() => { setActiveModel(m.id); refreshModels(); openModel(); }} />
               ))}
+            </>
+          ) : null}
+          {/* 모델이 하나뿐이어도(처음 넣은 기본 모델 포함) 지울 수 있게 */}
+          {models.length ? (
               <Button title="지금 모델 지우기" kind="danger" disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live'}
                 onPress={() => Alert.alert('모델 지우기', `"${models.find((m) => m.id === activeId)?.name}" 모델을 지울까요? 내 목소리 등록은 그대로예요.`, [
                   { text: '취소', style: 'cancel' },
                   { text: '지우기', style: 'destructive', onPress: () => { setEngine((old) => { old?.close(); return null; }); deleteModel(activeId); refreshModels(); setModelState(hasModel() ? 'loaded-not-open' : 'none'); } },
                 ])} />
-            </>
           ) : null}
           <Button title={models.length ? '모델 추가하기' : '모델 파일 불러오기'} kind={ready ? 'secondary' : 'primary'} disabled={registering || callWatch} busy={modelState === 'loading'}
             onPress={async () => {
