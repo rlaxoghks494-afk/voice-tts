@@ -86,7 +86,11 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
 
   fun capture(samples: (ByteArray) -> Unit, error: () -> Unit) {
     val cellular = phone
-    // (스피커 때 메아리 제거 마이크로 받던 것은 목소리가 이상해져서 뺐습니다. 예전처럼 일반 마이크)
+    // 인터넷 통화를 스피커로 하면 상대 목소리가 폰 마이크로 다시 들어가 내 목소리로 바뀌어 나갑니다.
+    // 스피커일 때만 폰의 메아리 제거가 붙는 통화용 마이크로 받아요(기본 전화 스피커폰과 같은 방식, 12-28 사용자 요청).
+    // 수화기·이어폰일 때는 예전처럼 일반 마이크. 통화 중 스피커를 켜고 끄면 마이크를 바로 바꿔 엽니다.
+    // 통화용 마이크가 안 열리면 일반 마이크로 (그때는 예전처럼 상대 목소리가 섞일 수 있음)
+    fun speakerOn() = cellular == null && audio.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
     fun open(kind: Int): AudioRecord {
       val source = AudioRecord.Builder().setAudioSource(kind)
         .setAudioFormat(AudioFormat.Builder().setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_IN_MONO)
@@ -95,6 +99,10 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
         .apply { if (cellular == null) setPrivacySensitive(false) }.build()
       try {
         check(source.setPreferredDevice(checkNotNull(inputDevice())))
+        if (kind == MediaRecorder.AudioSource.VOICE_COMMUNICATION && cellular == null && android.media.audiofx.AcousticEchoCanceler.isAvailable())
+          runCatching { android.media.audiofx.AcousticEchoCanceler.create(source.audioSessionId)?.enabled = true }
+        runCatching { suppressor?.release() }
+        suppressor = null
         if (android.media.audiofx.NoiseSuppressor.isAvailable()) suppressor = runCatching {
           android.media.audiofx.NoiseSuppressor.create(source.audioSessionId)?.apply { enabled = cut }
         }.getOrNull()
@@ -103,10 +111,13 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
         return source
       } catch (e: Throwable) { source.release(); throw e }
     }
-    val source = when {
+    fun openFor(speaker: Boolean) = when {
       cellular != null -> open(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+      speaker -> runCatching { open(MediaRecorder.AudioSource.VOICE_COMMUNICATION) }.getOrElse { open(MediaRecorder.AudioSource.MIC) }
       else -> open(MediaRecorder.AudioSource.MIC)
     }
+    var onSpeaker = speakerOn()
+    var source = openFor(onSpeaker)
     mic = source
     val out = checkNotNull(track)
     io = thread(name = "voice-uplink") {
@@ -127,7 +138,21 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
         // 늘어난 여유분은 되돌립니다: 20초 동안 안 끊기면 1개씩 줄이고(최소 2개),
         // 목표보다 많이 쌓여 있을 때는 조용한 조각(말 사이)만 버려서 늦어진 만큼 따라잡아요. 말소리는 버리지 않음
         var calmSince = android.os.SystemClock.elapsedRealtime()
+        var speakerCheck = 0L
         while (!paused) {
+          if (cellular == null && android.os.SystemClock.elapsedRealtime() >= speakerCheck) {
+            speakerCheck = android.os.SystemClock.elapsedRealtime() + 500
+            val now = speakerOn()
+            if (now != onSpeaker) {
+              // 스피커를 켜거나 껐어요: 받던 조각은 이어서, 마이크만 바꿔 엽니다
+              onSpeaker = now
+              val old = source
+              source = openFor(now)
+              mic = source
+              runCatching { old.stop() }
+              old.release()
+            }
+          }
           if (cellular != null && android.os.SystemClock.elapsedRealtime() >= lastCheck) {
             check(cellular.canWrite(out))
             lastCheck = android.os.SystemClock.elapsedRealtime() + 20

@@ -5,7 +5,14 @@ import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 're
 import { resample, SR_16K, InputLevel } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
 import { Brightness, DEFAULT_TONE, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
-import { SpeakerPlayback, SpeakerTurn } from './speaker';
+import { SpeakerPlayback } from './speaker';
+import { requireOptionalNativeModule } from 'expo-modules-core';
+import { Platform } from 'react-native';
+
+/** 폰에 메아리 제거가 있는지. 모르면 있다고 봄 (기본 전화 스피커폰과 같은 폰 기능) */
+function aecAvailable(): boolean {
+  try { return Platform.OS !== 'android' || (requireOptionalNativeModule<{ aecAvailable(): boolean }>('CallVoice')?.aecAvailable() ?? true); } catch { return true; }
+}
 import { StreamProcessor } from './stream';
 
 export type RealtimeStatus = 'idle' | 'starting' | 'live' | 'error';
@@ -37,16 +44,12 @@ export function useRealtime() {
 
   const params = useRef({ semitones: 0, indexRate: undefined as number | undefined, profile: null as VoiceProfile | null, speakerMode: false, tone: DEFAULT_TONE as Tone });
   /** 실시간 도중에 음높이·닮은 정도를 바꾸면 다음 조각부터 바로 반영됩니다 */
-  // 스피커 모드: 버튼을 누르고 있는 동안만 말을 받고, 떼면 변환해서 들려줍니다.
-  const talk = useRef({ holding: false, talked: false });
-  const [holding, setHolding] = useState(false);
-  const pressTalk = useCallback(() => { talk.current.holding = true; setHolding(true); }, []);
-  const releaseTalk = useCallback(() => { talk.current.holding = false; setHolding(false); }, []);
+  // 스피커 모드도 이어폰처럼 계속 변환합니다 (누르고 말하기는 뺐어요, 12-28 사용자 요청).
+  // 대신 스피커 모드에서는 폰의 메아리 제거가 붙은 마이크로 받아서, 스피커로 나온 변환 목소리가 다시 들어가지 않게 해요.
   const setParams = useCallback((semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false, tone: Tone = DEFAULT_TONE) => { params.current = { semitones, indexRate, profile, speakerMode, tone }; }, []);
 
   const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false, tone: Tone = DEFAULT_TONE, btMic = false) => {
     params.current = { semitones, indexRate, profile, speakerMode, tone };
-    talk.current = { holding: false, talked: false };
     const bright = new Brightness(engine.sr);
     const deEss = new DeEsser(engine.sr);
     const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
@@ -71,15 +74,14 @@ export function useRealtime() {
       // 앞쪽 문맥 0.4초 (블록 0.7초 + 문맥 0.4초 = 소리 1초당 1.6초 계산). 1.2초일 때는 0.4초 소리마다 1.6초를 계산해야 해서 폰이 못 따라가 끊겼습니다.
       // 음높이 흔들림은 PitchTracker가 따로 잡아 줍니다.
       contextFrames: 40,
-      // 스피커는 이미 발화 구간을 골랐다. 0.5초 평균이 작은 첫소리와 말끝도 변환한다.
-      silenceRms: speaker ? 0 : 0.005,
+      silenceRms: 0.005,
     });
-    const turn = new SpeakerTurn();
     const playback = new SpeakerPlayback();
-    let mode = speakerMode;
-    let proc = processor(mode);
+    // 스피커 모드인데 폰에 메아리 제거가 없으면: 변환 목소리가 나오는 동안은 마이크를 쓰지 않아요 (계속 맴도는 것 막기).
+    // 메아리 제거가 있으면 이어폰과 똑같이 계속 받습니다
+    const echoGuard = speakerMode && !aecAvailable();
+    let proc = processor(false);
     let pending: Float32Array[] = [];
-    let lastPacket = 0;
     let primed = false;
     let queuedUntil = 0; // 재생 대기열이 끝나는 시각 (초)
     queue.onbufferended = ({ bufferId, isLastBufferInQueue }) => playback.ended(bufferId, isLastBufferInQueue);
@@ -121,50 +123,23 @@ export function useRealtime() {
     } catch {
       /* 고를 수 없으면 기본 마이크 */
     }
-    const recorder = new AudioRecorder();
+    const recorder = new AudioRecorder(speakerMode ? { androidInputPreset: 'voiceCommunication' } : undefined);
     refs.current = { recorder, ctx, queue, session };
     recorder.onAudioReady({ sampleRate: SR_16K, bufferLength: 1600, channelCount: 1 }, ({ buffer }) => {
       if (session.stopped || playback.blocked) return;
-      const speaker = params.current.speakerMode;
+      if (echoGuard && ctx.currentTime < queuedUntil + 0.2) return;
       const data = buffer.getChannelData(0);
       const x = buffer.sampleRate === SR_16K ? Float32Array.from(data) : resample(data, buffer.sampleRate, SR_16K);
-      if (!speaker) turn.reset();
-      let packet: { audio: Float32Array; finish: boolean } | null;
-      if (!speaker) packet = { audio: x, finish: false };
-      else if (talk.current.holding) { talk.current.talked = true; packet = { audio: x, finish: false }; }
-      else if (talk.current.talked) { talk.current.talked = false; packet = { audio: x, finish: true }; }
-      else packet = null; // 버튼을 누르지 않을 때는 마이크 소리를 쓰지 않음
-      if (!packet) return;
-      const packetId = ++lastPacket;
+      const packet = { audio: x };
       busy = busy.then(async () => {
         if (session.stopped) return;
         const t0 = Date.now();
         try {
-          if (speaker !== mode) {
-            pending.push(...await proc.flush());
-            if (session.stopped) return;
-            mode = speaker;
-            proc = processor(mode);
-          }
           const out = await proc.feed(level.process(packet.audio));
           if (session.stopped) return;
           if (out.length) setLagMs(Date.now() - t0);
           pending.push(...out);
-          if (speaker) {
-            if (!packet.finish) return;
-            pending.push(...await proc.flush());
-            if (session.stopped) return;
-            proc = processor(true);
-            // 느린 기기에서 변환 도중 다시 말하기 시작했다면 재생을 미룬다.
-            if (talk.current.holding || packetId !== lastPacket) return;
-            turn.reset();
-            if (pending.some(b => b.length)) {
-              setPlaying(true);
-              await playback.play(recorder, () => play(pending, true));
-              if (session.stopped) return;
-              setPlaying(false);
-            }
-          } else if (pending.some(b => b.length)) play(pending, false);
+          if (pending.some(b => b.length)) play(pending, false);
           pending = [];
         } catch (e: any) {
           if (session.stopped) return;
@@ -185,5 +160,5 @@ export function useRealtime() {
     setStatus('live');
   }, [stop]);
 
-  return { status, error, lagMs, playing, holding, pressTalk, releaseTalk, start, stop, setParams };
+  return { status, error, lagMs, playing, start, stop, setParams };
 }

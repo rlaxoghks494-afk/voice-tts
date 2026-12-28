@@ -329,35 +329,20 @@ export default function App() {
         ) : null}
 
         <Card title="3. 실시간 변환" hint={speakerMode
-          ? '아래 ‘누르고 말하기’ 버튼을 누르고 있는 동안 말하고, 떼면 변환한 목소리가 스피커로 나옵니다.'
+          ? '스피커로 0.5~1초 뒤 변환된 목소리가 나옵니다. 폰의 메아리 제거로 스피커 소리가 다시 들어가지 않게 해요.'
           : '이어폰으로 0.5~1초 뒤 변환된 목소리를 듣습니다. 이어폰이 없으면 스피커 모드를 켜세요.'}>
           <Text style={styles.small}>
             {realtime.status === 'live'
-              ? speakerMode
-                ? (realtime.playing ? '● 재생 중' : realtime.holding ? '● 말하는 중 (떼면 변환)' : '● 버튼을 누르고 말하세요')
-                : `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (700ms보다 작아야 끊기지 않음)` : ''}`
+              ? `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (700ms보다 작아야 끊기지 않음)` : ''}`
               : realtime.status === 'starting' ? '시작하는 중…' : realtime.error ?? '대기 중'}
           </Text>
-          {realtime.status === 'live' && speakerMode ? (
-            <Pressable
-              disabled={realtime.playing}
-              onPressIn={realtime.pressTalk}
-              onPressOut={realtime.releaseTalk}
-              style={{
-                height: 120, borderRadius: 16, alignItems: 'center', justifyContent: 'center',
-                backgroundColor: realtime.playing ? colors.border : realtime.holding ? colors.danger : colors.primary,
-              }}>
-              <Text style={{ color: '#fff', fontSize: 20, fontWeight: '700' }}>
-                {realtime.playing ? '재생 중…' : realtime.holding ? '말하는 중 · 떼면 변환' : '누르고 말하기'}
-              </Text>
-            </Pressable>
-          ) : null}
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
             : <Button title="실시간 변환 시작" disabled={callWatch || registering || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, speakerMode, tone, btMic)} />}
           <Button
-            title={speakerMode ? '스피커 모드 켜짐 (누르고 말하기)' : '스피커 모드 꺼짐 (이어폰용)'}
+            title={speakerMode ? '스피커 모드 켜짐' : '스피커 모드 꺼짐 (이어폰용)'}
             kind={speakerMode ? undefined : 'secondary'}
+            disabled={realtime.status === 'live' || realtime.status === 'starting'}
             onPress={() => setSpeakerMode((v) => !v)}
           />
           <Button

@@ -48,6 +48,8 @@ class CallVoiceModule : Module() {
     }
     Function("setBtMic") { on: Boolean -> CallBus.current?.setBtMic(on); Unit }
     Function("setNoiseCut") { on: Boolean -> CallBus.current?.setNoiseCut(on); Unit }
+    // 이 폰에 메아리 제거가 있는지 (실시간 변환 스피커 모드에서 씀)
+    Function("aecAvailable") { android.media.audiofx.AcousticEchoCanceler.isAvailable() }
     Function("setMonitor") { on: Boolean -> CallBus.current?.monitor = on; Unit }
     Function("stop") { ctx.stopService(Intent(ctx,CallWatch::class.java)); Unit }
     Function("deliver") { key: String, seq: Int, pcm: String ->
