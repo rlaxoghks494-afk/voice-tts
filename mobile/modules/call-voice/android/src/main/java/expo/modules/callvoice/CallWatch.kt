@@ -34,8 +34,10 @@ class CallWatch : Service(), ServiceConnection {
   /** 이어폰으로 내 변환 목소리 듣기 (옵션, 통화 중에도 켜고 끌 수 있음). 스피커·수화기에선 메아리 때문에 안 틀어요 */
   @Volatile var monitor = false
   private var noiseCut = false
-  fun setNoiseCut(on: Boolean) = main.post { noiseCut = on; if (!ending) runCatching { send(NOISE_CUT,Bundle().apply { putBoolean("on",on) }) } }
-  fun setBtMic(on: Boolean) = main.post { btMic = on; if (!ending) runCatching { send(BT_MIC,Bundle().apply { putBoolean("on",on) }) } }
+  // 변환 연결 전(remote 없음)에 보내면 send가 실패를 '전환 중단'으로 처리해 팝업이 바로 꺼졌어요(1.0.7).
+  // 연결 전에는 값만 저장하고, 연결될 때 START에 같이 실어 보냅니다
+  fun setNoiseCut(on: Boolean) = main.post { noiseCut = on; if (!ending && remote != null) runCatching { send(NOISE_CUT,Bundle().apply { putBoolean("on",on) }) } }
+  fun setBtMic(on: Boolean) = main.post { btMic = on; if (!ending && remote != null) runCatching { send(BT_MIC,Bundle().apply { putBoolean("on",on) }) } }
   private var rate = 48000
   private var ear: AudioTrack? = null
   private fun earphone(): Boolean {

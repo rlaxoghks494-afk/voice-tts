@@ -8,6 +8,8 @@ import { encodeWav } from './voice/wav';
 import type { VoiceEngine } from './voice/engine';
 import { modelDir } from './voice/model';
 import { convertToFile, measureProfile, rms } from './voice/pipeline';
+import { warmCall } from './voice/callPipe';
+import { DEFAULT_TONE } from './voice/timbre';
 
 export const SELFTEST = process.env.EXPO_PUBLIC_SELFTEST === '1';
 
@@ -94,6 +96,10 @@ export async function runSelftest(engine: VoiceEngine) {
     const tm = await convertToFile(engine, tx, 0, 'selftest-tts-matched', () => {}, 0.75, prof);
     console.log(`SELFTEST tts matched rms ${tm.rms.toFixed(3)} (expect ~0.2 x voiced share)`);
     if (tm.rms < 0.01) fail('tts matched silent');
+    // 통화 팝업을 켤 때 도는 미리 돌리기 (실제 통화와 같은 0.75초·0.5초 길이, 폰 잡음 제거 설정 포함)
+    const tw = Date.now();
+    await warmCall(engine, { engine, profile: prof, tone: { ...DEFAULT_TONE, steady: true }, indexRate: 1, semitones: 0, ambientGate: true, chunk: 75 });
+    console.log(`SELFTEST warmCall ok in ${Date.now() - tw} ms`);
     await pthSelftest();
     console.log('SELFTEST OK all');
   } catch (e: any) {
