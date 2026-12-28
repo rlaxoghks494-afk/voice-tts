@@ -8,6 +8,9 @@ import java.util.concurrent.ArrayBlockingQueue
 import kotlin.concurrent.thread
 
 /** 선택한 앱 하나의 통화 입력에만 연결한다. 상대방 오디오는 열지 않는다. */
+// 여유분(지터 버퍼)을 끄고 1.0.5처럼 바로 보내기 (12-28 사용자: 1.0.6부터 더 끊김)
+private const val JITTER_OFF = true
+
 internal class MicRoute(private val context: Context, private val audio: AudioManager, private val btMic: Boolean = false, private var cut: Boolean = false) : Closeable {
   // 주변 소리 막기: 폰에 들어 있는 잡음 제거(통화 앱들이 쓰는 것). 옵션을 켰을 때만 켜고, 끄면 소리는 그대로
   private var suppressor: android.media.audiofx.NoiseSuppressor? = null
@@ -145,8 +148,8 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
             samples(input.copyOf())
             count = 0
           }
-          if (pending == null && cellular != null) {
-            // 기본 전화는 1.0.5 방식 그대로: 도착한 조각을 바로 보냄 (여유분을 넣은 1.0.6에서 오히려 더 끊겼음)
+          if (pending == null && JITTER_OFF) {
+            // 1.0.5 방식 그대로: 도착한 조각을 바로 보냄. 여유분을 넣은 1.0.6~1.0.8에서 기본 전화·앱 통화 모두 더 끊겼음(12-28)
             pending = queue.poll()
           } else if (pending == null) {
             var start = false

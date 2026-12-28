@@ -1,3 +1,4 @@
+import { callLog } from './callLog';
 import { fromByteArray, toByteArray } from 'base64-js';
 import { concat, InputLevel, resample, NoiseGate } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
@@ -153,14 +154,19 @@ export class CallPipe {
         if (this.convert && this.chunk !== want) this.convert = undefined; // 조각 길이를 바꾸면 새로
         // (긴 조각은 모으는 중인 소리까지 버리게 되므로 조용한 조각 건너뛰기를 하지 않음)
         if (this.convert && (this.waiting >= 5 || (this.waiting >= 1 && quiet(pcm) && (this.chunk === 50 || this.convert.idle())))) {
+          callLog(`${phone ? 'P' : 'A'} #${seq} wait=${this.waiting} skip=${this.waiting >= 5 ? 'speech' : 'quiet'}`);
           this.deliver(key, seq, this.convert.skip(pcm, rate) ?? fromByteArray(new Uint8Array(rate)));
           return;
         }
         this.chunk = want;
+        if (!this.convert) callLog(`${phone ? 'P' : 'A'} start chunk=${want} rate=${rate}`);
         this.convert ??= converter(settings.engine, settings.profile, this.chunk);
+        const t0 = Date.now();
         const result = await this.convert(pcm, settings, seq, rate);
+        callLog(`${phone ? 'P' : 'A'} #${seq} wait=${this.waiting} ms=${Date.now() - t0}${quiet(pcm) ? ' q' : ''}`);
         if (key === this.key) this.deliver(key, seq, result);
-      } catch {
+      } catch (e) {
+        callLog(`${phone ? 'P' : 'A'} #${seq} error ${(e as Error)?.message ?? e}`);
         if (key === this.key) {
           this.reset('');
           this.deliver(key, seq, '');

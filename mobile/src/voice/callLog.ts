@@ -1,0 +1,19 @@
+/** 통화 기록 (소리는 저장하지 않음): 조각마다 기다린 수, 계산 시간, 건너뛴 이유.
+ *  화면에는 안 보이고, 앱 위쪽 버전 글씨를 길게 누르면 공유할 수 있어요. 끊긴 통화 하나로 진짜 원인을 보려고. */
+const MAX = 3000;
+const lines: string[] = [];
+let saveHook: ((text: string) => void) | null = null;
+let dirty = 0;
+
+export function setCallLogSaver(fn: (text: string) => void) { saveHook = fn; }
+
+export function callLog(line: string) {
+  const d = new Date();
+  const t = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+  lines.push(`${t} ${line}`);
+  if (lines.length > MAX) lines.splice(0, lines.length - MAX);
+  if (++dirty >= 20 && saveHook) { dirty = 0; try { saveHook(lines.join('\n')); } catch { /* 기록 실패는 무시 */ } }
+}
+
+export function callLogText(): string { return lines.join('\n'); }
+export function loadCallLog(text: string) { lines.splice(0, lines.length, ...text.split('\n').filter(Boolean).slice(-MAX)); }

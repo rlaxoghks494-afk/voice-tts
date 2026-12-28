@@ -3,7 +3,9 @@ import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File, Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Platform, Pressable, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
+import { Alert, Platform, Pressable, SafeAreaView, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { File as LogFile, Paths as LogPaths } from 'expo-file-system';
+import { callLogText, loadCallLog, setCallLogSaver } from './src/voice/callLog';
 
 import { CallCard } from './src/CallCard';
 import { checkLastExit, loadPrefs, recordJsErrors, savePrefs } from './src/prefs';
@@ -40,6 +42,11 @@ async function readRegistrationAudio(uri: string) {
     } catch { /* 캐시 정리가 등록을 막지 않게 합니다. */ }
   }
 }
+
+// 통화 기록을 앱 폴더에 보관 (앱을 다시 켜도 마지막 통화 기록을 보낼 수 있게)
+const callLogFile = () => new LogFile(LogPaths.document, 'call-log.txt');
+try { const f = callLogFile(); if (f.exists) loadCallLog(f.textSync()); } catch { /* 없으면 새로 */ }
+setCallLogSaver((text) => { const f = callLogFile(); f.create({ overwrite: true }); f.write(text); });
 
 export default function App() {
   const [engine, setEngine] = useState<VoiceEngine | null>(null);
@@ -177,7 +184,8 @@ export default function App() {
       <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
         <Text style={{ fontSize: 26, fontWeight: '800', color: colors.text, marginTop: 8 }}>내 목소리 TTS</Text>
         <Text style={styles.small}>모든 변환은 인터넷 없이 이 폰 안에서 처리됩니다.</Text>
-        <Text style={styles.small}>버전 {process.env.EXPO_PUBLIC_BUILD ?? '개발용'}</Text>
+        {/* 버전 글씨를 길게 누르면 통화 기록(계산 시간·건너뛴 조각, 소리 없음)을 보낼 수 있어요 */}
+        <Text style={styles.small} onLongPress={() => { void Share.share({ message: callLogText().split('\n').slice(-600).join('\n') || '통화 기록 없음' }); }}>버전 {process.env.EXPO_PUBLIC_BUILD ?? '개발용'}</Text>
 
         <Card title="내 목소리 모델"
           hint={'드라이브 voice-tts/model 에서 voice.onnx, contentvec.onnx, index.onnx 를 골라 주세요. voice.onnx를 넣을 때마다 새 모델로 따로 저장돼서, 여러 모델을 넣고 골라 쓸 수 있어요. contentvec.onnx는 한 번만 넣으면 모든 모델이 같이 써요.'}>
@@ -260,7 +268,7 @@ export default function App() {
           ))}
         </Card>
 
-        <CallCard btMic={btMic} monitor={monitor} setMonitor={setMonitor} settings={{ engine: ready ? engine : null, profile, tone, indexRate, semitones, ambientGate, chunk: 75 }}
+        <CallCard btMic={btMic} monitor={monitor} setMonitor={setMonitor} settings={{ engine: ready ? engine : null, profile, tone, indexRate, semitones, ambientGate, chunk: 50 }}
           ambientGate={ambientGate} setAmbientGate={(on) => { setAmbientGate(on); savePrefs({ ambientGate: on }); }}
           blocked={recording || !!busy || realtime.status === 'live' || realtime.status === 'starting'}
           onActive={setCallWatch} />
