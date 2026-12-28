@@ -30,8 +30,10 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
   const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, {
     tailFrames, pitchTracker, indexRate: fast ? 0 : params.indexRate, semitones: params.semitones,
     target: profile ?? undefined, expression: params.tone.expression, steady: params.tone.steady,
-  }), engine.outHop, { blockFrames: chunk, contextFrames: 50, stableJoin: true });
+  }), engine.outHop, { blockFrames: chunk, contextFrames: chunk === 50 ? 50 : 30, stableJoin: true });
   const grouped = chunk !== 50;
+  // 앱 통화(0.75초 조각)는 앞 문맥을 0.3초로 줄여 계산을 20%쯤 덜 합니다 (조금 더 빨리 나가고 덜 밀림, 12-28 고정).
+  // 기본 전화(0.5초)는 1.0.5 그대로 0.5초
   // 긴 조각: 통화 쪽은 계속 0.5초씩 주고받고, 변환은 chunk만큼 모일 때마다 한 번에 합니다.
   // 나온 소리는 여기 쌓아 두고 0.5초씩 꺼내 보냅니다 (처음에 0.5초 무음을 깔아 늦게 나가는 대신 끊기지 않게).
   let fifo: Float32Array = new Float32Array(0);
