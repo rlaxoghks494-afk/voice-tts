@@ -9,8 +9,8 @@ adb install -r "$APK"
 adb shell pm grant $PKG android.permission.RECORD_AUDIO || true
 adb logcat -c
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
-# 자체 테스트(모델 열기 + 변환)가 끝나거나 앱이 꺼질 때까지 최대 3분 기다립니다.
-for i in $(seq 1 36); do
+# 자체 테스트(모델 열기 + 변환)가 끝나거나 앱이 꺼질 때까지 최대 5분 기다립니다 (큰 모델은 3분이 빠듯했음).
+for i in $(seq 1 60); do
   sleep 5
   if adb logcat -d | grep -qE "SELFTEST (OK|FAIL)"; then break; fi
   if ! adb shell pidof "$PKG" >/dev/null; then sleep 3; break; fi
