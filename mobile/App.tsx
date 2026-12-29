@@ -14,7 +14,7 @@ import { checkLastExit, loadPrefs, recordJsErrors, savePrefs } from './src/prefs
 recordJsErrors();
 import { AudioFile } from './src/Recorder';
 import { installSelftestModels, runSelftest, SELFTEST } from './src/selftest';
-import { Button, Card, colors, styles } from './src/ui';
+import { Button, Card, colors, MicIcon, styles } from './src/ui';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
@@ -182,7 +182,10 @@ export default function App() {
       {/* 화면 맨 위 상태 표시줄(시계) 높이만큼만 내림: 제목이 시계에 붙고, 내린 글이 시계 밑으로 들어가던 것 (12-29 하린님) */}
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 0, gap: 14, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
-        <Text style={{ fontSize: 26, fontWeight: '800', color: colors.text }}>음성 TTS</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <MicIcon size={26} color={colors.text} />
+          <Text style={{ fontSize: 26, fontWeight: '800', color: colors.text }}>음성 TTS</Text>
+        </View>
         {/* 버전 글씨를 길게 누르면 통화 기록(계산 시간·건너뛴 조각, 소리 없음)을 보낼 수 있어요 */}
         <Text style={styles.small} onLongPress={() => { void Share.share({ message: callLogText().split('\n').slice(-600).join('\n') || '통화 기록 없음' }); }}>버전 {process.env.EXPO_PUBLIC_BUILD ?? '개발용'}</Text>
 

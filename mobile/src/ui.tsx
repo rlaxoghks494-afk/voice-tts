@@ -36,3 +36,22 @@ export const styles = StyleSheet.create({
   chip: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, borderWidth: 1 },
   small: { fontSize: 13, color: colors.sub },
 });
+
+/** 제목 옆 마이크 그림 (선 그림, 5번). 24칸 그림을 size 크기로 그립니다 (그림 라이브러리 없이 View로) */
+export function MicIcon({ size, color }: { size: number; color: string }) {
+  const u = size / 24;
+  const w = 2 * u; // 선 굵기
+  return (
+    <View style={{ width: size, height: size }}>
+      {/* 마이크 머리: 가로 6, 세로 12, 둥근 모서리 */}
+      <View style={{ position: 'absolute', left: 9 * u - w / 2, top: 2 * u - w / 2, width: 6 * u + w, height: 12 * u + w, borderWidth: w, borderColor: color, borderRadius: 3 * u + w / 2 }} />
+      {/* 받침 반원: 가운데 (12,11), 반지름 7, 아래쪽 절반만 */}
+      <View style={{ position: 'absolute', left: 5 * u - w / 2, top: 10.5 * u, width: 14 * u + w, height: 8 * u, overflow: 'hidden' }}>
+        <View style={{ position: 'absolute', left: 0, top: -6.5 * u - w / 2, width: 14 * u + w, height: 14 * u + w, borderWidth: w, borderColor: color, borderRadius: 7 * u + w / 2 }} />
+      </View>
+      {/* 기둥과 발 */}
+      <View style={{ position: 'absolute', left: 12 * u - w / 2, top: 18 * u, width: w, height: 4 * u, backgroundColor: color }} />
+      <View style={{ position: 'absolute', left: 8.5 * u - w / 2, top: 22 * u - w / 2, width: 7 * u + w, height: w, backgroundColor: color, borderRadius: w / 2 }} />
+    </View>
+  );
+}
