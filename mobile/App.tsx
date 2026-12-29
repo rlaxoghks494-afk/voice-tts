@@ -180,12 +180,6 @@ export default function App() {
     const t0 = Date.now();
     const r = await convertToFile(engine, wav16k, semitones, prefix, setProgress, indexRate, profile, tone, endings);
     setResultUri(r.uri);
-    // 읽을 때마다 저장 위치(처음엔 다운로드)에 새 파일로 저장. 못 해도 앱 안에서는 들을 수 있음
-    if (prefix === 'tts' && Platform.OS === 'android') {
-      // 저장했다는 알림은 띄우지 않음 (12-30 하린님). 고른 폴더가 안 돼서 다운로드에 대신 저장한 경우만 알림
-      autoSave(r.uri).then((msg) => { if (msg.includes('대신') || msg.includes('못해서')) ToastAndroid.show(msg, ToastAndroid.LONG); })
-        .catch((e: any) => Alert.alert('저장하지 못했어요', e?.message ?? String(e)));
-    }
     console.log(`변환 ${(wav16k.length / SR_16K).toFixed(1)}초 → ${((Date.now() - t0) / 1000).toFixed(1)}초 걸림`);
   }, [engine, semitones, indexRate, profile, tone]);
 
@@ -380,10 +374,18 @@ export default function App() {
             <View style={{ flex: 1 }}><Button title="다시 듣기" kind="secondary" disabled={!resultUri} onPress={() => { player.seekTo(0); player.play(); }} /></View>
             <View style={{ flex: 1 }}><Button title="멈추기" kind="secondary" disabled={!resultUri} onPress={() => player.pause()} /></View>
           </View>
-          {/* 저장 위치: 길게 누르면 폴더 고르기 (다시 켜도 기억) */}
-          <Pressable onLongPress={async () => { const n = await pickSaveDir(); if (n) setSaveLabel(saveDirLabel()); }} hitSlop={8}>
-            <Text style={styles.small}>저장 위치: {saveLabel}</Text>
-          </Pressable>
+          {/* 왼쪽 "저장"을 누를 때만 저장 위치에 새 파일로 저장 (자동 저장·저장 알림 없음, 12-30 하린님).
+              오른쪽 저장 위치는 길게 누르면 폴더 고르기 (다시 켜도 기억). 둘 다 같은 크기 */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Pressable disabled={!resultUri || Platform.OS !== 'android'} hitSlop={10}
+              onPress={() => { if (resultUri) autoSave(resultUri).then((msg) => { if (msg.includes('못해서')) ToastAndroid.show(msg, ToastAndroid.LONG); })
+                .catch((e: any) => Alert.alert('저장하지 못했어요', e?.message ?? String(e))); }}>
+              <Text style={[styles.small, { color: resultUri ? colors.accent : colors.sub, opacity: resultUri ? 1 : 0.5 }]}>저장</Text>
+            </Pressable>
+            <Pressable onLongPress={async () => { const n = await pickSaveDir(); if (n) setSaveLabel(saveDirLabel()); }} hitSlop={8}>
+              <Text style={[styles.small, { textAlign: 'right' }]}>저장 위치: {saveLabel}</Text>
+            </Pressable>
+          </View>
           <Text style={styles.small}>{profile ? `내 목소리(높이 ${profile.pitchHz}Hz, 억양 폭, 음색)에 맞춰 읽어요.` : '위에서 녹음 파일로 등록하면 내 목소리에 맞춰 읽어요.'}</Text>
         </Card>
 
