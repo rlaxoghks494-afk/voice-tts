@@ -22,7 +22,7 @@ export const modelDir = () => new Directory(Paths.document, 'voice-model');
 // 예전처럼 voice-model/ 바로 아래에 있는 모델은 '처음 넣은 모델'(id '')로 그대로 씁니다.
 const modelsDir = () => new Directory(modelDir(), 'models');
 const activeFile = () => new File(modelDir(), 'active.txt');
-const VOICE_FILES = ['voice.onnx', 'voice.weights', 'voice.json', 'index.onnx', 'swift.onnx', 'display.json'] as const;
+const VOICE_FILES = ['voice.onnx', 'voice.weights', 'voice.json', 'index.onnx', 'swift.onnx', 'display.json', 'my_profile.json', 'my_reg.wav', 'my_feats.bin'] as const;
 
 /** name: 보여 줄 이름(바꾼 이름, 없으면 원래 이름), original: 모델 파일의 원래 이름, photo: 프로필 사진 주소 */
 export type ModelEntry = { id: string; name: string; original: string; photo?: string };
@@ -114,6 +114,30 @@ export function deleteModel(id: string) {
 }
 
 const voiceDir = () => slotDir(activeModelId());
+
+/** 녹음 파일로 한 내 목소리 등록(높이·억양 폭·음색, 말소리 조각, 보관한 녹음)은 모델마다 따로 (12-29 하린님).
+ *  예전에는 모든 모델이 하나를 같이 썼어요: 업데이트 뒤 처음 한 번, 그 등록을 모든 모델에 복사해서 소리가 그대로이게 */
+const REG_FILES = ['my_profile.json', 'my_reg.wav', 'my_feats.bin'];
+function regDir(): Directory {
+  splitRegistration();
+  return voiceDir();
+}
+function splitRegistration() {
+  const root = modelDir();
+  const done = new File(root, 'reg_per_model.done');
+  if (!root.exists || done.exists) return;
+  try {
+    for (const m of listModels()) {
+      if (!m.id) continue; // 처음 넣은 모델은 원래 자리 그대로
+      const d = slotDir(m.id);
+      for (const n of REG_FILES) {
+        const from = new File(root, n), to = new File(d, n);
+        if (from.exists && !to.exists) from.copySync(to);
+      }
+    }
+    done.create({ overwrite: true });
+  } catch { /* 다음에 다시 */ }
+}
 
 const toPath = (uri: string) => decodeURIComponent(uri.replace(/^file:\/\//, ''));
 
@@ -330,7 +354,7 @@ export async function loadEngine(): Promise<VoiceEngine> {
 
 /** 녹음 파일로 등록한 녹음을 보관합니다 (업데이트나 음높이 읽기가 바뀌면 자동으로 다시 재려고) */
 export function saveRegistration(samples: Float32Array) {
-  const dir = modelDir();
+  const dir = regDir();
   if (!dir.exists) dir.create({ intermediates: true });
   const tmp = new File(dir, 'my_reg.tmp');
   tmp.create({ overwrite: true });
@@ -339,13 +363,13 @@ export function saveRegistration(samples: Float32Array) {
 }
 
 export function registrationUri(): string | null {
-  const f = new File(modelDir(), 'my_reg.wav');
+  const f = new File(regDir(), 'my_reg.wav');
   return f.exists ? f.uri : null;
 }
 
-/** 녹음 파일 등록 때 만든 내 말소리 조각 (모든 모델이 같이 씀, contentvec가 같아서) */
+/** 녹음 파일 등록 때 만든 내 말소리 조각 (지금 고른 모델 것) */
 export async function loadMine(): Promise<MineFeats | null> {
-  const f = new File(modelDir(), 'my_feats.bin');
+  const f = new File(regDir(), 'my_feats.bin');
   if (!f.exists) return null;
   try { return decodeMine(await f.bytes()); } catch { return null; }
 }
@@ -365,7 +389,7 @@ export async function saveMineFrom(engine: VoiceEngine, samples: Float32Array): 
   const sim = await engine.indexSimilarity(m).catch(() => null);
   m.same = sim !== null && sim > 0.93;
   console.log(`MINE ${m.k} groups, index similarity ${sim?.toFixed(3) ?? 'none'} same=${m.same}`);
-  const dir = modelDir();
+  const dir = regDir();
   if (!dir.exists) dir.create({ intermediates: true });
   const tmp = new File(dir, 'my_feats.tmp');
   tmp.create({ overwrite: true });
@@ -377,13 +401,13 @@ export async function saveMineFrom(engine: VoiceEngine, samples: Float32Array): 
 
 /** 내 목소리 특징(평소 높이, 억양 폭, 평균 음색). 녹음하기로 녹음할 때마다 재서 쌓아 둡니다. */
 export function loadProfile(): VoiceProfile | null {
-  const f = new File(modelDir(), 'my_profile.json');
+  const f = new File(regDir(), 'my_profile.json');
   if (!f.exists) return null;
   try { const p = JSON.parse(f.textSync()) as VoiceProfile; return p.mu ? p : null; } catch { return null; }
 }
 
 export function saveProfile(p: VoiceProfile) {
-  const dir = modelDir();
+  const dir = regDir();
   if (!dir.exists) dir.create({ intermediates: true });
   const f = new File(dir, 'my_profile.json');
   // 쓰기가 끝나기 전에 기존 프로필을 비우지 않습니다.

@@ -205,7 +205,7 @@ export default function App() {
           {models.length ? (
             <ModelRow models={models} activeId={activeId}
               disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
-              onSelect={(id) => { if (id === activeId && ready) return; setActiveModel(id); refreshModels(); openModel(); }}
+              onSelect={(id) => { if (id === activeId && ready) return; setActiveModel(id); refreshModels(); setProfile(loadProfile()); openModel(); }}
               onPickPhoto={pickModelPhoto}
               onRename={(id, name) => { setModelName(id, name); refreshModels(); }} />
           ) : null}
@@ -214,7 +214,7 @@ export default function App() {
               <Button title="지금 모델 지우기" kind="danger" disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live'}
                 onPress={() => Alert.alert('모델 지우기', `"${models.find((m) => m.id === activeId)?.name}" 모델을 지울까요? 내 목소리 등록은 그대로예요.`, [
                   { text: '취소', style: 'cancel' },
-                  { text: '지우기', style: 'destructive', onPress: () => { setEngine((old) => { old?.close(); return null; }); deleteModel(activeId); refreshModels(); setModelState(hasModel() ? 'loaded-not-open' : 'none'); } },
+                  { text: '지우기', style: 'destructive', onPress: () => { setEngine((old) => { old?.close(); return null; }); deleteModel(activeId); refreshModels(); setProfile(loadProfile()); setModelState(hasModel() ? 'loaded-not-open' : 'none'); } },
                 ])} />
           ) : null}
           <Button title={models.length ? '모델 추가하기' : '모델 파일 불러오기'} kind={ready ? 'secondary' : 'primary'} disabled={registering || callWatch} busy={modelState === 'loading'}
@@ -231,6 +231,7 @@ export default function App() {
                 return;
               }
               refreshModels();
+              setProfile(loadProfile()); // 새 모델은 아직 등록 전 (등록은 모델마다 따로)
               setModelState(hasModel() ? 'loaded-not-open' : 'none');
               if (missing.length) { Alert.alert('파일이 빠졌어요', `다음 파일도 함께 골라 주세요:\n${missing.join('\n')}`); return; }
               setEngine((old) => { old?.close(); return null; });
@@ -250,7 +251,7 @@ export default function App() {
             disabled={callWatch || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
             onPress={registerFile} />
           <Text style={styles.small}>{registering ? '파일을 선택하면 목소리를 분석합니다.' :
-            profile ? `등록됨 · 음높이 ${profile.pitchHz}Hz · 억양 폭과 음색 반영` : '혼자 말한 녹음 파일을 고르면 내 목소리 높이와 음색을 재서 저장해요. 아래 2번에서 직접 녹음해도 돼요.'}</Text>
+            profile ? `등록됨 · 음높이 ${profile.pitchHz}Hz · 억양 폭과 음색 반영` : '이 모델은 아직 등록 전이에요. 혼자 말한 녹음 파일을 고르면 내 목소리 높이와 음색을 재서 이 모델에 저장해요.'}</Text>
           <View style={[styles.row, { alignItems: 'center' }]}>
             <Text style={[styles.small, { flex: 1 }]}>음높이 조절: {semitones > 0 ? `+${semitones}` : semitones} 반음{'\n'}(남자↔여자 목소리를 바꿀 때 ±12 정도)</Text>
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setSemitones((s) => Math.max(-12, s - 1))} /></View>
