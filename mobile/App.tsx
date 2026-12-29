@@ -3,7 +3,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File, Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Platform, Pressable, SafeAreaView, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { Alert, AppState, Platform, Pressable, SafeAreaView, ScrollView, Share, StatusBar as RNStatusBar, Text, TextInput, View } from 'react-native';
 import { File as LogFile, Paths as LogPaths } from 'expo-file-system';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { callLogText, loadCallLog, setAppStateGetter, setCallLogSaver, setPerfGetter } from './src/voice/callLog';
@@ -178,7 +178,8 @@ export default function App() {
   useEffect(() => { setParams(semitones, indexRate, profile, tone, ambientGate); }, [setParams, semitones, indexRate, profile, tone, ambientGate]);
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg, paddingTop: Platform.OS === 'android' ? RNStatusBar.currentHeight ?? 0 : 0 }}>
+      {/* 화면 맨 위 상태 표시줄(시계) 높이만큼만 내림: 제목이 시계에 붙고, 내린 글이 시계 밑으로 들어가던 것 (12-29 하린님) */}
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
         <Text style={{ fontSize: 26, fontWeight: '800', color: colors.text, marginTop: 8 }}>내 목소리 TTS</Text>
