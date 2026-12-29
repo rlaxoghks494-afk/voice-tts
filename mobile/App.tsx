@@ -15,10 +15,11 @@ recordJsErrors();
 import { AudioFile } from './src/Recorder';
 import { installSelftestModels, runSelftest, SELFTEST } from './src/selftest';
 import { Button, Card, colors, MicIcon, styles } from './src/ui';
+import { ModelRow } from './src/ModelRow';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
-import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, saveRegistration, registrationUri, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel } from './src/voice/model';
+import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, saveRegistration, registrationUri, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel, setModelName, setModelPhoto } from './src/voice/model';
 import { convertToFile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
 import { useRealtime } from './src/voice/useRealtime';
@@ -56,6 +57,13 @@ export default function App() {
   const [models, setModels] = useState(() => listModels());
   const [activeId, setActiveId] = useState(() => activeModelId());
   const refreshModels = () => { setModels(listModels()); setActiveId(activeModelId()); };
+  /** 모델 프로필 사진 고르기 (폰의 사진 고르는 화면, 권한 필요 없음). 앱 폴더에 복사해 둠 */
+  const pickModelPhoto = async (id: string) => {
+    const res = await DocumentPicker.getDocumentAsync({ type: 'image/*', copyToCacheDirectory: true });
+    if (res.canceled || !res.assets[0]) return;
+    try { setModelPhoto(id, res.assets[0].uri); refreshModels(); }
+    catch (e: any) { Alert.alert('사진을 넣지 못했어요', e?.message ?? String(e)); }
+  };
   const [modelState, setModelState] = useState<'none' | 'loaded-not-open' | 'loading' | 'ready' | 'error'>(hasModel() ? 'loaded-not-open' : 'none');
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
@@ -104,7 +112,7 @@ export default function App() {
       }
       setEngine(e);
       setModelState('ready');
-      if (SELFTEST) { console.log('SELFTEST loaded'); await runSelftest(e); }
+      if (SELFTEST) { console.log('SELFTEST loaded'); await runSelftest(e, refreshModels); }
     } catch (e: any) {
       setModelState('error');
       if (SELFTEST) console.log(`SELFTEST FAIL load ${e?.message ?? e}`);
@@ -192,18 +200,14 @@ export default function App() {
         <Card title="내 목소리 모델"
           hint={'드라이브 voice-tts/model 에서 voice.onnx, contentvec.onnx, index.onnx 를 골라 주세요. voice.onnx를 넣을 때마다 새 모델로 따로 저장돼서, 여러 모델을 넣고 골라 쓸 수 있어요. contentvec.onnx는 한 번만 넣으면 모든 모델이 같이 써요.'}>
           <Text style={styles.small}>
-            {modelState === 'ready' ? `● 준비됨: ${engine?.meta.name} (${engine!.sr / 1000}kHz)` : modelState === 'loading' ? '불러오는 중…' : modelState === 'error' ? '○ 불러오기 실패' : modelState === 'loaded-not-open' ? '✓ 모델 파일이 들어 있어요. 아래 "모델 열기"를 눌러 주세요.' : '○ 아직 모델이 없습니다'}
+            {modelState === 'ready' ? `● 준비됨: ${models.find((m) => m.id === activeId)?.name ?? engine?.meta.name} (${engine!.sr / 1000}kHz)` : modelState === 'loading' ? '불러오는 중…' : modelState === 'error' ? '○ 불러오기 실패' : modelState === 'loaded-not-open' ? '✓ 모델 파일이 들어 있어요. 아래 "모델 열기"를 눌러 주세요.' : '○ 아직 모델이 없습니다'}
           </Text>
-          {models.length > 1 ? (
-            <>
-              <Text style={styles.small}>넣어 둔 모델 ({models.length}개) · 눌러서 바꾸기</Text>
-              {models.map((m) => (
-                <Button key={m.id || 'first'} title={`${m.id === activeId ? '● ' : ''}${m.name}`}
-                  kind={m.id === activeId ? undefined : 'secondary'}
-                  disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live' || (m.id === activeId && ready)}
-                  onPress={() => { setActiveModel(m.id); refreshModels(); openModel(); }} />
-              ))}
-            </>
+          {models.length ? (
+            <ModelRow models={models} activeId={activeId}
+              disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
+              onSelect={(id) => { if (id === activeId && ready) return; setActiveModel(id); refreshModels(); openModel(); }}
+              onPickPhoto={pickModelPhoto}
+              onRename={(id, name) => { setModelName(id, name); refreshModels(); }} />
           ) : null}
           {/* 모델이 하나뿐이어도(처음 넣은 기본 모델 포함) 지울 수 있게 */}
           {models.length ? (
@@ -230,6 +234,12 @@ export default function App() {
               setModelState(hasModel() ? 'loaded-not-open' : 'none');
               if (missing.length) { Alert.alert('파일이 빠졌어요', `다음 파일도 함께 골라 주세요:\n${missing.join('\n')}`); return; }
               setEngine((old) => { old?.close(); return null; });
+              // 새 모델: 프로필 사진을 한 번 물어봄 (건너뛰어도 됨). 이름·사진은 나중에 길게 눌러 바꿀 수 있어요
+              const added = activeModelId();
+              Alert.alert('새 모델 사진', '동그란 프로필 사진을 넣을까요? 나중에 사진을 길게 눌러도 바꿀 수 있어요.', [
+                { text: '건너뛰기', style: 'cancel' },
+                { text: '사진 고르기', onPress: () => { void pickModelPhoto(added); } },
+              ]);
               // 넣은 모델을 바로 엽니다 ("모델 열기"를 따로 눌러야 해서 통화 팝업 켜기가 막혀 있었음)
               await openModel();
             }} />

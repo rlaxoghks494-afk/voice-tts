@@ -49,7 +49,7 @@ function pitchStats(f0: Float32Array) {
 
 const fail = (msg: string) => { throw new Error(msg); };
 
-export async function runSelftest(engine: VoiceEngine) {
+export async function runSelftest(engine: VoiceEngine, refresh: () => void = () => {}) {
   try {
     // 앱과 똑같이: 파일로 저장 → load16k로 읽기 → convertToFile (TTS·파일 변환 버튼과 같은 함수)
     const wav = new File(Paths.cache, 'selftest.wav');
@@ -102,6 +102,24 @@ export async function runSelftest(engine: VoiceEngine) {
     console.log(`SELFTEST warmCall ok in ${Date.now() - tw} ms`);
     await pthSelftest();
     console.log('SELFTEST OK all');
+    // 모델 줄 화면 확인용: 모델 1개일 때, 8개일 때 (가상 폰이 화면을 찍음). 8개는 빈 자리만 만들어 목록에만 보이게
+    refresh();
+    await new Promise((r) => setTimeout(r, 1500));
+    console.log('SELFTEST SHOT1');
+    await new Promise((r) => setTimeout(r, 4000));
+    const model = require('./voice/model') as typeof import('./voice/model');
+    const names = ['엄마', '친구 목소리', '아주아주 긴 이름의 모델', '노래용', '낮은 목소리', '테스트', 'Session'];
+    const root = new (require('expo-file-system').Directory)(model.modelDir(), 'models');
+    if (!root.exists) root.create({ intermediates: true });
+    names.forEach((n, i) => {
+      const d = new (require('expo-file-system').Directory)(root, `shot${i}`);
+      if (!d.exists) d.create();
+      new File(d, 'voice.onnx').create({ overwrite: true });
+      const j = new File(d, 'voice.json'); j.create({ overwrite: true }); j.write(JSON.stringify({ name: n, sr: 40000 }));
+    });
+    refresh();
+    await new Promise((r) => setTimeout(r, 1500));
+    console.log('SELFTEST SHOT8');
   } catch (e: any) {
     console.log(`SELFTEST FAIL ${e?.message ?? e}`);
   }

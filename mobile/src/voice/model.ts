@@ -22,9 +22,10 @@ export const modelDir = () => new Directory(Paths.document, 'voice-model');
 // 예전처럼 voice-model/ 바로 아래에 있는 모델은 '처음 넣은 모델'(id '')로 그대로 씁니다.
 const modelsDir = () => new Directory(modelDir(), 'models');
 const activeFile = () => new File(modelDir(), 'active.txt');
-const VOICE_FILES = ['voice.onnx', 'voice.weights', 'voice.json', 'index.onnx', 'swift.onnx'] as const;
+const VOICE_FILES = ['voice.onnx', 'voice.weights', 'voice.json', 'index.onnx', 'swift.onnx', 'display.json'] as const;
 
-export type ModelEntry = { id: string; name: string };
+/** name: 보여 줄 이름(바꾼 이름, 없으면 원래 이름), original: 모델 파일의 원래 이름, photo: 프로필 사진 주소 */
+export type ModelEntry = { id: string; name: string; original: string; photo?: string };
 
 function slotDir(id: string) { return id ? new Directory(modelsDir(), id) : modelDir(); }
 
@@ -36,17 +37,52 @@ function readName(dir: Directory, fallback: string): string {
   return fallback;
 }
 
+/** 보여 줄 이름·사진 (모델 파일과 목소리 등록은 건드리지 않음) */
+type Display = { name?: string; photo?: string };
+function readDisplay(dir: Directory): Display {
+  const f = new File(dir, 'display.json');
+  if (!f.exists) return {};
+  try { return JSON.parse(f.textSync()) as Display; } catch { return {}; }
+}
+function writeDisplay(dir: Directory, d: Display) {
+  const f = new File(dir, 'display.json');
+  f.create({ overwrite: true });
+  f.write(JSON.stringify(d));
+}
+function entry(id: string, dir: Directory, fallback: string): ModelEntry {
+  const original = readName(dir, fallback);
+  const d = readDisplay(dir);
+  const photo = d.photo && new File(dir, d.photo).exists ? new File(dir, d.photo).uri : undefined;
+  return { id, name: d.name?.trim() || original, original, photo };
+}
+
 /** 들어 있는 목소리 모델 목록 */
 export function listModels(): ModelEntry[] {
   const out: ModelEntry[] = [];
-  if (new File(modelDir(), 'voice.onnx').exists) out.push({ id: '', name: readName(modelDir(), '처음 넣은 모델') });
+  if (new File(modelDir(), 'voice.onnx').exists) out.push(entry('', modelDir(), '처음 넣은 모델'));
   const md = modelsDir();
   if (md.exists) {
     for (const d of md.list()) {
-      if (d instanceof Directory && new File(d, 'voice.onnx').exists) out.push({ id: d.name, name: readName(d, d.name) });
+      if (d instanceof Directory && new File(d, 'voice.onnx').exists) out.push(entry(d.name, d, d.name));
     }
   }
   return out;
+}
+
+/** 보여 줄 이름 바꾸기. 빈 이름이면 원래 이름으로 */
+export function setModelName(id: string, name: string) {
+  const dir = slotDir(id);
+  writeDisplay(dir, { ...readDisplay(dir), name: name.trim() || undefined });
+}
+
+/** 프로필 사진 넣기: 앱 폴더에 복사해 둠 (원본을 지워도 남음). 예전 사진은 지움 */
+export function setModelPhoto(id: string, uri: string) {
+  const dir = slotDir(id);
+  const d = readDisplay(dir);
+  const name = `photo-${Date.now()}.img`; // 이름을 바꿔야 화면이 새 사진을 다시 읽음
+  new File(uri).copySync(new File(dir, name));
+  if (d.photo) { const old = new File(dir, d.photo); if (old.exists) old.delete(); }
+  writeDisplay(dir, { ...d, photo: name });
 }
 
 export function activeModelId(): string {
@@ -69,7 +105,11 @@ export function setActiveModel(id: string) {
 /** 모델 지우기 (contentvec와 내 목소리 등록은 그대로) */
 export function deleteModel(id: string) {
   if (id) { const d = slotDir(id); if (d.exists) d.delete(); }
-  else for (const n of VOICE_FILES) { const f = new File(modelDir(), n); if (f.exists) f.delete(); }
+  else {
+    const photo = readDisplay(modelDir()).photo;
+    if (photo) { const f = new File(modelDir(), photo); if (f.exists) f.delete(); }
+    for (const n of VOICE_FILES) { const f = new File(modelDir(), n); if (f.exists) f.delete(); }
+  }
   setActiveModel(listModels()[0]?.id ?? '');
 }
 
