@@ -147,8 +147,8 @@ export class CallPipe {
   private waiting = 0;
 
   push({ key, seq, pcm, rate = 48000, phone = false }: Packet, settings: CallSettings) {
-    // 기본 전화는 1.0.5와 똑같이 0.5초 조각·앞 문맥 0.5초 (0.75초 묶음은 더 끊겼음, 12-29). 앱 통화는 설정대로
-    const want = phone ? 50 : settings.chunk ?? 50;
+    // 기본 전화도 앱 통화처럼 0.75초씩 묶어 계산 (앞 문맥 0.3초). 1초당 계산이 줄어 0.5초 안에 끝나게 (12-29 사용자 선택)
+    const want = settings.chunk ?? 50;
     this.waiting++;
     this.queue = this.queue.then(async () => {
       this.waiting--;

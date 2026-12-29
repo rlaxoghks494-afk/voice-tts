@@ -11,15 +11,7 @@ import kotlin.concurrent.thread
 internal class MicRoute(private val context: Context, private val audio: AudioManager, private val btMic: Boolean = false, private var cut: Boolean = false) : Closeable {
   // 주변 소리 막기: 폰에 들어 있는 잡음 제거(통화 앱들이 쓰는 것). 옵션을 켰을 때만 켜고, 끄면 소리는 그대로
   private var suppressor: android.media.audiofx.NoiseSuppressor? = null
-  private var session = 0
-  private fun attachSuppressor() {
-    if (suppressor == null && session != 0 && android.media.audiofx.NoiseSuppressor.isAvailable())
-      suppressor = runCatching { android.media.audiofx.NoiseSuppressor.create(session)?.apply { enabled = true } }.getOrNull()
-  }
-  fun noiseCut(on: Boolean) {
-    cut = on
-    runCatching { if (on) attachSuppressor() else { suppressor?.release(); suppressor = null } }
-  }
+  fun noiseCut(on: Boolean) { cut = on; runCatching { suppressor?.enabled = on } }
 
   private var policy: Any? = null
   private var track: AudioTrack? = null
@@ -37,7 +29,6 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
   @Volatile private var paused = false
   // 밀렸던 조각이 한꺼번에 도착해도 넘치지 않게 6조각(3초)까지 받아 둡니다 (넘치면 '변환 지연'으로 멈췄음)
   // 넉넉히 12개(6초): 밀렸던 조각이 한꺼번에 오면 6개로는 넘쳐서 앞 말소리가 버려졌어요. 늦어진 만큼은 말 사이 조용한 조각을 버려 따라잡음
-  // (기본 전화는 1.0.5처럼 6개. 앱 통화는 여유분 때문에 12개)
   private val queue = ArrayBlockingQueue<ByteArray>(12)
 
   /** uid: 통화 앱. also: 같은 변환음을 함께 넣어 줄 앱(예: 삼성 음성 녹음 → 녹음에도 변환 목소리) */
@@ -112,9 +103,9 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
           runCatching { android.media.audiofx.AcousticEchoCanceler.create(source.audioSessionId)?.enabled = true }
         runCatching { suppressor?.release() }
         suppressor = null
-        session = source.audioSessionId
-        // 폰 잡음 제거는 주변 소리 막기를 켤 때만 붙입니다 (꺼져 있을 땐 1.0.5처럼 아예 안 붙임, 12-29)
-        if (cut) attachSuppressor()
+        if (android.media.audiofx.NoiseSuppressor.isAvailable()) suppressor = runCatching {
+          android.media.audiofx.NoiseSuppressor.create(source.audioSessionId)?.apply { enabled = cut }
+        }.getOrNull()
         source.startRecording()
         check(source.recordingState == AudioRecord.RECORDSTATE_RECORDING)
         return source
@@ -237,7 +228,6 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
   fun offer(data: ByteArray): Boolean {
     if (paused || data.size != rate) return false
     while (!queue.offer(data)) queue.poll()
-    if (phone != null) while (queue.size > 6) queue.poll() // 기본 전화: 1.0.5처럼 6개까지만 (넘치면 오래된 것부터 버림)
     return true
   }
 
