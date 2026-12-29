@@ -12,17 +12,20 @@ export function Card({ title, hint, help, helpWarn, children }: { title: string;
         {help ? (
           // 제목 오른쪽 위 작은 물음표 (누르면 설명 팝업, 12-30 하린님). 누르는 자리는 물음표보다 넓게
           <Pressable onPress={() => setOpen(true)} hitSlop={14} style={{ marginLeft: 3, marginTop: -2 }}>
-            <Text style={{ fontSize: 12, fontWeight: '700', color: colors.sub }}>?</Text>
+            <Text style={{ fontSize: 12, fontWeight: '400', color: '#6B6B80', opacity: 0.6 }}>?</Text>
           </Pressable>
         ) : null}
       </View>
       {help ? (
         <Modal transparent visible={open} animationType="fade" onRequestClose={() => setOpen(false)}>
-          <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'center', padding: 24 }} onPress={() => setOpen(false)}>
-            <View style={{ backgroundColor: 'rgba(255,255,255,0.93)', borderRadius: 16, padding: 18, maxHeight: '80%' }}>
+          {/* 화면 어디를 눌러도 닫힘 (팝업 위 포함, 밑의 버튼은 안 눌림). 글이 길면 스크롤은 닫히지 않음 */}
+          <Pressable style={{ flex: 1, justifyContent: 'center', padding: 24 }} onPress={() => setOpen(false)}>
+            <View style={{ backgroundColor: 'rgba(20,20,32,0.7)', borderRadius: 16, padding: 18, maxHeight: '80%' }}>
               <ScrollView>
-                {helpWarn ? <Text style={{ fontSize: 14, lineHeight: 21, color: colors.danger, marginBottom: 10 }}>{helpWarn}</Text> : null}
-                <Text style={{ fontSize: 14, lineHeight: 21, color: colors.text }}>{help}</Text>
+                <Pressable onPress={() => setOpen(false)}>
+                  {helpWarn ? <Text style={{ fontSize: 14, lineHeight: 21, color: '#FF9A9A', marginBottom: 10 }}>{helpWarn}</Text> : null}
+                  <Text style={{ fontSize: 14, lineHeight: 21, color: '#FFFFFF' }}>{help}</Text>
+                </Pressable>
               </ScrollView>
             </View>
           </Pressable>
