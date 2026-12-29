@@ -141,3 +141,14 @@ export function SunIcon({ size, color }: { size: number; color: string }) {
     </View>
   );
 }
+
+/** 조절값 옆 + / − (작고 반투명한 상자, 누르는 자리는 넓게, 12-30 하린님) */
+export function StepButton({ title, onPress }: { title: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} hitSlop={{ top: 12, bottom: 12, left: 4, right: 4 }}
+      style={({ pressed }) => ({ width: 28, height: 24, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}>
+      <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, borderRadius: 7, backgroundColor: colors.soft, opacity: 0.5 }} />
+      <Text style={[styles.buttonText, { color: colors.text }]}>{title}</Text>
+    </Pressable>
+  );
+}
