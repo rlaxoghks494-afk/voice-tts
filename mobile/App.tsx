@@ -14,7 +14,7 @@ import { checkLastExit, loadPrefs, recordJsErrors, savePrefs } from './src/prefs
 recordJsErrors();
 import { AudioFile } from './src/Recorder';
 import { installSelftestModels, runSelftest, SELFTEST } from './src/selftest';
-import { Button, Card, colors, MicIcon, styles } from './src/ui';
+import { Button, Card, colors, MicIcon, styles, Toggle } from './src/ui';
 import { ModelRow } from './src/ModelRow';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
@@ -379,12 +379,9 @@ export default function App() {
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
             : <Button title="실시간 변환 시작" disabled={callWatch || registering || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, tone, btMic, ambientGate)} />}
-          <Button
-            title={btMic ? '블루투스 이어폰 마이크 쓰기: 켜짐' : '블루투스 이어폰 마이크 쓰기: 꺼짐 (폰 마이크)'}
-            kind={btMic ? undefined : 'secondary'}
+          <Toggle label="블루투스 이어폰 마이크 쓰기" sub={btMic ? undefined : '폰 마이크'} value={btMic}
             disabled={realtime.status === 'live' || realtime.status === 'starting'}
-            onPress={() => setBtMic((v) => !v)}
-          />
+            onChange={setBtMic} />
           <Text style={styles.small}>블루투스 이어폰 마이크는 이어폰마다 음질이 달라요. 발음이 뭉개지면 끄세요. 실시간 변환과 인터넷 통화에 함께 적용돼요. 이어폰이 연결돼 있을 때만 쓰고, 없으면 폰 마이크로 받아요.</Text>
         </Card>
       </ScrollView>

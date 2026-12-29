@@ -1,7 +1,7 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo-modules-core';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, PermissionsAndroid, Platform, Text } from 'react-native';
-import { Button, Card, colors, styles } from './ui';
+import { Button, Card, colors, styles, Toggle } from './ui';
 import { CallPipe, type CallSettings, type Packet } from './voice/callPipe';
 
 type Choice = { pkg: string; name: string };
@@ -92,15 +92,12 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
     finally { setWaiting(false); }
   };
   return (
-    <Card title="통화 목소리">
-      <Text style={[styles.hint, { color: colors.danger }]}>바꾸는 순간 잠깐 원음이 들리거나 끊길 수 있어요. 소리가 돌아오지 않으면 통화를 끝내고 폰을 다시 시작하세요.</Text>
-      <Button title={monitor ? '이어폰으로 내 변환 목소리 듣기: 켜짐' : '이어폰으로 내 변환 목소리 듣기: 꺼짐'}
-        kind={monitor ? undefined : 'secondary'}
-        onPress={() => { const on = !monitor; setMonitor?.(on); try { api.setMonitor(on); } catch {} }} />
-      <Text style={styles.small}>이어폰(유선·블루투스)으로 통화할 때만 들려요.</Text>
-      <Button title={ambientGate ? '주변 소리 막기: 켜짐' : '주변 소리 막기: 꺼짐'} kind={ambientGate ? undefined : 'secondary'}
-        onPress={() => setAmbientGate?.(!ambientGate)} />
-      <Text style={styles.small}>TV·바람 소리가 내 목소리로 바뀌어 나가면 켜세요. 내 말보다 작은 소리는 변환하지 않아요. 말 시작이 살짝 잘리면 꺼 주세요. 통화 중에도 바로 바뀌어요.</Text>
+    <Card title="통화 목소리" helpWarn="바꾸는 순간 잠깐 원음이 들리거나 끊길 수 있어요. 소리가 돌아오지 않으면 통화를 끝내고 폰을 다시 시작하세요."
+      help={'이어폰으로 내 변환 목소리 듣기: 이어폰(유선·블루투스)으로 통화할 때만 들려요.\n\n' +
+        '주변 소리 막기: TV·바람 소리가 내 목소리로 바뀌어 나가면 켜세요. 내 말보다 작은 소리는 변환하지 않아요. 말 시작이 살짝 잘리면 꺼 주세요. 통화 중에도 바로 바뀌어요.'}>
+      <Toggle label="이어폰으로 내 변환 목소리 듣기" value={!!monitor}
+        onChange={(on) => { setMonitor?.(on); try { api.setMonitor(on); } catch {} }} />
+      <Toggle label="주변 소리 막기" value={!!ambientGate} onChange={(on) => setAmbientGate?.(on)} />
       <Text style={styles.small}>{state.text}</Text>
       {state.active ? <Button title="통화 팝업 끄기" kind="danger" onPress={() => api.stop()} />
         : <Button title={settings.engine ? '통화 팝업 켜기' : '먼저 모델을 열어 주세요'} busy={waiting}

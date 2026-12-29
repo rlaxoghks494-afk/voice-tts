@@ -3,7 +3,7 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View
 
 export const colors = { bg: '#F5F6FA', card: '#FFFFFF', text: '#1B1D29', sub: '#6B7080', primary: '#4F46E5', danger: '#DC2626', border: '#E3E5EC' };
 
-export function Card({ title, hint, help, children }: { title: string; hint?: string; help?: string; children: ReactNode }) {
+export function Card({ title, hint, help, helpWarn, children }: { title: string; hint?: string; help?: string; helpWarn?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <View style={styles.card}>
@@ -20,7 +20,10 @@ export function Card({ title, hint, help, children }: { title: string; hint?: st
         <Modal transparent visible={open} animationType="fade" onRequestClose={() => setOpen(false)}>
           <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'center', padding: 24 }} onPress={() => setOpen(false)}>
             <View style={{ backgroundColor: 'rgba(255,255,255,0.93)', borderRadius: 16, padding: 18, maxHeight: '80%' }}>
-              <ScrollView><Text style={{ fontSize: 14, lineHeight: 21, color: colors.text }}>{help}</Text></ScrollView>
+              <ScrollView>
+                {helpWarn ? <Text style={{ fontSize: 14, lineHeight: 21, color: colors.danger, marginBottom: 10 }}>{helpWarn}</Text> : null}
+                <Text style={{ fontSize: 14, lineHeight: 21, color: colors.text }}>{help}</Text>
+              </ScrollView>
             </View>
           </Pressable>
         </Modal>
@@ -72,5 +75,24 @@ export function MicIcon({ size, color }: { size: number; color: string }) {
       <View style={{ position: 'absolute', left: 12 * u - w / 2, top: 18 * u, width: w, height: 4 * u, backgroundColor: color }} />
       <View style={{ position: 'absolute', left: 8.5 * u - w / 2, top: 22 * u - w / 2, width: 7 * u + w, height: w, backgroundColor: color, borderRadius: w / 2 }} />
     </View>
+  );
+}
+
+/** 켜고 끄는 옵션 한 줄: 왼쪽 이름, 오른쪽 스위치 + 켜짐/꺼짐 (폰 설정처럼, 12-30 하린님). 줄 전체를 눌러도 바뀜 */
+export function Toggle({ label, sub, value, onChange, disabled }: {
+  label: string; sub?: string; value: boolean; onChange: (on: boolean) => void; disabled?: boolean;
+}) {
+  return (
+    <Pressable onPress={() => onChange(!value)} disabled={disabled}
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', backgroundColor: '#EEF0F6', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, opacity: disabled ? 0.4 : pressed ? 0.8 : 1 })}>
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontSize: 15, fontWeight: '600', color: colors.text }}>{label}</Text>
+        {sub ? <Text style={{ fontSize: 12, color: colors.sub, marginTop: 2 }}>{sub}</Text> : null}
+      </View>
+      <Text style={{ fontSize: 13, fontWeight: '700', color: value ? colors.primary : colors.sub, marginRight: 8 }}>{value ? '켜짐' : '꺼짐'}</Text>
+      <View style={{ width: 46, height: 28, borderRadius: 14, padding: 3, backgroundColor: value ? colors.primary : '#C5C8D2', alignItems: value ? 'flex-end' : 'flex-start' }}>
+        <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: '#FFFFFF' }} />
+      </View>
+    </Pressable>
   );
 }
