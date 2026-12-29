@@ -3,9 +3,9 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View
 
 // 밝은 화면 / 어두운 화면 색 (다크 모드, 12-30 하린님). colors와 styles는 바꿀 때 그 자리에서 바뀝니다
 const LIGHT = { bg: '#F5F6FA', card: '#FFFFFF', text: '#1B1D29', sub: '#6B7080', primary: '#4F46E5', danger: '#DC2626', border: '#E3E5EC',
-  soft: '#EEF0F6', box: '#F1F1F7', input: '#FAFBFD', accent: '#4F46E5', track: '#C5C8D2', help: '#6B6B80' };
+  soft: '#EEF0F6', box: '#F1F1F7', input: '#FAFBFD', accent: '#4F46E5', track: '#C5C8D2', help: '#6B6B80', popup: 'rgba(20,20,32,0.7)' };
 const DARK = { bg: '#12121C', card: '#1E1E2C', text: '#F0F0F7', sub: '#A5A5B8', primary: '#4F46E5', danger: '#DC2626', border: '#2E2E40',
-  soft: '#2C2C3E', box: '#272738', input: '#181826', accent: '#A39EFF', track: '#4A4A5E', help: '#A5A5B8' };
+  soft: '#2C2C3E', box: '#272738', input: '#181826', accent: '#A39EFF', track: '#4A4A5E', help: '#A5A5B8', popup: 'rgba(72,72,102,0.86)' };
 export const colors = { ...LIGHT };
 export function applyTheme(dark: boolean) {
   Object.assign(colors, dark ? DARK : LIGHT);
@@ -29,7 +29,7 @@ export function Card({ title, hint, help, helpWarn, children }: { title: string;
         <Modal transparent visible={open} animationType="fade" onRequestClose={() => setOpen(false)}>
           {/* 화면 어디를 눌러도 닫힘 (팝업 위 포함, 밑의 버튼은 안 눌림). 글이 길면 스크롤은 닫히지 않음 */}
           <Pressable style={{ flex: 1, justifyContent: 'center', padding: 24 }} onPress={() => setOpen(false)}>
-            <View style={{ backgroundColor: 'rgba(20,20,32,0.7)', borderRadius: 16, padding: 18, maxHeight: '80%' }}>
+            <View style={{ backgroundColor: colors.popup, borderRadius: 16, padding: 18, maxHeight: '80%' }}>
               <ScrollView>
                 <Pressable onPress={() => setOpen(false)}>
                   {helpWarn ? <Text style={{ fontSize: 14, lineHeight: 21, color: '#FF9A9A', marginBottom: 10 }}>{helpWarn}</Text> : null}

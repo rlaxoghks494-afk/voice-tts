@@ -120,7 +120,7 @@ export async function runSelftest(engine: VoiceEngine, refresh: () => void = () 
     refresh();
     await new Promise((r) => setTimeout(r, 1500));
     console.log('SELFTEST SHOT8');
-    await new Promise((r) => setTimeout(r, 4000));
+    await new Promise((r) => setTimeout(r, 25000)); // 그동안 가상 폰이 밝은 화면을 위에서 아래로 찍음
     setDark(true); // 다크 모드 화면 확인용
     await new Promise((r) => setTimeout(r, 1500));
     console.log('SELFTEST SHOTD');

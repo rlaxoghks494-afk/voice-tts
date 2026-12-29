@@ -18,9 +18,19 @@ done
 adb exec-out screencap -p > $OUT/screen.png || true
 # 모델 줄 화면: 모델 1개, 8개일 때 (자체 테스트가 끝난 뒤 만듦)
 N0="${SMOKE_NAME:-smoke}"
+# 화면 전체(위에서 아래로): 밝은 화면은 SHOT8 뒤, 어두운 화면은 SHOTD 뒤에 밀어 올리며 찍음
+pages() {
+  for p in 1 2 3 4 5 6; do
+    adb exec-out screencap -p > $OUT/$N0-$1-p$p.png || true
+    adb shell input swipe 160 520 160 170 400 || true; sleep 1
+  done
+  for p in 1 2 3 4 5 6 7; do adb shell input swipe 160 170 160 560 200 || true; done
+}
 for k in 1 8 D; do
-  for i in $(seq 1 12); do adb logcat -d | grep -q "SELFTEST SHOT$k" && break; sleep 1; done
+  for i in $(seq 1 30); do adb logcat -d | grep -q "SELFTEST SHOT$k" && break; sleep 1; done
   sleep 1; adb exec-out screencap -p > $OUT/$N0-models$k.png || true
+  [ $k = 8 ] && pages light
+  [ $k = D ] && pages dark
 done
 adb logcat -d -v threadtime > $OUT/logcat-full.txt
 if adb shell pidof "$PKG" >/dev/null; then STATUS="alive"; else STATUS="crashed"; fi
@@ -39,7 +49,7 @@ head -200 $OUT/$N-log.txt
 if [ -n "${GH_TOKEN:-}" ]; then
   gh release view ci-logs --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
     gh release create ci-logs --repo "$GITHUB_REPOSITORY" --prerelease --title "CI 기록" --notes "자동 테스트 기록"
-  gh release upload ci-logs $OUT/$N-log.txt $OUT/$N-screen.png $OUT/$N-models1.png $OUT/$N-models8.png $OUT/$N-modelsD.png --clobber --repo "$GITHUB_REPOSITORY" || true
+  gh release upload ci-logs $OUT/$N-log.txt $OUT/$N-screen.png $OUT/$N-models1.png $OUT/$N-models8.png $OUT/$N-modelsD.png $OUT/$N-light-p*.png $OUT/$N-dark-p*.png --clobber --repo "$GITHUB_REPOSITORY" || true
 fi
 case "$STATUS" in alive*) ;; *) exit 1;; esac
 case "$STATUS" in *selftest-failed) exit 1;; esac
