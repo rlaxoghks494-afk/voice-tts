@@ -299,6 +299,7 @@ export default function App() {
                 } },
               ], { cancelable: true });
             }} />
+          {profile && !registering ? <Text style={styles.small}>음높이 {profile.pitchHz}Hz</Text> : null}
           <View style={[styles.row, { alignItems: 'center' }]}>
             <Text style={[styles.small, { flex: 1 }]}>음높이 조절: {semitones > 0 ? `+${semitones}` : semitones} 반음{'\n'}(남자↔여자 목소리를 바꿀 때 ±12 정도)</Text>
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setSemitones((s) => Math.max(-12, s - 1))} /></View>
