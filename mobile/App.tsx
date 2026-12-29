@@ -232,7 +232,7 @@ export default function App() {
             <Text style={[styles.small, { flex: 1 }]} numberOfLines={modelState === 'ready' ? 1 : undefined}>
               {modelState === 'ready' ? `● 준비됨: ${models.find((m) => m.id === activeId)?.name ?? engine?.meta.name} (${engine!.sr / 1000}kHz)` : modelState === 'loading' ? '불러오는 중…' : modelState === 'error' ? '○ 불러오기 실패' : modelState === 'loaded-not-open' ? '✓ 모델 파일이 들어 있어요. 아래 "모델 열기"를 눌러 주세요.' : '○ 아직 모델이 없습니다'}
             </Text>
-            {profile && modelState === 'ready' ? <Text style={styles.small}>음높이 {profile.pitchHz}Hz</Text> : null}
+            {profile && modelState === 'ready' ? <Text style={styles.small}>녹음파일: 음높이 {profile.pitchHz}Hz</Text> : null}
           </View>
           {models.length ? (
             <ModelRow models={models} activeId={activeId}
