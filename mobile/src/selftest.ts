@@ -49,7 +49,7 @@ function pitchStats(f0: Float32Array) {
 
 const fail = (msg: string) => { throw new Error(msg); };
 
-export async function runSelftest(engine: VoiceEngine, refresh: () => void = () => {}) {
+export async function runSelftest(engine: VoiceEngine, refresh: () => void = () => {}, setDark: (d: boolean) => void = () => {}) {
   try {
     // 앱과 똑같이: 파일로 저장 → load16k로 읽기 → convertToFile (TTS·파일 변환 버튼과 같은 함수)
     const wav = new File(Paths.cache, 'selftest.wav');
@@ -120,6 +120,10 @@ export async function runSelftest(engine: VoiceEngine, refresh: () => void = () 
     refresh();
     await new Promise((r) => setTimeout(r, 1500));
     console.log('SELFTEST SHOT8');
+    await new Promise((r) => setTimeout(r, 4000));
+    setDark(true); // 다크 모드 화면 확인용
+    await new Promise((r) => setTimeout(r, 1500));
+    console.log('SELFTEST SHOTD');
   } catch (e: any) {
     console.log(`SELFTEST FAIL ${e?.message ?? e}`);
   }

@@ -14,7 +14,7 @@ import { checkLastExit, loadPrefs, recordJsErrors, savePrefs } from './src/prefs
 recordJsErrors();
 import { AudioFile } from './src/Recorder';
 import { installSelftestModels, runSelftest, SELFTEST } from './src/selftest';
-import { Button, Card, colors, MicIcon, styles, Toggle } from './src/ui';
+import { applyTheme, Button, Card, colors, MicIcon, MoonIcon, styles, SunIcon, Toggle } from './src/ui';
 import { ModelRow } from './src/ModelRow';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
@@ -76,6 +76,9 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [prefs] = useState(loadPrefs);
+  // 다크 모드: 첫 화면 그리기 전에 색을 맞춤. 바꿔도 변환·통화는 다시 시작하지 않고 색만 바뀜
+  const [dark, setDark] = useState(() => { const d = !!prefs.dark; applyTheme(d); return d; });
+  const setDarkMode = (d: boolean) => { applyTheme(d); setDark(d); savePrefs({ dark: d }); };
   const startSet = prefs.perModel?.[activeModelId()] ?? { semitones: prefs.semitones, indexRate: prefs.indexRate, tone: prefs.tone };
   const [semitones, setSemitones] = useState(startSet.semitones ?? 0);
   const [indexRate, setIndexRate] = useState(startSet.indexRate ?? DEFAULT_INDEX_RATE);
@@ -135,7 +138,7 @@ export default function App() {
       }
       setEngine(e);
       setModelState('ready');
-      if (SELFTEST) { console.log('SELFTEST loaded'); await runSelftest(e, refreshModels); }
+      if (SELFTEST) { console.log('SELFTEST loaded'); await runSelftest(e, refreshModels, setDarkMode); }
     } catch (e: any) {
       setModelState('error');
       if (SELFTEST) console.log(`SELFTEST FAIL load ${e?.message ?? e}`);
@@ -217,11 +220,16 @@ export default function App() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg, paddingTop: Platform.OS === 'android' ? RNStatusBar.currentHeight ?? 0 : 0 }}>
       {/* 화면 맨 위 상태 표시줄(시계) 높이만큼만 내림: 제목이 시계에 붙고, 내린 글이 시계 밑으로 들어가던 것 (12-29 하린님) */}
-      <StatusBar style="dark" />
+      <StatusBar style={dark ? 'light' : 'dark'} />
       <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 0, gap: 14, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <MicIcon size={26} color={colors.text} />
           <Text style={{ fontSize: 26, fontWeight: '800', color: colors.text }}>음성 TTS</Text>
+          {/* 제목 줄 오른쪽 끝: 밝을 땐 달(누르면 어둡게), 어두울 땐 해(누르면 밝게). 제목보다 작게, 누르는 자리는 넓게 */}
+          <View style={{ flex: 1 }} />
+          <Pressable onPress={() => setDarkMode(!dark)} hitSlop={12} style={{ width: 44, height: 44, alignItems: 'flex-end', justifyContent: 'center' }}>
+            {dark ? <SunIcon size={20} color={colors.text} /> : <MoonIcon size={20} color={colors.text} bg={colors.bg} />}
+          </Pressable>
         </View>
         {/* 버전 글씨를 길게 누르면 통화 기록(계산 시간·건너뛴 조각, 소리 없음)을 보낼 수 있어요 */}
         <Text style={styles.small} onLongPress={() => { void Share.share({ message: callLogText().split('\n').slice(-600).join('\n') || '통화 기록 없음' }); }}>버전 {process.env.EXPO_PUBLIC_BUILD ?? '개발용'}</Text>

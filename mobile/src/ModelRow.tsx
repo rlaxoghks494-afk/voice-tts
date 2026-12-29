@@ -19,7 +19,7 @@ export function ModelRow({ models, activeId, disabled, onSelect, onPickPhoto, on
   const rename = (m: ModelEntry) => { setDraft(m.name); setEditing(m); };
   return (
     // 프로필 줄을 연한 회색 직사각형으로 감싸고 밑과 살짝 띄움 (12-30 하린님)
-    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ backgroundColor: '#F1F1F7', borderRadius: 9, paddingVertical: 6, marginBottom: 4 }}>
+    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ backgroundColor: colors.box, borderRadius: 9, paddingVertical: 6, marginBottom: 4 }}>
       {item ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           {models.map((m, i) => {
@@ -28,7 +28,7 @@ export function ModelRow({ models, activeId, disabled, onSelect, onPickPhoto, on
             return (
               <View key={m.id || 'first'} style={{ width: item, alignItems: 'center' }}>
                 <Pressable onPress={select} onLongPress={() => onPickPhoto(m.id)} delayLongPress={450}
-                  style={{ width: size + 6, height: size + 6, borderRadius: (size + 6) / 2, borderWidth: 3, borderColor: active ? colors.primary : 'transparent', alignItems: 'center', justifyContent: 'center', opacity: disabled && !active ? 0.5 : 1 }}>
+                  style={{ width: size + 6, height: size + 6, borderRadius: (size + 6) / 2, borderWidth: 3, borderColor: active ? colors.accent : 'transparent', alignItems: 'center', justifyContent: 'center', opacity: disabled && !active ? 0.5 : 1 }}>
                   {m.photo ? (
                     <Image source={{ uri: m.photo }} style={{ width: size - 2, height: size - 2, borderRadius: (size - 2) / 2 }} />
                   ) : (
@@ -50,10 +50,10 @@ export function ModelRow({ models, activeId, disabled, onSelect, onPickPhoto, on
           <View style={{ backgroundColor: colors.card, borderRadius: 16, padding: 18, gap: 12 }}>
             <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text }}>모델 이름</Text>
             <TextInput value={draft} onChangeText={setDraft} autoFocus placeholder={editing?.original}
-              style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, fontSize: 15, color: colors.text }} />
+              style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, fontSize: 15, color: colors.text, backgroundColor: colors.input }} placeholderTextColor={colors.sub} />
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 18 }}>
               <Text style={{ color: colors.sub, fontSize: 15 }} onPress={() => setEditing(null)}>취소</Text>
-              <Text style={{ color: colors.primary, fontSize: 15, fontWeight: '700' }} onPress={() => { if (editing) onRename(editing.id, draft); setEditing(null); }}>저장</Text>
+              <Text style={{ color: colors.accent, fontSize: 15, fontWeight: '700' }} onPress={() => { if (editing) onRename(editing.id, draft); setEditing(null); }}>저장</Text>
             </View>
           </View>
         </View>

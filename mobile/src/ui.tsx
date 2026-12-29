@@ -1,7 +1,16 @@
 import { ReactNode, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-export const colors = { bg: '#F5F6FA', card: '#FFFFFF', text: '#1B1D29', sub: '#6B7080', primary: '#4F46E5', danger: '#DC2626', border: '#E3E5EC' };
+// 밝은 화면 / 어두운 화면 색 (다크 모드, 12-30 하린님). colors와 styles는 바꿀 때 그 자리에서 바뀝니다
+const LIGHT = { bg: '#F5F6FA', card: '#FFFFFF', text: '#1B1D29', sub: '#6B7080', primary: '#4F46E5', danger: '#DC2626', border: '#E3E5EC',
+  soft: '#EEF0F6', box: '#F1F1F7', input: '#FAFBFD', accent: '#4F46E5', track: '#C5C8D2', help: '#6B6B80' };
+const DARK = { bg: '#12121C', card: '#1E1E2C', text: '#F0F0F7', sub: '#A5A5B8', primary: '#4F46E5', danger: '#DC2626', border: '#2E2E40',
+  soft: '#2C2C3E', box: '#272738', input: '#181826', accent: '#A39EFF', track: '#4A4A5E', help: '#A5A5B8' };
+export const colors = { ...LIGHT };
+export function applyTheme(dark: boolean) {
+  Object.assign(colors, dark ? DARK : LIGHT);
+  Object.assign(styles, makeStyles());
+}
 
 export function Card({ title, hint, help, helpWarn, children }: { title: string; hint?: string; help?: string; helpWarn?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -12,7 +21,7 @@ export function Card({ title, hint, help, helpWarn, children }: { title: string;
         {help ? (
           // 제목 오른쪽 위 작은 물음표 (누르면 설명 팝업, 12-30 하린님). 누르는 자리는 물음표보다 넓게
           <Pressable onPress={() => setOpen(true)} hitSlop={14} style={{ marginLeft: 3, marginTop: -2 }}>
-            <Text style={{ fontSize: 12, fontWeight: '400', color: '#6B6B80', opacity: 0.6 }}>?</Text>
+            <Text style={{ fontSize: 12, fontWeight: '400', color: colors.help, opacity: 0.6 }}>?</Text>
           </Pressable>
         ) : null}
       </View>
@@ -40,7 +49,7 @@ export function Card({ title, hint, help, helpWarn, children }: { title: string;
 export function Button({ title, sub, onPress, onLongPress, kind = 'primary', disabled, busy }: {
   title: string; sub?: string; onPress: () => void; onLongPress?: () => void; kind?: 'primary' | 'secondary' | 'danger'; disabled?: boolean; busy?: boolean;
 }) {
-  const bg = kind === 'primary' ? colors.primary : kind === 'danger' ? colors.danger : '#EEF0F6';
+  const bg = kind === 'primary' ? colors.primary : kind === 'danger' ? colors.danger : colors.soft;
   const fg = kind === 'secondary' ? colors.text : '#FFFFFF';
   return (
     <Pressable onPress={onPress} onLongPress={onLongPress} disabled={disabled || busy} style={({ pressed }) => [styles.button, sub !== undefined && { minHeight: 64, justifyContent: 'center' }, { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.8 : 1 }]}>
@@ -50,17 +59,18 @@ export function Button({ title, sub, onPress, onLongPress, kind = 'primary', dis
   );
 }
 
-export const styles = StyleSheet.create({
+const makeStyles = () => StyleSheet.create({
   card: { backgroundColor: colors.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.border },
   title: { fontSize: 18, fontWeight: '700', color: colors.text },
   hint: { fontSize: 13, color: colors.sub, marginTop: 4, lineHeight: 19 },
   button: { borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
   buttonText: { fontSize: 15, fontWeight: '600' },
-  input: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 12, fontSize: 15, color: colors.text, backgroundColor: '#FAFBFD' },
+  input: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 12, fontSize: 15, color: colors.text, backgroundColor: colors.input },
   row: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   chip: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, borderWidth: 1 },
   small: { fontSize: 13, color: colors.sub },
 });
+export const styles = makeStyles();
 
 /** 제목 옆 마이크 그림 (선 그림, 5번). 24칸 그림을 size 크기로 그립니다 (그림 라이브러리 없이 View로) */
 export function MicIcon({ size, color }: { size: number; color: string }) {
@@ -87,15 +97,45 @@ export function Toggle({ label, sub, value, onChange, disabled }: {
 }) {
   return (
     <Pressable onPress={() => onChange(!value)} disabled={disabled}
-      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', backgroundColor: '#EEF0F6', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, opacity: disabled ? 0.4 : pressed ? 0.8 : 1 })}>
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', backgroundColor: colors.soft, borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, opacity: disabled ? 0.4 : pressed ? 0.8 : 1 })}>
       <View style={{ flex: 1 }}>
         <Text style={{ fontSize: 15, fontWeight: '600', color: colors.text }}>{label}</Text>
         {sub ? <Text style={{ fontSize: 12, color: colors.sub, marginTop: 2 }}>{sub}</Text> : null}
       </View>
-      <Text style={{ fontSize: 13, fontWeight: '700', color: value ? colors.primary : colors.sub, marginRight: 8 }}>{value ? 'ON' : 'OFF'}</Text>
-      <View style={{ width: 46, height: 28, borderRadius: 14, padding: 3, backgroundColor: value ? colors.primary : '#C5C8D2', alignItems: value ? 'flex-end' : 'flex-start' }}>
+      <Text style={{ fontSize: 13, fontWeight: '700', color: value ? colors.accent : colors.sub, marginRight: 8 }}>{value ? 'ON' : 'OFF'}</Text>
+      <View style={{ width: 46, height: 28, borderRadius: 14, padding: 3, backgroundColor: value ? colors.primary : colors.track, alignItems: value ? 'flex-end' : 'flex-start' }}>
         <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: '#FFFFFF' }} />
       </View>
     </Pressable>
+  );
+}
+
+/** 달 (선 그림): 누르면 어두운 화면으로. 동그라미 테두리에서 오른쪽 위를 배경색 원(테두리 있음)으로 파냄 = 초승달 */
+export function MoonIcon({ size, color, bg }: { size: number; color: string; bg: string }) {
+  const w = Math.max(1.5, size / 12);
+  const d = size * 0.84, b = d * 0.78;
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: d, height: d, borderRadius: d / 2, borderWidth: w, borderColor: color, overflow: 'hidden' }}>
+        <View style={{ position: 'absolute', left: d * 0.38, top: -d * 0.16, width: b, height: b, borderRadius: b / 2, backgroundColor: bg, borderWidth: w, borderColor: color }} />
+      </View>
+    </View>
+  );
+}
+
+/** 해 (선 그림): 누르면 밝은 화면으로. 가운데 원 + 짧은 선 8개 */
+export function SunIcon({ size, color }: { size: number; color: string }) {
+  const w = Math.max(1.5, size / 12);
+  const c = size / 2, r = size * 0.2;
+  return (
+    <View style={{ width: size, height: size }}>
+      <View style={{ position: 'absolute', left: c - r, top: c - r, width: 2 * r, height: 2 * r, borderRadius: r, borderWidth: w, borderColor: color }} />
+      {Array.from({ length: 8 }, (_, i) => (
+        <View key={i} style={{ position: 'absolute', left: c - w / 2, top: c - w / 2, width: w, height: w,
+          transform: [{ rotate: `${i * 45}deg` }, { translateY: -size * 0.4 }] }}>
+          <View style={{ position: 'absolute', left: 0, top: -size * 0.06, width: w, height: size * 0.13, borderRadius: w, backgroundColor: color }} />
+        </View>
+      ))}
+    </View>
   );
 }
