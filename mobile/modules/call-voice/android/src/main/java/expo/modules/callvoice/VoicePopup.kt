@@ -31,7 +31,7 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
   private var shownFor: String? = null
 
   /** 통화가 끝나면 닫고, 다음 통화는 펼친 상태로 시작 */
-  fun end() { hide(); shownFor = null; userClosed = false }
+  fun end() { hide(); shownFor = null; userClosed = false; refit = false }
 
   // ---- 작은 창(VoiceWindow): 팝업과 같은 모양. 떠 있는 동안 안드로이드가 빠른 코어를 줌 ----
   private val main = Handler(Looper.getMainLooper())
@@ -42,16 +42,22 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
   private var opening = false
   private var windowExpanded: Boolean? = null
   private var closing: VoiceWindow? = null
+  private var refit = false
 
   private fun launchWindow() {
     if (!windowOk || userClosed || opening) return
     opening = true
     windowExpanded = expanded
     runCatching {
-      val v = content(context, false)
-      v.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
       val screen = window.currentWindowMetrics.bounds
-      val w = v.measuredWidth.coerceAtLeast(dp(30)); val h = v.measuredHeight.coerceAtLeast(dp(30))
+      // 크기는 예전 팝업과 똑같이: 접으면 30dp 동그라미, 펼치면 팝업이 화면에서 잡는 폭과 높이.
+      // 삼성이 작은 창 위에 붙이는 손잡이 줄 높이(처음 띄울 때 재서 기억)만큼 세로를 더해서 내용이 안 잘리게
+      val (w, body) = if (!expanded) dp(30) to dp(30) else content(context, false).run {
+        measure(View.MeasureSpec.makeMeasureSpec(screen.width(), View.MeasureSpec.AT_MOST), View.MeasureSpec.UNSPECIFIED)
+        measuredWidth to measuredHeight
+      }
+      val h = body + place.getInt("cap", 0)
+      // 위치도 예전 팝업처럼: 가운데 기준 x, 위쪽 y. 옮긴 자리를 기억하고, 화면 밖으로 나가면 안쪽으로
       val left = ((screen.width() - w) / 2 + windowParams.x).coerceIn(0, (screen.width() - w).coerceAtLeast(0))
       val top = windowParams.y.coerceIn(0, (screen.height() - h).coerceAtLeast(0))
       val opts = ActivityOptions.makeBasic().setLaunchBounds(Rect(left, top, left + w, top + h))
@@ -66,9 +72,38 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
   internal fun attachWindow(win: VoiceWindow) {
     opening = false
     if (shownFor == null) { closing = win; win.finish(); return }
-    win.setContentView(content(win, false))
+    setWindowContent(win)
     overlayHide()
     mode = "window"
+  }
+
+  /** 작은 창 안에 팝업 모양을 그림: 손잡이 줄 아래에, 접으면 정확히 30dp 동그라미 */
+  private fun setWindowContent(win: VoiceWindow) {
+    val body = content(win, false)
+    val box = FrameLayout(win)
+    box.addView(body, FrameLayout.LayoutParams(if (expanded) -2 else dp(30), if (expanded) -2 else dp(30), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+    box.setOnApplyWindowInsetsListener { v, insets ->
+      val cap = runCatching { insets.getInsets(WindowInsets.Type.captionBar()).top }.getOrDefault(0)
+      v.setPadding(0, cap, 0, 0)
+      // 손잡이 줄 높이를 처음 알게 됐거나 바뀌었으면 기억하고, 그 높이를 넣어서 다시 띄움 (내용이 잘리지 않게)
+      if (cap != place.getInt("cap", 0) && !refit) {
+        refit = true // 한 통화에 한 번만 (계속 다시 띄우지 않게)
+        place.edit().putInt("cap", cap).apply()
+        main.post { if (VoiceWindow.current === win) { closeWindow(); last?.invoke() } }
+      }
+      insets
+    }
+    win.setContentView(box)
+  }
+
+  /** 사용자가 작은 창을 옮긴 자리를 기억 (예전 팝업과 같은 기준: 가운데 x, 위쪽 y) */
+  private fun rememberPlace(win: VoiceWindow) = runCatching {
+    val b = win.windowManager.currentWindowMetrics.bounds
+    val screen = window.currentWindowMetrics.bounds
+    if (b.width() >= screen.width()) return@runCatching // 전체 화면이면 무시
+    windowParams.x = b.centerX() - screen.width() / 2
+    windowParams.y = b.top
+    place.edit().putInt("x", windowParams.x).putInt("y", windowParams.y).apply()
   }
 
   /** 전체 화면으로 떴거나 못 띄움: 예전 팝업 그대로 */
@@ -79,12 +114,13 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
 
   internal fun windowClosed(win: VoiceWindow) {
     if (closing === win) { closing = null; return }
+    rememberPlace(win)
     // 사용자가 닫음 (또는 폰이 닫음): 이번 통화는 예전 팝업
     if (shownFor != null) { userClosed = true; mode = "overlay(closed)"; last?.invoke() }
   }
 
   private fun closeWindow() {
-    VoiceWindow.current?.let { closing = it; it.finish() }
+    VoiceWindow.current?.let { rememberPlace(it); closing = it; it.finish() }
     windowExpanded = null
   }
 
@@ -130,7 +166,7 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
     this.pkg = pkg; this.epoch = epoch; this.converting = converting; this.failed = failed; this.label = label; this.others = others
     val win = VoiceWindow.current
     if (windowOk && !userClosed && win != null && closing !== win) {
-      if (windowExpanded == expanded) { win.setContentView(content(win, false)); overlayHide(); mode = "window"; return }
+      if (windowExpanded == expanded) { setWindowContent(win); overlayHide(); mode = "window"; return }
       closeWindow() // 접기·펼치기로 크기가 바뀌면 그 크기로 다시 띄움
     }
     overlayHide()

@@ -15,6 +15,13 @@ class VoiceWindow : Activity() {
     super.onCreate(savedInstanceState)
     window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
     window.attributes = window.attributes.apply { alpha = 0.7f } // 팝업처럼 투명도 70%
+    // 삼성 작은 창 위의 손잡이 줄을 투명하게 (안드로이드 15+, 되는 폰에서만). 안 되면 줄 아래에 그림
+    if (android.os.Build.VERSION.SDK_INT >= 35) runCatching {
+      window.insetsController?.setSystemBarsAppearance(
+        android.view.WindowInsetsController.APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND,
+        android.view.WindowInsetsController.APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND)
+    }
+    window.setDecorFitsSystemWindows(false)
     val popup = VoicePopup.active
     if (popup == null || !isInMultiWindowMode) {
       popup?.windowRefused()
