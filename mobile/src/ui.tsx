@@ -102,7 +102,7 @@ export function Toggle({ label, sub, value, onChange, disabled }: {
         <Text style={{ fontSize: 15, fontWeight: '600', color: colors.text }}>{label}</Text>
         {sub ? <Text style={{ fontSize: 12, color: colors.sub, marginTop: 2 }}>{sub}</Text> : null}
       </View>
-      <Text style={{ fontSize: 13, fontWeight: '700', color: value ? colors.accent : colors.sub, marginRight: 8 }}>{value ? 'ON' : 'OFF'}</Text>
+      <Text style={{ fontSize: 10, fontWeight: '700', color: value ? colors.accent : colors.sub, marginRight: 8 }}>{value ? 'ON' : 'OFF'}</Text>
       <View style={{ width: 46, height: 28, borderRadius: 14, padding: 3, backgroundColor: value ? colors.primary : colors.track, alignItems: value ? 'flex-end' : 'flex-start' }}>
         <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: '#FFFFFF' }} />
       </View>
