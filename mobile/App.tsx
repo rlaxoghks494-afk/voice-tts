@@ -239,8 +239,8 @@ export default function App() {
             {dark ? <MoonIcon size={20} color={colors.text} bg={colors.bg} /> : <SunIcon size={20} color={colors.text} />}
           </Pressable>
         </View>
-        {/* 버전 글씨를 길게 누르면 통화 기록(계산 시간·건너뛴 조각, 소리 없음)을 보낼 수 있어요 */}
-        <Text style={styles.small} onLongPress={() => { void Share.share({ message: callLogText().split('\n').slice(-600).join('\n') || '통화 기록 없음' }); }}>버전 {process.env.EXPO_PUBLIC_BUILD ?? '개발용'}</Text>
+        {/* 버전 글씨는 맨 아래로 옮김 (12-30 하린님). 제목과 첫 카드 사이 간격은 그대로 두려고 같은 높이의 빈자리 */}
+        <View style={{ height: 17 }} />
 
         <Card title="내 목소리 모델"
           help={'드라이브 voice-tts/model 에서 voice.onnx, contentvec.onnx, index.onnx 를 골라 주세요. voice.onnx를 넣을 때마다 새 모델로 따로 저장돼서, 여러 모델을 넣고 골라 쓸 수 있어요. contentvec.onnx는 한 번만 넣으면 모든 모델이 같이 써요.\n\n' +
@@ -399,6 +399,8 @@ export default function App() {
             sub={realtime.mic ? `지금: ${realtime.mic === 'earphone' ? '이어폰 마이크' : '폰 마이크'}` : undefined} value={btMic}
             onChange={(on) => { setBtMic(on); realtime.setBtMic(on); }} />
         </Card>
+        {/* 버전 글씨: 맨 아래 가운데, 마지막 카드와 띄움. 길게 누르면 통화 기록(계산 시간·건너뛴 조각, 소리 없음)을 보낼 수 있어요 */}
+        <Text style={[styles.small, { textAlign: 'center', marginTop: 10 }]} onLongPress={() => { void Share.share({ message: callLogText().split('\n').slice(-600).join('\n') || '통화 기록 없음' }); }}>버전 {process.env.EXPO_PUBLIC_BUILD ?? '개발용'}</Text>
       </ScrollView>
     </SafeAreaView>
   );
