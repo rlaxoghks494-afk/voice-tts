@@ -100,7 +100,8 @@ export default function App() {
         try {
           const samples = await load16k(reg);
           const p = await profileFromFile(e, samples);
-          if (p) { p.by = e.measureTag; saveProfile(p); setProfile(p); await saveMineFrom(e, samples).catch(() => false); }
+          // 말소리 조각은 음높이 읽기와 상관없어서 다시 만들지 않음 (오래 걸렸음, 12-29)
+          if (p) { p.by = e.measureTag; saveProfile(p); setProfile(p); }
         } catch { /* 못 재면 예전 등록값 그대로 */ }
       }
       setEngine(e);
