@@ -1,12 +1,30 @@
-import { ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ReactNode, useState } from 'react';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 export const colors = { bg: '#F5F6FA', card: '#FFFFFF', text: '#1B1D29', sub: '#6B7080', primary: '#4F46E5', danger: '#DC2626', border: '#E3E5EC' };
 
-export function Card({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+export function Card({ title, hint, help, children }: { title: string; hint?: string; help?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
     <View style={styles.card}>
-      <Text style={styles.title}>{title}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+        <Text style={styles.title}>{title}</Text>
+        {help ? (
+          // 제목 오른쪽 위 작은 물음표 (누르면 설명 팝업, 12-30 하린님). 누르는 자리는 물음표보다 넓게
+          <Pressable onPress={() => setOpen(true)} hitSlop={14} style={{ marginLeft: 3, marginTop: -2 }}>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: colors.sub }}>?</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {help ? (
+        <Modal transparent visible={open} animationType="fade" onRequestClose={() => setOpen(false)}>
+          <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'center', padding: 24 }} onPress={() => setOpen(false)}>
+            <View style={{ backgroundColor: 'rgba(255,255,255,0.93)', borderRadius: 16, padding: 18, maxHeight: '80%' }}>
+              <ScrollView><Text style={{ fontSize: 14, lineHeight: 21, color: colors.text }}>{help}</Text></ScrollView>
+            </View>
+          </Pressable>
+        </Modal>
+      ) : null}
       {hint ? <Text style={styles.hint}>{hint}</Text> : null}
       <View style={{ gap: 10, marginTop: 10 }}>{children}</View>
     </View>

@@ -227,7 +227,12 @@ export default function App() {
         <Text style={styles.small} onLongPress={() => { void Share.share({ message: callLogText().split('\n').slice(-600).join('\n') || '통화 기록 없음' }); }}>버전 {process.env.EXPO_PUBLIC_BUILD ?? '개발용'}</Text>
 
         <Card title="내 목소리 모델"
-          hint={'드라이브 voice-tts/model 에서 voice.onnx, contentvec.onnx, index.onnx 를 골라 주세요. voice.onnx를 넣을 때마다 새 모델로 따로 저장돼서, 여러 모델을 넣고 골라 쓸 수 있어요. contentvec.onnx는 한 번만 넣으면 모든 모델이 같이 써요.'}>
+          help={'드라이브 voice-tts/model 에서 voice.onnx, contentvec.onnx, index.onnx 를 골라 주세요. voice.onnx를 넣을 때마다 새 모델로 따로 저장돼서, 여러 모델을 넣고 골라 쓸 수 있어요. contentvec.onnx는 한 번만 넣으면 모든 모델이 같이 써요.\n\n' +
+            '음높이 조절: 남자↔여자 목소리를 바꿀 때 ±12 정도\n' +
+            '억양 크기: 낮추면 차분하고 밋밋하게, 높이면 오르내림이 크게\n' +
+            '목소리 밝기: 낮추면 굵고 따뜻하게, 높이면 맑고 또렷하게\n' +
+            '닮은 정도(인덱스): 높일수록 내 녹음에 가깝게, 너무 높으면 발음이 뭉개질 수 있어요\n\n' +
+            '모델 사진이나 이름을 길게 누르면 바꿀 수 있고, "녹음 파일로 내 목소리 등록"을 길게 누르면 등록한 녹음을 지울 수 있어요.'}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text style={[styles.small, { flex: 1 }]} numberOfLines={modelState === 'ready' ? 1 : undefined}>
               {modelState === 'ready' ? `● 준비됨: ${models.find((m) => m.id === activeId)?.name ?? engine?.meta.name} (${engine!.sr / 1000}kHz)` : modelState === 'loading' ? '불러오는 중…' : modelState === 'error' ? '○ 불러오기 실패' : modelState === 'loaded-not-open' ? '✓ 모델 파일이 들어 있어요. 아래 "모델 열기"를 눌러 주세요.' : '○ 아직 모델이 없습니다'}
@@ -303,23 +308,23 @@ export default function App() {
               ], { cancelable: true });
             }} />
           <View style={[styles.row, { alignItems: 'center' }]}>
-            <Text style={[styles.small, { flex: 1 }]}>음높이 조절: {semitones > 0 ? `+${semitones}` : semitones} 반음{'\n'}(남자↔여자 목소리를 바꿀 때 ±12 정도)</Text>
+            <Text style={[styles.small, { flex: 1 }]}>음높이 조절: {semitones > 0 ? `+${semitones}` : semitones} 반음</Text>
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setSemitones((s) => Math.max(-12, s - 1))} /></View>
             <View style={{ width: 56 }}><Button title="+" kind="secondary" onPress={() => setSemitones((s) => Math.min(12, s + 1))} /></View>
           </View>
           <View style={[styles.row, { alignItems: 'center' }]}>
-            <Text style={[styles.small, { flex: 1 }]}>억양 크기: {Math.round(tone.expression * 100)}%{'\n'}(낮추면 차분하고 밋밋하게, 높이면 오르내림이 크게)</Text>
+            <Text style={[styles.small, { flex: 1 }]}>억양 크기: {Math.round(tone.expression * 100)}%</Text>
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setTone((t) => ({ ...t, expression: Math.max(0.5, Math.round((t.expression - 0.1) * 10) / 10) }))} /></View>
             <View style={{ width: 56 }}><Button title="+" kind="secondary" onPress={() => setTone((t) => ({ ...t, expression: Math.min(1.5, Math.round((t.expression + 0.1) * 10) / 10) }))} /></View>
           </View>
           <View style={[styles.row, { alignItems: 'center' }]}>
-            <Text style={[styles.small, { flex: 1 }]}>목소리 밝기: {tone.brightness > 0 ? `+${tone.brightness}` : tone.brightness}{'\n'}(낮추면 굵고 따뜻하게, 높이면 맑고 또렷하게)</Text>
+            <Text style={[styles.small, { flex: 1 }]}>목소리 밝기: {tone.brightness > 0 ? `+${tone.brightness}` : tone.brightness}</Text>
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setTone((t) => ({ ...t, brightness: Math.max(-6, t.brightness - 1) }))} /></View>
             <View style={{ width: 56 }}><Button title="+" kind="secondary" onPress={() => setTone((t) => ({ ...t, brightness: Math.min(6, t.brightness + 1) }))} /></View>
           </View>
           {ready && (engine!.hasIndex ? (
             <View style={[styles.row, { alignItems: 'center' }]}>
-              <Text style={[styles.small, { flex: 1 }]}>닮은 정도(인덱스): {Math.round(indexRate * 100)}%{'\n'}(높일수록 내 녹음에 가깝게, 너무 높으면 발음이 뭉개질 수 있어요)</Text>
+              <Text style={[styles.small, { flex: 1 }]}>닮은 정도(인덱스): {Math.round(indexRate * 100)}%</Text>
               <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setIndexRate((r) => Math.max(0, Math.round((r - 0.1) * 10) / 10))} /></View>
               <View style={{ width: 56 }}><Button title="+" kind="secondary" onPress={() => setIndexRate((r) => Math.min(1, Math.round((r + 0.1) * 10) / 10))} /></View>
             </View>
