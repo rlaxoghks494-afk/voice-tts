@@ -373,6 +373,12 @@ export function clearRegistration() {
   for (const n of REG_FILES) { const f = new File(d, n); if (f.exists) f.delete(); }
 }
 
+/** 예전 등록의 말소리 조각 지우기 (새 녹음으로 등록이 끝난 뒤에만 부름: 예전 조각이 섞이지 않게) */
+export function clearMine() {
+  const f = new File(regDir(), 'my_feats.bin');
+  if (f.exists) f.delete();
+}
+
 export function registrationUri(): string | null {
   const f = new File(regDir(), 'my_reg.wav');
   return f.exists ? f.uri : null;

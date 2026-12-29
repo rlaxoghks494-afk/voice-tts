@@ -12,7 +12,10 @@ export type Prefs = {
   ambientGate?: boolean;
   pitchModel?: 'swift' | 'fcpe';
   lastExitSeen?: number;
+  /** 모델마다 따로 둔 조절값 (음높이·억양·밝기·닮은 정도, 12-30). 없는 모델은 위의 예전 공용 값 */
+  perModel?: Record<string, ModelSettings>;
 };
+export type ModelSettings = { semitones?: number; indexRate?: number; tone?: unknown };
 
 const dir = () => new Directory(Paths.document, 'prefs');
 const file = () => new File(dir(), 'prefs.json');

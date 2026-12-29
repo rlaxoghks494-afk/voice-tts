@@ -19,7 +19,7 @@ import { ModelRow } from './src/ModelRow';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
-import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, saveRegistration, registrationUri, clearRegistration, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel, setModelName, setModelPhoto } from './src/voice/model';
+import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, saveRegistration, registrationUri, clearRegistration, clearMine, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel, setModelName, setModelPhoto } from './src/voice/model';
 import { convertToFile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
 import { useRealtime } from './src/voice/useRealtime';
@@ -57,6 +57,14 @@ export default function App() {
   const [models, setModels] = useState(() => listModels());
   const [activeId, setActiveId] = useState(() => activeModelId());
   const refreshModels = () => { setModels(listModels()); setActiveId(activeModelId()); };
+  /** 고른 모델의 조절값으로 바꿉니다 (모델마다 따로, 12-30). 따로 저장된 게 없으면 예전 공용 값 그대로 */
+  const applyModelSettings = (id: string) => {
+    const p = loadPrefs();
+    const m = p.perModel?.[id] ?? { semitones: p.semitones, indexRate: p.indexRate, tone: p.tone };
+    setSemitones(m.semitones ?? 0);
+    setIndexRate(m.indexRate ?? DEFAULT_INDEX_RATE);
+    setTone({ ...DEFAULT_TONE, ...((m.tone as Partial<Tone>) ?? {}), steady: true });
+  };
   /** 모델 프로필 사진 고르기 (폰의 사진 고르는 화면, 권한 필요 없음). 앱 폴더에 복사해 둠 */
   const pickModelPhoto = async (id: string) => {
     const res = await DocumentPicker.getDocumentAsync({ type: 'image/*', copyToCacheDirectory: true });
@@ -68,10 +76,11 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [prefs] = useState(loadPrefs);
-  const [semitones, setSemitones] = useState(prefs.semitones ?? 0);
-  const [indexRate, setIndexRate] = useState(prefs.indexRate ?? DEFAULT_INDEX_RATE);
+  const startSet = prefs.perModel?.[activeModelId()] ?? { semitones: prefs.semitones, indexRate: prefs.indexRate, tone: prefs.tone };
+  const [semitones, setSemitones] = useState(startSet.semitones ?? 0);
+  const [indexRate, setIndexRate] = useState(startSet.indexRate ?? DEFAULT_INDEX_RATE);
   // 떨림 줄이기는 켜짐 고정 (메뉴 삭제, 12-29 하린님). 저장된 값이 꺼짐이어도 켬
-  const [tone, setTone] = useState<Tone>(() => ({ ...DEFAULT_TONE, ...((prefs.tone as Partial<Tone>) ?? {}), steady: true }));
+  const [tone, setTone] = useState<Tone>(() => ({ ...DEFAULT_TONE, ...((startSet.tone as Partial<Tone>) ?? {}), steady: true }));
   const [ttsRate, setTtsRate] = useState(prefs.ttsRate ?? 1);
   const [btMic, setBtMic] = useState(prefs.btMic ?? false);
   const [monitor, setMonitor] = useState(prefs.monitor ?? false);
@@ -83,7 +92,13 @@ export default function App() {
   useEffect(() => { if (callWatch) void realtimeStopRef.current?.(); }, [callWatch]);
   const realtimeStopRef = useRef<(() => Promise<void>) | null>(null);
   const [text, setText] = useState(prefs.text ?? '안녕하세요, 제 목소리로 읽어 주는 TTS입니다.');
-  useEffect(() => { savePrefs({ semitones, indexRate, tone, ttsRate, text, btMic, monitor }); }, [semitones, indexRate, tone, ttsRate, text, btMic, monitor]);
+  useEffect(() => { savePrefs({ ttsRate, text, btMic, monitor }); }, [ttsRate, text, btMic, monitor]);
+  // 조절값은 지금 고른 모델 것으로 저장 (모델마다 따로)
+  useEffect(() => {
+    const per = { ...(loadPrefs().perModel ?? {}) };
+    per[activeId] = { semitones, indexRate, tone };
+    savePrefs({ perModel: per });
+  }, [activeId, semitones, indexRate, tone]);
   const [resultUri, setResultUri] = useState<string | null>(null);
   const player = useAudioPlayer(resultUri ? { uri: resultUri } : null);
   const realtime = useRealtime();
@@ -109,6 +124,14 @@ export default function App() {
           // 말소리 조각은 음높이 읽기와 상관없어서 다시 만들지 않음 (오래 걸렸음, 12-29)
           if (p) { p.by = e.measureTag; saveProfile(p); setProfile(p); }
         } catch { /* 못 재면 예전 등록값 그대로 */ }
+      }
+      // 모델이 안 열린 채로 새로 등록했으면 이제 그 녹음으로 말소리 조각을 만듦
+      const cur = loadProfile();
+      if (reg && cur?.mineLater) {
+        try {
+          await saveMineFrom(e, await load16k(reg));
+          delete cur.mineLater; saveProfile(cur); setProfile(cur);
+        } catch { /* 다음에 열 때 다시 */ }
       }
       setEngine(e);
       setModelState('ready');
@@ -180,6 +203,12 @@ export default function App() {
     // 모델이 열려 있으면 녹음의 말소리 조각도 저장해서 변환 때 학습 조각과 같이 섞습니다
     let speech = false;
     if (ready && engine) { try { speech = await saveMineFrom(engine, samples); } catch { /* 못 해도 등록은 됨 */ } }
+    // 새 조각을 못 만들었으면 예전 녹음 조각은 지움 (새 녹음으로 완전히 바뀌게). 모델이 안 열려 있었으면 다음에 열 때 만듦
+    if (!speech) {
+      clearMine();
+      engine?.setMine(null);
+      if (!ready) { next.mineLater = true; saveProfile(next); }
+    }
     Alert.alert('내 목소리 등록 완료', `${file.name}의 음높이(${next.pitchHz}Hz), 억양 폭, 음색${speech ? ', 말소리 조각' : ''}을 저장했어요.${!speech && !ready ? ' 모델을 연 뒤 다시 등록하면 말소리 조각도 같이 써서 더 닮아져요.' : ''}`);
   });
   // 실시간 도중에 조절해도 바로 반영
@@ -205,16 +234,16 @@ export default function App() {
           {models.length ? (
             <ModelRow models={models} activeId={activeId}
               disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
-              onSelect={(id) => { if (id === activeId && ready) return; setActiveModel(id); refreshModels(); setProfile(loadProfile()); openModel(); }}
+              onSelect={(id) => { if (id === activeId && ready) return; setActiveModel(id); refreshModels(); applyModelSettings(id); setProfile(loadProfile()); openModel(); }}
               onPickPhoto={pickModelPhoto}
               onRename={(id, name) => { setModelName(id, name); refreshModels(); }} />
           ) : null}
           {/* 모델이 하나뿐이어도(처음 넣은 기본 모델 포함) 지울 수 있게 */}
           {models.length ? (
               <Button title="지금 모델 지우기" kind="danger" disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live'}
-                onPress={() => Alert.alert('모델 지우기', `"${models.find((m) => m.id === activeId)?.name}" 모델을 지울까요? 내 목소리 등록은 그대로예요.`, [
+                onPress={() => Alert.alert('모델 지우기', `"${models.find((m) => m.id === activeId)?.name}" 모델을 지울까요? 이 모델에 등록한 녹음도 같이 지워져요.`, [
                   { text: '취소', style: 'cancel' },
-                  { text: '지우기', style: 'destructive', onPress: () => { setEngine((old) => { old?.close(); return null; }); deleteModel(activeId); refreshModels(); setProfile(loadProfile()); setModelState(hasModel() ? 'loaded-not-open' : 'none'); } },
+                  { text: '지우기', style: 'destructive', onPress: () => { setEngine((old) => { old?.close(); return null; }); deleteModel(activeId); { const p = loadPrefs(); const per = { ...(p.perModel ?? {}) }; delete per[activeId]; savePrefs({ perModel: per }); } refreshModels(); applyModelSettings(activeModelId()); setProfile(loadProfile()); setModelState(hasModel() ? 'loaded-not-open' : 'none'); } },
                 ])} />
           ) : null}
           <Button title={models.length ? '모델 추가하기' : '모델 파일 불러오기'} kind={ready ? 'secondary' : 'primary'} disabled={registering || callWatch} busy={modelState === 'loading'}
@@ -232,6 +261,13 @@ export default function App() {
               }
               refreshModels();
               setProfile(loadProfile()); // 새 모델은 아직 등록 전 (등록은 모델마다 따로)
+              { // 새로 넣은 모델은 조절값도 처음 값으로 (모델마다 따로)
+                const nid = activeModelId(), p = loadPrefs();
+                if (nid !== activeId && !p.perModel?.[nid]) {
+                  savePrefs({ perModel: { ...(p.perModel ?? {}), [nid]: { semitones: 0, indexRate: DEFAULT_INDEX_RATE, tone: DEFAULT_TONE } } });
+                }
+                applyModelSettings(nid);
+              }
               setModelState(hasModel() ? 'loaded-not-open' : 'none');
               if (missing.length) { Alert.alert('파일이 빠졌어요', `다음 파일도 함께 골라 주세요:\n${missing.join('\n')}`); return; }
               setEngine((old) => { old?.close(); return null; });
@@ -247,7 +283,7 @@ export default function App() {
           {(modelState === 'loaded-not-open' || modelState === 'error') && hasModel() && (
             <Button title="모델 열기" disabled={registering} onPress={openModel} />
           )}
-          <Button title="녹음 파일로 내 목소리 등록" kind="secondary" busy={registering}
+          <Button title="녹음 파일로 내 목소리 등록" sub={profile ? '등록됨' : '등록 전'} kind="secondary" busy={registering}
             disabled={callWatch || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
             onPress={registerFile}
             onLongPress={() => {
@@ -263,8 +299,6 @@ export default function App() {
                 } },
               ], { cancelable: true });
             }} />
-          <Text style={styles.small}>{registering ? '파일을 선택하면 목소리를 분석합니다.' :
-            profile ? `등록됨 · 음높이 ${profile.pitchHz}Hz · 억양 폭과 음색 반영` : '이 모델은 아직 등록 전이에요. 혼자 말한 녹음 파일을 고르면 내 목소리 높이와 음색을 재서 이 모델에 저장해요.'}</Text>
           <View style={[styles.row, { alignItems: 'center' }]}>
             <Text style={[styles.small, { flex: 1 }]}>음높이 조절: {semitones > 0 ? `+${semitones}` : semitones} 반음{'\n'}(남자↔여자 목소리를 바꿀 때 ±12 정도)</Text>
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setSemitones((s) => Math.max(-12, s - 1))} /></View>

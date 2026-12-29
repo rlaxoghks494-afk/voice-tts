@@ -75,6 +75,8 @@ export type VoiceProfile = {
   bands: number[];   // 평균 음색 (띠별 파워)
   /** 어떤 음높이 읽기·앱 버전으로 쟀는지. 지금 엔진과 다르면 저장해 둔 등록 녹음으로 다시 잼 */
   by?: string;
+  /** 새로 등록했는데 모델이 안 열려 있어 말소리 조각을 아직 못 만듦: 다음에 모델을 열 때 보관한 녹음으로 만듦 */
+  mineLater?: boolean;
 };
 
 export function pitchStats(f0: ArrayLike<number>): { mu: number; sd: number; n: number } {
