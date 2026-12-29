@@ -2,7 +2,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 'react-native-audio-api';
 
-import { resample, SR_16K, InputLevel } from './dsp';
+import { resample, SR_16K, InputLevel, NoiseGate } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
 import { Brightness, DEFAULT_TONE, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
 import { SpeakerPlayback } from './speaker';
@@ -37,7 +37,7 @@ export function useRealtime() {
   const [lagMs, setLagMs] = useState<number | null>(null);
   const refs = useRef<{ recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean; playback: SpeakerPlayback }; comm?: boolean; route?: { remove(): void } }>({});
 
-  const startRef = useRef<((engine: VoiceEngine, semitones: number, indexRate?: number, profile?: VoiceProfile | null, tone?: Tone, btMic?: boolean) => Promise<void>) | null>(null);
+  const startRef = useRef<((engine: VoiceEngine, semitones: number, indexRate?: number, profile?: VoiceProfile | null, tone?: Tone, btMic?: boolean, ambientGate?: boolean) => Promise<void>) | null>(null);
   const stop = useCallback(async () => {
     const r = refs.current;
     if (r.session) { r.session.stopped = true; r.session.playback.stop(); }
@@ -56,14 +56,14 @@ export function useRealtime() {
     setStatus((s) => (s === 'error' ? s : 'idle'));
   }, []);
 
-  const params = useRef({ semitones: 0, indexRate: undefined as number | undefined, profile: null as VoiceProfile | null, tone: DEFAULT_TONE as Tone });
+  const params = useRef({ semitones: 0, indexRate: undefined as number | undefined, profile: null as VoiceProfile | null, tone: DEFAULT_TONE as Tone, ambientGate: false });
   /** 실시간 도중에 음높이·닮은 정도를 바꾸면 다음 조각부터 바로 반영됩니다 */
   // 이어폰·스피커 모드는 하나로 합쳤어요 (12-29 하린님). 이어폰이 없으면 스피커로 나가니까 메아리 제거를 켜고,
   // 이어폰이 있으면 소리를 그대로 둡니다. 도중에 이어폰을 끼거나 빼면 맞는 방식으로 다시 시작해요.
-  const setParams = useCallback((semitones: number, indexRate?: number, profile: VoiceProfile | null = null, tone: Tone = DEFAULT_TONE) => { params.current = { semitones, indexRate, profile, tone }; }, []);
+  const setParams = useCallback((semitones: number, indexRate?: number, profile: VoiceProfile | null = null, tone: Tone = DEFAULT_TONE, ambientGate = false) => { params.current = { semitones, indexRate, profile, tone, ambientGate }; }, []);
 
-  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, tone: Tone = DEFAULT_TONE, btMic = false): Promise<void> => {
-    params.current = { semitones, indexRate, profile, tone };
+  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, tone: Tone = DEFAULT_TONE, btMic = false, ambientGate = false): Promise<void> => {
+    params.current = { semitones, indexRate, profile, tone, ambientGate };
     const speakerMode = !(await earphonesConnected());
     const bright = new Brightness(engine.sr);
     const deEss = new DeEsser(engine.sr);
@@ -134,6 +134,7 @@ export function useRealtime() {
 
     let busy = Promise.resolve();
     const level = new InputLevel();
+    const gate = new NoiseGate(3, 0.006, 0.05); // 통화와 같은 값
     const session = { stopped: false, playback };
     // 블루투스 이어폰 마이크는 전화 음질(SCO, 8~16kHz + 잡음 제거)이라 발음이 뭉개질 수 있어
     // 기본은 폰 내장 마이크로 받습니다. 이어폰마다 달라서 옵션으로 블루투스 마이크를 쓸 수 있어요.
@@ -157,7 +158,8 @@ export function useRealtime() {
         if (session.stopped) return;
         const t0 = Date.now();
         try {
-          const out = await proc.feed(level.process(packet.audio));
+          // 주변 소리 막기: 통화와 같은 문턱 (내 말보다 작은 소리는 5%로 줄임, 말 시작은 20ms 미리 보고 열고 말끝은 0.25초 붙잡음)
+          const out = await proc.feed(level.process(params.current.ambientGate ? gate.process(packet.audio) : packet.audio));
           if (session.stopped) return;
           if (out.length) setLagMs(Date.now() - t0);
           pending.push(...out);
@@ -191,7 +193,7 @@ export function useRealtime() {
         switching = true;
         await stop();
         const p = params.current;
-        await startRef.current?.(engine, p.semitones, p.indexRate, p.profile, p.tone, btMic);
+        await startRef.current?.(engine, p.semitones, p.indexRate, p.profile, p.tone, btMic, p.ambientGate);
       });
     } catch { /* 못 들으면 처음 방식 그대로 */ }
   }, [stop]);

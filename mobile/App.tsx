@@ -175,7 +175,7 @@ export default function App() {
     Alert.alert('내 목소리 등록 완료', `${file.name}의 음높이(${next.pitchHz}Hz), 억양 폭, 음색${speech ? ', 말소리 조각' : ''}을 저장했어요.${!speech && !ready ? ' 모델을 연 뒤 다시 등록하면 말소리 조각도 같이 써서 더 닮아져요.' : ''}`);
   });
   // 실시간 도중에 조절해도 바로 반영
-  useEffect(() => { setParams(semitones, indexRate, profile, tone); }, [setParams, semitones, indexRate, profile, tone]);
+  useEffect(() => { setParams(semitones, indexRate, profile, tone, ambientGate); }, [setParams, semitones, indexRate, profile, tone, ambientGate]);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -310,7 +310,7 @@ export default function App() {
           </Text>
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
-            : <Button title="실시간 변환 시작" disabled={callWatch || registering || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, tone, btMic)} />}
+            : <Button title="실시간 변환 시작" disabled={callWatch || registering || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, tone, btMic, ambientGate)} />}
           <Button
             title={btMic ? '블루투스 이어폰 마이크 쓰기: 켜짐' : '블루투스 이어폰 마이크 쓰기: 꺼짐 (폰 마이크)'}
             kind={btMic ? undefined : 'secondary'}
