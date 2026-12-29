@@ -33,6 +33,6 @@ internal object PerfInfo {
     val freq = (0 until Runtime.getRuntime().availableProcessors()).joinToString("/") { c ->
       read("/sys/devices/system/cpu/cpu$c/cpufreq/scaling_cur_freq")?.toLongOrNull()?.let { (it / 1000).toString() } ?: "?"
     }
-    return "th=$thermal hr=$headroom cpus=$allowed run=$running mhz=$freq"
+    return "th=$thermal hr=$headroom cpus=$allowed run=$running mhz=$freq ${WorkerOrt.summary()}"
   }
 }

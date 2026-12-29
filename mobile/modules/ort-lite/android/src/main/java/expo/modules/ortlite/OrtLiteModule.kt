@@ -19,22 +19,56 @@ import java.util.concurrent.atomic.AtomicInteger
  *  3) run(id)               -> 계산 (백그라운드), 출력 이름 목록
  *  4) outputDims / outputData -> 결과 꺼내기 (float32는 바이트로, JS에서 Float32Array로 봄)
  */
+/**
+ * 통화 중에는 계산을 통화 쪽 프로세스(Shizuku)에서 돌리게 하는 연결 고리. call-voice가 채웁니다.
+ * 안드로이드는 화면 뒤의 앱에서 빠른 코어 2개를 빼지만(통화 15초쯤부터), 그쪽 프로세스는 앱 관리 대상이 아니라 그대로일 것으로 봄.
+ * null을 돌려주면 이 앱 안에서 계산합니다 (준비 중이거나 실패하면).
+ */
+object RemoteOrt {
+  @JvmField @Volatile var runner: java.util.function.Function<android.os.Bundle, android.os.Bundle?>? = null
+}
+
 class OrtLiteModule : Module() {
   private val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
   @Volatile private var lastFast = false
   private val sessions = ConcurrentHashMap<Int, OrtSession>()
   private val inputs = ConcurrentHashMap<Int, MutableMap<String, OnnxTensor>>()
   private val outputs = ConcurrentHashMap<Int, OrtSession.Result>()
+  private class Raw(val type: String, val dims: LongArray, val bytes: ByteArray)
+  private class Info(val path: String, val threads: Int, val fast: Boolean)
+  private val infos = ConcurrentHashMap<Int, Info>()
+  private val rawInputs = ConcurrentHashMap<Int, MutableMap<String, Raw>>()
+  private val remoteOut = ConcurrentHashMap<Int, Map<String, Raw>>()
   private val nextId = AtomicInteger(1)
 
   private fun session(id: Int) = sessions[id] ?: throw CodedException("ERR_NO_SESSION", "모델이 열려 있지 않습니다 ($id)", null)
 
   private fun clearInputs(id: Int) {
     inputs.remove(id)?.values?.forEach { it.close() }
+    rawInputs.remove(id)
   }
 
   private fun clearOutputs(id: Int) {
     outputs.remove(id)?.close()
+    remoteOut.remove(id)
+  }
+
+  /** 통화 쪽 프로세스에서 계산. 안 되면 null (그때는 여기서 계산) */
+  private fun runRemote(id: Int): List<String>? {
+    val r = RemoteOrt.runner ?: return null
+    val info = infos[id] ?: return null
+    val raw = rawInputs[id] ?: return null
+    val req = android.os.Bundle().apply {
+      putString("path", info.path); putInt("threads", info.threads); putBoolean("fast", info.fast)
+      putStringArray("names", raw.keys.toTypedArray())
+      for ((n, t) in raw) { putString("t:$n", t.type); putLongArray("d:$n", t.dims); putByteArray("b:$n", t.bytes) }
+    }
+    val res = runCatching { r.apply(req) }.getOrNull() ?: return null
+    val names = res.getStringArray("names") ?: return null
+    val out = HashMap<String, Raw>()
+    for (n in names) out[n] = Raw(res.getString("t:$n") ?: return null, res.getLongArray("d:$n") ?: return null, res.getByteArray("b:$n") ?: return null)
+    remoteOut[id] = out
+    return names.toList()
   }
 
   override fun definition() = ModuleDefinition {
@@ -59,6 +93,7 @@ class OrtLiteModule : Module() {
       } else { lastFast = false; env.createSession(file, options(false)) }
       val id = nextId.getAndIncrement()
       sessions[id] = s
+      infos[id] = Info(file, if (threads > 0) threads else 4, lastFast)
       id
     }
 
@@ -99,6 +134,11 @@ class OrtLiteModule : Module() {
       val map = inputs.getOrPut(id) { mutableMapOf() }
       map.remove(name)?.close()
       map[name] = tensor
+      // 통화 쪽에서 계산할 때 보낼 원본 바이트
+      if (RemoteOrt.runner != null) {
+        val bytes = ByteArray(copy.remaining()); copy.duplicate().get(bytes)
+        rawInputs.getOrPut(id) { mutableMapOf() }[name] = Raw(type, shape, bytes)
+      }
     }
 
     // 계산은 예전처럼 한 줄로 차례차례 합니다. (동시에 돌리고 CPU 공회전을 끈 버전은
@@ -107,6 +147,7 @@ class OrtLiteModule : Module() {
       val s = session(id)
       clearOutputs(id)
       val feeds = inputs[id] ?: throw CodedException("ERR_NO_INPUT", "입력이 없습니다", null)
+      if (rawInputs[id]?.size == feeds.size) runRemote(id)?.let { names -> clearInputs(id); return@AsyncFunction names }
       val result = s.run(feeds)
       clearInputs(id)
       outputs[id] = result
@@ -114,12 +155,14 @@ class OrtLiteModule : Module() {
     }
 
     Function("outputDims") { id: Int, name: String ->
+      remoteOut[id]?.get(name)?.let { return@Function it.dims.map { d -> d.toDouble() } }
       val t = outputs[id]?.get(name)?.orElse(null) as? OnnxTensor
         ?: throw CodedException("ERR_NO_OUTPUT", "출력이 없습니다: $name", null)
       t.info.shape.map { it.toDouble() }
     }
 
     Function("outputData") { id: Int, name: String ->
+      remoteOut[id]?.get(name)?.let { return@Function it.bytes }
       val t = outputs[id]?.get(name)?.orElse(null) as? OnnxTensor
         ?: throw CodedException("ERR_NO_OUTPUT", "출력이 없습니다: $name", null)
       // 네이티브 메모리를 바이트로 그대로 복사합니다 (안드로이드는 리틀 엔디언). 자료형은 outputType으로 따로 알려 줍니다.
@@ -131,6 +174,7 @@ class OrtLiteModule : Module() {
 
     // 출력 자료형: SWIFT의 pitch는 float64라서 float32로 읽으면 엉뚱한 값이 됩니다
     Function("outputType") { id: Int, name: String ->
+      remoteOut[id]?.get(name)?.let { return@Function it.type }
       val t = outputs[id]?.get(name)?.orElse(null) as? OnnxTensor
         ?: throw CodedException("ERR_NO_OUTPUT", "출력이 없습니다: $name", null)
       when (t.info.type) {
@@ -146,6 +190,7 @@ class OrtLiteModule : Module() {
       clearInputs(id)
       clearOutputs(id)
       sessions.remove(id)?.close()
+      infos.remove(id)
     }
   }
 }

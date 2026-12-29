@@ -11,4 +11,6 @@ android {
 dependencies {
   implementation "dev.rikka.shizuku:api:13.1.5"
   implementation "dev.rikka.shizuku:provider:13.1.5"
+  // 통화 중 계산을 Shizuku 쪽 프로세스에서 돌릴 때 (ort-lite와 같은 버전)
+  implementation "com.microsoft.onnxruntime:onnxruntime-android:1.32.0"
 }
