@@ -9,6 +9,13 @@ on:
   pull_request:
     paths: ["mobile/**", ".github/workflows/android-apk.yml"]
   workflow_dispatch:
+    inputs:
+      code_ref:
+        description: "예전 버전 다시 만들기: 그 버전의 커밋 (비우면 지금 코드)"
+        required: false
+      label:
+        description: "예전 버전 다시 만들기: 버전 이름 (예: 1.0.5)"
+        required: false
 
 # 테스트에는 CPU용 onnxruntime-node만 필요해요. GPU용 파일을 받다가 네트워크 문제로 실패하지 않도록 건너뜁니다.
 env:
@@ -36,6 +43,12 @@ jobs:
     defaults: { run: { working-directory: mobile } }
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      # 예전 버전을 내부 번호만 바꿔 다시 만들 때: 앱 코드(mobile)만 그 커밋으로 바꿉니다
+      - name: Use old app code
+        if: inputs.code_ref != ''
+        working-directory: .
+        run: git checkout "${{ inputs.code_ref }}" -- mobile && git log -1 --format='%h %s' "${{ inputs.code_ref }}"
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
       - uses: actions/setup-java@v4
@@ -51,17 +64,18 @@ jobs:
           mkdir -p assets/rvc
           gh release download rvc-templates -p 'rvc_v2_*' -D assets/rvc --clobber
           ls -la assets/rvc
-      # APK마다 버전을 하나씩 올립니다: 1.0.1 → 1.0.2 → ... (예전 APK 모음에 있는 개수 + 1)
-      # 설정 > 앱 정보의 버전과 앱 화면의 버전이 똑같습니다.
+      # APK마다 버전 이름을 하나씩 올립니다: 1.0.1 → 1.0.2 → ... (예전 APK 모음에 있는 개수 + 1)
+      # 안드로이드 내부 번호(versionCode)는 100으로 고정: 어떤 버전이든 서로 덮어 깔 수 있게 (하린님 요청 "내부 버전은 똑같이")
       - name: Set version
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           N=$(gh release view apk-archive --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name | select(test("^voice-tts-1\\.0\\.[0-9]+\\.apk$"))] | length' 2>/dev/null || echo 0)
-          N=$((N + 1))
-          echo "VERSION_CODE=${N}" >> $GITHUB_ENV
-          echo "APP_VERSION=1.0.${N}" >> $GITHUB_ENV
-          echo "EXPO_PUBLIC_BUILD=1.0.${N}" >> $GITHUB_ENV
-          echo "BUILD_NOTE=1.0.${N} · $(TZ=Asia/Seoul date '+%m-%d %H:%M') · ${GITHUB_SHA::7}" >> $GITHUB_ENV
+          V="1.0.$((N + 1))"; SHA="${GITHUB_SHA::7}"
+          if [ -n "${{ inputs.label }}" ]; then V="${{ inputs.label }}"; SHA=$(git -C .. rev-parse --short "${{ inputs.code_ref }}"); fi
+          echo "VERSION_CODE=100" >> $GITHUB_ENV
+          echo "APP_VERSION=${V}" >> $GITHUB_ENV
+          echo "EXPO_PUBLIC_BUILD=${V}" >> $GITHUB_ENV
+          echo "BUILD_NOTE=${V} · $(TZ=Asia/Seoul date '+%m-%d %H:%M') · ${SHA}" >> $GITHUB_ENV
       - run: npx expo prebuild --platform android --no-install
       - name: Apply version to Android build
         run: |
@@ -76,11 +90,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app-release.apk voice-tts.apk
+          if [ -z "${{ inputs.code_ref }}" ]; then
           gh release view latest-apk --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create latest-apk --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
               --title "최신 APK" --notes "폰에서 voice-tts.apk 를 눌러 받아 설치하세요."
           gh release upload latest-apk voice-tts.apk --clobber --repo "$GITHUB_REPOSITORY"
           gh release edit latest-apk --repo "$GITHUB_REPOSITORY" --notes "폰에서 voice-tts.apk 를 눌러 받아 설치하세요. 버전: ${BUILD_NOTE}"
+          fi
           # 예전 APK도 버전별로 남깁니다 (apk-archive 릴리스)
           cp app-release.apk "voice-tts-${APP_VERSION}.apk"
           gh release view apk-archive --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
