@@ -20,8 +20,8 @@
     <activity android:name=".VoiceWindow" android:exported="false" android:excludeFromRecents="true"
               android:taskAffinity="${applicationId}.voicewindow" android:resizeableActivity="true"
               android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
-              android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
-      <!-- 작은 창 최소 크기: 적지 않으면 안드로이드가 가로세로 220dp로 키움 (1.0.14가 컸던 이유). 접힌 동그라미 30dp까지 -->
+              android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|layoutDirection|locale|touchscreen|colorMode|mcc|mnc">
+      <!-- 코어 지키기용 안 보이는 작은 창: 최소 크기를 적지 않으면 안드로이드가 220dp로 키움. 설정이 바뀌어도 폰이 창을 새로 만들지 않게 configChanges를 넓게 -->
       <layout android:minWidth="30dp" android:minHeight="30dp"/>
     </activity>
     <service android:name=".CallWatch" android:exported="false" android:stopWithTask="false"

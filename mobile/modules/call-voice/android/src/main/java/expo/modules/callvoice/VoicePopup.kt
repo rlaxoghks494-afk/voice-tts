@@ -14,12 +14,12 @@ import android.widget.*
 internal class VoicePopup(private val context: Context, val select: (Int,Boolean) -> Unit, val choose: (String) -> Unit) {
   private val window = context.getSystemService(WindowManager::class.java)
   private fun dp(n: Int) = (n * context.resources.displayMetrics.density).toInt()
+  // 보고 만지는 건 예전 팝업 (손잡이 없음, 끌어서 옮기기). 자리는 팝업 왼쪽 위 모서리 하나로 기억 (12-30 하린님)
   private val windowParams = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
     PixelFormat.TRANSLUCENT).apply {
-      gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-      // 옮긴 자리를 기억해서 다음에도 그 자리에 띄웁니다
-      x = place.getInt("x",0); y = place.getInt("y",dp(64))
+      gravity = Gravity.TOP or Gravity.LEFT
+      x = place.getInt("lx", dp(16)); y = place.getInt("ly", dp(64))
       alpha = 0.7f // 뒤 화면이 비쳐 보이게 (투명도 70%)
     }
   private val place get() = context.getSharedPreferences("voice_popup",0)
@@ -31,100 +31,68 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
   private var shownFor: String? = null
 
   /** 통화가 끝나면 닫고, 다음 통화는 펼친 상태로 시작 */
-  fun end() { hide(); shownFor = null; userClosed = false; refit = false }
+  fun end() { hide(); shownFor = null; keeperGaveUp = false; keeperLosses.clear() }
 
-  // ---- 작은 창(VoiceWindow): 팝업과 같은 모양. 떠 있는 동안 안드로이드가 빠른 코어를 줌 ----
+  // ---- 안 보이는 작은 창(VoiceWindow): 코어 지키기 전용 ----
+  // 안드로이드는 화면 뒤 앱에서 빠른 코어 2개를 빼지만, 앱 창이 작은 창으로 떠 있으면 그대로 줌.
+  // 통화 동안 화면 구석에 투명하게, 손가락이 통과하게 한 번만 띄우고 접기·펼치기로는 다시 띄우지 않음.
   private val main = Handler(Looper.getMainLooper())
-  /** 폰이 작은 창을 안 띄워 주면 false (이번 실행 동안은 예전 팝업만) */
+  /** 폰이 작은 창을 전체 화면으로만 띄우면 false (이번 실행 동안은 팝업만) */
   private var windowOk = true
-  /** 통화 중 사용자가 작은 창을 닫으면 이번 통화는 예전 팝업으로 */
-  private var userClosed = false
   private var opening = false
-  private var windowExpanded: Boolean? = null
+  /** 앱이 직접 닫는 창 (닫힘 알림을 무시) */
   private var closing: VoiceWindow? = null
-  private var refit = false
+  /** 폰이 창을 닫은 시각들. 10초 안에 3번이면 이번 통화는 포기 */
+  private val keeperLosses = ArrayDeque<Long>()
+  private var keeperGaveUp = false
 
-  private fun launchWindow() {
-    if (!windowOk || userClosed || opening) return
+  private fun ensureKeeper() {
+    if (!windowOk || keeperGaveUp || opening || shownFor == null) return
+    val cur = VoiceWindow.current
+    if (cur != null && closing !== cur) return
     opening = true
-    windowExpanded = expanded
     runCatching {
       val screen = window.currentWindowMetrics.bounds
-      // 크기는 예전 팝업과 똑같이: 접으면 30dp 동그라미, 펼치면 팝업이 화면에서 잡는 폭과 높이.
-      // 삼성이 작은 창 위에 붙이는 손잡이 줄 높이(처음 띄울 때 재서 기억)만큼 세로를 더해서 내용이 안 잘리게
-      val (w, body) = if (!expanded) dp(30) to dp(30) else content(context, false).run {
-        measure(View.MeasureSpec.makeMeasureSpec(screen.width(), View.MeasureSpec.AT_MOST), View.MeasureSpec.UNSPECIFIED)
-        measuredWidth to measuredHeight
-      }
-      val h = body + place.getInt("cap", 0)
-      // 위치도 예전 팝업처럼: 가운데 기준 x, 위쪽 y. 옮긴 자리를 기억하고, 화면 밖으로 나가면 안쪽으로
-      val left = ((screen.width() - w) / 2 + windowParams.x).coerceIn(0, (screen.width() - w).coerceAtLeast(0))
-      val top = windowParams.y.coerceIn(0, (screen.height() - h).coerceAtLeast(0))
-      val opts = ActivityOptions.makeBasic().setLaunchBounds(Rect(left, top, left + w, top + h))
+      val s = dp(30)
+      // 왼쪽 아래 구석 (내비게이션 줄 위)
+      val top = (screen.height() - s - dp(96)).coerceAtLeast(0)
+      val opts = ActivityOptions.makeBasic().setLaunchBounds(Rect(0, top, s, top + s))
       context.startActivity(Intent(context, VoiceWindow::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION), opts.toBundle())
-    }.onFailure { opening = false; windowRefused() }
-    // 3초 안에 안 뜨면 예전 팝업으로
-    main.postDelayed({ if (opening) { opening = false; windowRefused() } }, 3000)
+    }.onFailure { opening = false; mode = "overlay(launch-fail)" }
+    // 5초 안에 안 뜨면 한 번 더 (그래도 안 뜨면 다음 팝업 갱신 때 다시)
+    main.postDelayed({ if (opening) { opening = false; mode = "overlay(slow)" } }, 5000)
   }
 
-  /** 작은 창이 떴음: 팝업 내용을 창에 그리고 예전 팝업은 숨김 */
+  /** 작은 창이 떴음 */
   internal fun attachWindow(win: VoiceWindow) {
     opening = false
     if (shownFor == null) { closing = win; win.finish(); return }
-    setWindowContent(win)
-    overlayHide()
-    mode = "window"
+    mode = "keeper"
   }
 
-  /** 작은 창 안에 팝업 모양을 그림: 손잡이 줄 아래에, 접으면 정확히 30dp 동그라미 */
-  private fun setWindowContent(win: VoiceWindow) {
-    val body = content(win, false)
-    val box = FrameLayout(win)
-    box.addView(body, FrameLayout.LayoutParams(if (expanded) -2 else dp(30), if (expanded) -2 else dp(30), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
-    box.setOnApplyWindowInsetsListener { v, insets ->
-      val cap = runCatching { insets.getInsets(WindowInsets.Type.captionBar()).top }.getOrDefault(0)
-      v.setPadding(0, cap, 0, 0)
-      // 손잡이 줄 높이를 처음 알게 됐거나 바뀌었으면 기억하고, 그 높이를 넣어서 다시 띄움 (내용이 잘리지 않게)
-      if (cap != place.getInt("cap", 0) && !refit) {
-        refit = true // 한 통화에 한 번만 (계속 다시 띄우지 않게)
-        place.edit().putInt("cap", cap).apply()
-        main.post { if (VoiceWindow.current === win) { closeWindow(); last?.invoke() } }
-      }
-      insets
-    }
-    win.setContentView(box)
-  }
-
-  /** 사용자가 작은 창을 옮긴 자리를 기억 (예전 팝업과 같은 기준: 가운데 x, 위쪽 y) */
-  private fun rememberPlace(win: VoiceWindow) = runCatching {
-    val b = win.windowManager.currentWindowMetrics.bounds
-    val screen = window.currentWindowMetrics.bounds
-    if (b.width() >= screen.width()) return@runCatching // 전체 화면이면 무시
-    windowParams.x = b.centerX() - screen.width() / 2
-    windowParams.y = b.top
-    place.edit().putInt("x", windowParams.x).putInt("y", windowParams.y).apply()
-  }
-
-  /** 전체 화면으로 떴거나 못 띄움: 예전 팝업 그대로 */
+  /** 전체 화면으로 떴음: 이번 실행 동안은 팝업만 */
   internal fun windowRefused() {
     windowOk = false; opening = false; mode = "overlay(refused)"
-    if (shownFor != null && view == null) last?.invoke()
   }
 
-  internal fun windowClosed(win: VoiceWindow) {
+  /** 창이 닫힘. 앱이 닫은 게 아니면(폰이 닫음) 잠깐 뒤 다시 띄움. 이유는 통화 기록에 */
+  internal fun windowClosed(win: VoiceWindow, why: String) {
     if (closing === win) { closing = null; return }
-    rememberPlace(win)
-    // 사용자가 닫음 (또는 폰이 닫음): 이번 통화는 예전 팝업
-    if (shownFor != null) { userClosed = true; mode = "overlay(closed)"; last?.invoke() }
+    if (shownFor == null) return
+    val now = System.currentTimeMillis()
+    keeperLosses.addLast(now)
+    while (keeperLosses.isNotEmpty() && now - keeperLosses.first() > 10_000) keeperLosses.removeFirst()
+    if (keeperLosses.size >= 3) { keeperGaveUp = true; mode = "overlay(lost:$why)"; return }
+    mode = "overlay(reopen:$why)"
+    main.postDelayed({ ensureKeeper() }, 700)
   }
 
   private fun closeWindow() {
-    VoiceWindow.current?.let { rememberPlace(it); closing = it; it.finish() }
-    windowExpanded = null
+    VoiceWindow.current?.let { closing = it; it.finish() }
   }
 
-  /** 끌면 옮기고, 거의 안 움직이고 떼면 누른 것으로 봄 */
+  /** 끌면 옮기고, 거의 안 움직이고 떼면 누른 것으로 봄. 자리는 왼쪽 위 모서리 기준, 화면 밖으로는 안 나감 */
   private fun draggable(v: View, target: () -> View, onTap: () -> Unit) {
     var dx = 0; var dy = 0; var sx = 0f; var sy = 0f; var moved = false
     v.setOnTouchListener { _, e ->
@@ -135,15 +103,13 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
           if (moved) {
             val box = target()
             val bounds = window.currentWindowMetrics.bounds
-            val range = ((bounds.width() - box.width) / 2).coerceAtLeast(0)
-            windowParams.x = (e.rawX.toInt()+dx).coerceIn(-range,range)
+            windowParams.x = (e.rawX.toInt()+dx).coerceIn(0,(bounds.width()-box.width).coerceAtLeast(0))
             windowParams.y = (e.rawY.toInt()+dy).coerceIn(0,(bounds.height()-box.height).coerceAtLeast(0))
-            // 지금 크기(접힌 동그라미는 작게 고정)는 그대로 두고 위치만 옮김
             val lp = WindowManager.LayoutParams().apply { copyFrom(box.layoutParams as WindowManager.LayoutParams); x = windowParams.x; y = windowParams.y }
             runCatching { window.updateViewLayout(box,lp) }
           }
         }
-        MotionEvent.ACTION_UP -> if (!moved) onTap() else place.edit().putInt("x",windowParams.x).putInt("y",windowParams.y).apply()
+        MotionEvent.ACTION_UP -> if (!moved) onTap() else place.edit().putInt("lx",windowParams.x).putInt("ly",windowParams.y).apply()
       }
       true
     }
@@ -164,17 +130,21 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
     last = { show(pkg, epoch, converting, failed, label, others) }
     if (pkg != shownFor) { shownFor = pkg; expanded = true } // 통화 시작: 펼쳐서 바로 고를 수 있게
     this.pkg = pkg; this.epoch = epoch; this.converting = converting; this.failed = failed; this.label = label; this.others = others
-    val win = VoiceWindow.current
-    if (windowOk && !userClosed && win != null && closing !== win) {
-      if (windowExpanded == expanded) { setWindowContent(win); overlayHide(); mode = "window"; return }
-      closeWindow() // 접기·펼치기로 크기가 바뀌면 그 크기로 다시 띄움
-    }
     overlayHide()
     val v = content(context, true)
-    window.addView(v, if (expanded) windowParams else WindowManager.LayoutParams().apply { copyFrom(windowParams); width = dp(30); height = dp(30) })
+    // 펼친 카드가 화면 밖으로 나가면 안쪽으로 (자리 기억은 그대로)
+    val screen = window.currentWindowMetrics.bounds
+    v.measure(View.MeasureSpec.makeMeasureSpec(screen.width(), View.MeasureSpec.AT_MOST), View.MeasureSpec.UNSPECIFIED)
+    val w = if (expanded) v.measuredWidth else dp(30); val h = if (expanded) v.measuredHeight else dp(30)
+    val lp = WindowManager.LayoutParams().apply {
+      copyFrom(windowParams)
+      if (!expanded) { width = dp(30); height = dp(30) }
+      x = windowParams.x.coerceIn(0, (screen.width() - w).coerceAtLeast(0))
+      y = windowParams.y.coerceIn(0, (screen.height() - h).coerceAtLeast(0))
+    }
+    window.addView(v, lp)
     view = v
-    if (mode == "window") mode = "overlay"
-    launchWindow() // 작은 창이 뜨면 팝업은 숨김
+    ensureKeeper()
   }
 
   /** 팝업 모양 (예전 팝업과 작은 창이 같이 씀). overlay=true면 끌어서 옮기기 */
@@ -247,7 +217,7 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
 
   companion object {
     @Volatile var active: VoicePopup? = null
-    /** 기록용: window=작은 창, overlay=예전 팝업 */
+    /** 기록용: keeper=안 보이는 작은 창 떠 있음(코어 지킴), overlay(이유)=팝업만 */
     @Volatile var mode = "overlay"
   }
 }
