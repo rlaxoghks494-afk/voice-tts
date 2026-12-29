@@ -1,7 +1,7 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo-modules-core';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, PermissionsAndroid, Platform, Text } from 'react-native';
-import { Button, Card, colors, styles, Toggle } from './ui';
+import { Card, colors, styles, Toggle } from './ui';
 import { CallPipe, type CallSettings, type Packet } from './voice/callPipe';
 
 type Choice = { pkg: string; name: string };
@@ -98,10 +98,11 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
       <Toggle label="이어폰으로 내 변환 목소리 듣기" value={!!monitor}
         onChange={(on) => { setMonitor?.(on); try { api.setMonitor(on); } catch {} }} />
       <Toggle label="주변 소리 막기" value={!!ambientGate} onChange={(on) => setAmbientGate?.(on)} />
-      <Text style={styles.small}>{state.text}</Text>
-      {state.active ? <Button title="통화 팝업 끄기" kind="danger" onPress={() => api.stop()} />
-        : <Button title={settings.engine ? '통화 팝업 켜기' : '먼저 모델을 열어 주세요'} busy={waiting}
-          disabled={blocked || !settings.engine} onPress={start} />}
+      {/* 통화 팝업도 스위치 줄로 (12-30 하린님). 실제 상태(state.active)를 그대로 보여서, 켜기가 실패하거나 스스로 꺼지면 OFF */}
+      <Toggle label="통화 팝업" sub={!state.active && !settings.engine ? '먼저 모델을 열어 주세요' : state.text}
+        value={state.active}
+        disabled={!state.active && (waiting || blocked || !settings.engine)}
+        onChange={(on) => { if (on) start(); else api.stop(); }} />
     </Card>
   );
 }
