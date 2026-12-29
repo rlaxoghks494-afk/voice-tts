@@ -116,8 +116,10 @@ export function MoonIcon({ size, color, bg }: { size: number; color: string; bg:
   const d = size * 0.84, b = d * 0.78;
   return (
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <View style={{ width: d, height: d, borderRadius: d / 2, borderWidth: w, borderColor: color, overflow: 'hidden' }}>
-        <View style={{ position: 'absolute', left: d * 0.38, top: -d * 0.16, width: b, height: b, borderRadius: b / 2, backgroundColor: bg, borderWidth: w, borderColor: color }} />
+      {/* 둥근 틀(테두리 없음)로 잘라야 파낸 원의 바깥쪽 선이 안 보임. 틀 안에 동그라미 선 → 그 위에 파낸 원 */}
+      <View style={{ width: d, height: d, borderRadius: d / 2, overflow: 'hidden' }}>
+        <View style={{ position: 'absolute', left: 0, top: 0, width: d, height: d, borderRadius: d / 2, borderWidth: w, borderColor: color }} />
+        <View style={{ position: 'absolute', left: d * 0.34, top: -d * 0.2, width: b, height: b, borderRadius: b / 2, backgroundColor: bg, borderWidth: w, borderColor: color }} />
       </View>
     </View>
   );
