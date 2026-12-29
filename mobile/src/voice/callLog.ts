@@ -10,6 +10,11 @@ let stateHook: () => string = () => '?';
 export function setAppStateGetter(fn: () => string) { stateHook = fn; }
 export function appState() { try { return stateHook(); } catch { return '?'; } }
 
+let perfHook: () => string = () => '';
+/** 온도·코어 상태 (App에서 연결, 통화 기록에만 씀) */
+export function setPerfGetter(fn: () => string) { perfHook = fn; }
+export function perfInfo() { try { return perfHook(); } catch { return '?'; } }
+
 export function setCallLogSaver(fn: (text: string) => void) { saveHook = fn; }
 
 export function callLog(line: string) {

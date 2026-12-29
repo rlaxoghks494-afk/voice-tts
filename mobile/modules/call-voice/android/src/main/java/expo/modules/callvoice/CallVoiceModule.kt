@@ -50,6 +50,8 @@ class CallVoiceModule : Module() {
     Function("setNoiseCut") { on: Boolean -> CallBus.current?.setNoiseCut(on); Unit }
     // 이 폰에 메아리 제거가 있는지 (실시간 변환 스피커 모드에서 씀)
     Function("aecAvailable") { android.media.audiofx.AcousticEchoCanceler.isAvailable() }
+    // 통화 기록용 (소리·동작과 무관): 온도 상태, 앱이 쓸 수 있는 코어, 지금 일하는 스레드가 있는 코어, 코어별 속도(MHz)
+    Function("perfInfo") { PerfInfo.read(ctx) }
     Function("setMonitor") { on: Boolean -> CallBus.current?.monitor = on; Unit }
     Function("stop") { ctx.stopService(Intent(ctx,CallWatch::class.java)); Unit }
     Function("deliver") { key: String, seq: Int, pcm: String ->

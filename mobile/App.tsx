@@ -5,7 +5,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Platform, Pressable, SafeAreaView, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import { File as LogFile, Paths as LogPaths } from 'expo-file-system';
-import { callLogText, loadCallLog, setAppStateGetter, setCallLogSaver } from './src/voice/callLog';
+import { requireOptionalNativeModule } from 'expo-modules-core';
+import { callLogText, loadCallLog, setAppStateGetter, setCallLogSaver, setPerfGetter } from './src/voice/callLog';
 
 import { CallCard } from './src/CallCard';
 import { checkLastExit, loadPrefs, recordJsErrors, savePrefs } from './src/prefs';
@@ -47,6 +48,7 @@ async function readRegistrationAudio(uri: string) {
 const callLogFile = () => new LogFile(LogPaths.document, 'call-log.txt');
 try { const f = callLogFile(); if (f.exists) loadCallLog(f.textSync()); } catch { /* 없으면 새로 */ }
 setAppStateGetter(() => String(AppState.currentState));
+setPerfGetter(() => requireOptionalNativeModule<{ perfInfo(): string }>('CallVoice')?.perfInfo() ?? '');
 setCallLogSaver((text) => { const f = callLogFile(); f.create({ overwrite: true }); f.write(text); });
 
 export default function App() {
