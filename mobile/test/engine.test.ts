@@ -335,3 +335,26 @@ test('가볍게(lite): 내 녹음 조각이 있으면 index 대신 그걸로 찾
   assert.equal(lite.length, a.length);
   assert.ok(lite.every(Number.isFinite));
 });
+
+test('옥타브 튐 되돌리기: 몇 프레임만 튄 건 되돌리고, 억양·말끝 올림·노래 도약은 그대로', async () => {
+  const { foldOctaves } = await import('../src/voice/dsp');
+  const n = 200;
+  // 느린 억양(220Hz 근처 ±3반음) + 프레임 60~65는 한 옥타브 위, 120~123은 한 옥타브 아래로 튐
+  const base = new Float32Array(n).map((_, i) => 220 * Math.pow(2, 0.25 * Math.sin(2 * Math.PI * i / 150)));
+  const f = Float32Array.from(base);
+  for (let i = 60; i < 66; i++) f[i] *= 2;
+  for (let i = 120; i < 124; i++) f[i] /= 2;
+  f[100] = 0; f[101] = 0; // 무성 프레임은 그대로
+  const y = foldOctaves(f);
+  for (let i = 0; i < n; i++) {
+    if (i === 100 || i === 101) { assert.equal(y[i], 0); continue; }
+    assert.ok(Math.abs(Math.log2(y[i] / base[i])) < 1e-3, `프레임 ${i}: ${y[i]} vs ${base[i]}`);
+  }
+  // 말끝 올림: 0.3초에 걸쳐 0.6옥타브 올라감 → 그대로
+  const rise = new Float32Array(100).map((_, i) => 200 * Math.pow(2, i < 70 ? 0 : 0.6 * (i - 70) / 30));
+  assert.deepEqual(Array.from(foldOctaves(rise)), Array.from(rise));
+  // 노래: 0.5초 동안 한 옥타브 위로 도약해서 유지 → 그대로
+  const sing = new Float32Array(150).map((_, i) => (i < 50 || i >= 100 ? 220 : 440));
+  const ys = foldOctaves(sing);
+  for (let i = 0; i < 150; i++) assert.equal(ys[i], sing[i], `노래 프레임 ${i}`);
+});

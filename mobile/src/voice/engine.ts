@@ -1,7 +1,7 @@
 // 폰 안에서 내 목소리로 바꾸는 엔진. modules/ort-lite(폰)와 onnxruntime-node(테스트)에서 똑같이 돕니다.
 import { isSinging, mapPitch, pitchStats } from './timbre';
 import { retrieve, type MineFeats } from './mine';
-import { alignF0, repairSubharmonics, f0ToCoarse, F0_MAX, F0_MIN, FRAME_HOP, repeatFrames, smoothF0, steadyF0, SWIFT_HOP } from './dsp';
+import { alignF0, repairSubharmonics, f0ToCoarse, F0_MAX, F0_MIN, FRAME_HOP, repeatFrames, smoothF0, steadyF0, foldOctaves, SWIFT_HOP } from './dsp';
 
 export type VoiceMeta = { name: string; sr: number; version?: string; embedder?: string; epoch?: number; format?: number };
 
@@ -329,7 +329,8 @@ export class VoiceEngine extends PitchReader {
     }
     const tail = Math.min(t, opts.tailFrames ?? t);
     if (opts.pitchTracker) f0.set(smoothF0(f0)); // 실시간: 프레임마다 흔들리는 음높이 다듬기
-    if (opts.steady) f0.set(steadyF0(f0)); // 옵션: 떨림 줄이기
+    f0.set(foldOctaves(f0)); // 몇 프레임만 한 옥타브 튄 것 되돌리기 (떨림 줄이기보다 먼저: 튄 곳이 중간 높이로 섞이지 않게)
+    if (opts.steady) f0.set(steadyF0(f0)); // 떨림 줄이기 (켜짐 고정)
     opts.pitchTracker?.fix(f0, t - tail);
     if (!opts.reading) stylePitch(f0, opts);
     if (opts.semitones) {

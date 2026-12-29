@@ -253,6 +253,29 @@ export function smoothF0(f0: Float32Array): Float32Array {
 
 /** 떨림 줄이기 (옵션): 염소 소리처럼 빠르게 떨리는 음높이(초당 5~10번 흔들림)를,
  *  유성음 구간 안에서 90ms(9프레임) 평균(로그 음높이)으로 고르게 합니다. 억양처럼 느린 오르내림은 남습니다. */
+/** 프레임 단위 옥타브 튐 되돌리기: FCPE·SWIFT 모두 쉰 소리·말끝 꺾임·작은 소리에서 몇 프레임만 한 옥타브
+ *  위나 아래로 튀어요. 그러면 변환 목소리가 변성기처럼 순간 갈라집니다 (12-29 하린님).
+ *  앞뒤 0.15초(유성음만)의 가운데 값보다 한 옥타브 가까이 떨어진 프레임만 그 옥타브로 되돌립니다.
+ *  말끝 올림처럼 서서히 바뀌는 억양이나, 노래에서 오래 유지하는 옥타브 도약은 가운데 값이 따라가서 그대로 둡니다. */
+export function foldOctaves(f0: Float32Array, half = 15): Float32Array {
+  const n = f0.length;
+  const lg = new Float32Array(n);
+  for (let i = 0; i < n; i++) lg[i] = f0[i] > 0 ? Math.log2(f0[i]) : 0;
+  const y = Float32Array.from(f0);
+  const win: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (f0[i] <= 0) continue;
+    win.length = 0;
+    for (let k = Math.max(0, i - half); k <= Math.min(n - 1, i + half); k++) if (f0[k] > 0) win.push(lg[k]);
+    if (win.length < 7) continue;
+    win.sort((a, b) => a - b);
+    const d = lg[i] - win[win.length >> 1];
+    if (d > 0.7 && d < 1.3) y[i] = f0[i] / 2;
+    else if (d < -0.7 && d > -1.3) y[i] = f0[i] * 2;
+  }
+  return y;
+}
+
 export function steadyF0(f0: Float32Array, half = 4): Float32Array {
   const n = f0.length;
   const y = Float32Array.from(f0);
