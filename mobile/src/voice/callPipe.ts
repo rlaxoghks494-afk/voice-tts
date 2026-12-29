@@ -5,7 +5,7 @@ import { PitchTracker, type VoiceEngine } from './engine';
 import { JOIN_FRAMES, StreamProcessor } from './stream';
 import { Brightness, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
 
-export type Packet = { key: string; seq: number; rate?: number; pcm: string; phone?: boolean };
+export type Packet = { key: string; seq: number; rate?: number; pcm: string; phone?: boolean; mic?: string };
 export type CallSettings = {
   engine: VoiceEngine | null; profile: VoiceProfile | null;
   tone: Tone; indexRate: number; semitones: number;
@@ -137,6 +137,7 @@ export class CallPipe {
   constructor(private deliver: (key: string, seq: number, pcm: string) => void) {}
 
   reset(key: string) {
+    this.lastMic = ''; // 새 연결이면 마이크도 다시 기록
     this.key = key;
     this.convert = undefined;
     this.next = 0;
@@ -146,7 +147,10 @@ export class CallPipe {
   /** 아직 처리하지 못하고 기다리는 조각 수 */
   private waiting = 0;
 
-  push({ key, seq, pcm, rate = 48000, phone = false }: Packet, settings: CallSettings) {
+  private lastMic = '';
+  push({ key, seq, pcm, rate = 48000, phone = false, mic = '' }: Packet, settings: CallSettings) {
+    // 쓰는 마이크가 바뀌면 통화 기록에 남김 (블루투스 마이크 옵션·이어폰 연결, 폰에서만 확인 가능)
+    if (mic && mic !== this.lastMic) { callLog(`${phone ? 'P' : 'A'} mic=${mic}${this.lastMic ? ` (was ${this.lastMic})` : ''}`); this.lastMic = mic; }
     // 기본 전화도 앱 통화처럼 0.75초씩 묶어 계산 (앞 문맥 0.3초). 1초당 계산이 줄어 0.5초 안에 끝나게 (12-29 사용자 선택)
     const want = settings.chunk ?? 50;
     this.waiting++;

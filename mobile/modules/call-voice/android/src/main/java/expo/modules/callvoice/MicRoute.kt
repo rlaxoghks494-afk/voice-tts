@@ -8,7 +8,13 @@ import java.util.concurrent.ArrayBlockingQueue
 import kotlin.concurrent.thread
 
 /** 선택한 앱 하나의 통화 입력에만 연결한다. 상대방 오디오는 열지 않는다. */
-internal class MicRoute(private val context: Context, private val audio: AudioManager, private val btMic: Boolean = false, private var cut: Boolean = false) : Closeable {
+internal class MicRoute(private val context: Context, private val audio: AudioManager, btMic: Boolean = false, private var cut: Boolean = false) : Closeable {
+  // 블루투스 이어폰 마이크 옵션은 통화 중에도 바꿀 수 있음 (12-30 하린님). 인터넷 통화만: 0.5초마다 보고 쓸 마이크가 달라지면 바꿔 엶
+  @Volatile private var btMic = btMic
+  fun setBtMic(on: Boolean) { btMic = on }
+  /** 지금 쓰는 마이크 (통화 기록용): phone / bt */
+  @Volatile var micLabel = "phone"
+    private set
   // 주변 소리 막기: 폰에 들어 있는 잡음 제거(통화 앱들이 쓰는 것). 옵션을 켰을 때만 켜고, 끄면 소리는 그대로
   private var suppressor: android.media.audiofx.NoiseSuppressor? = null
   fun noiseCut(on: Boolean) { cut = on; runCatching { suppressor?.enabled = on } }
@@ -75,12 +81,16 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
 
   private var micType = AudioDeviceInfo.TYPE_BUILTIN_MIC
   /** 기본은 폰 내장 마이크. 옵션을 켜면 인터넷 통화에서 블루투스 이어폰 마이크를 씁니다 (이어폰마다 음질이 달라서 옵션) */
-  private fun inputDevice(): AudioDeviceInfo? {
+  private fun wantedDevice(): AudioDeviceInfo? {
     val inputs = audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
     val callOnBt = audio.communicationDevice?.type.let { it == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it == AudioDeviceInfo.TYPE_BLE_HEADSET }
     val bt = if (btMic && (phone == null || callOnBt)) inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET } else null
-    val device = bt ?: inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+    return bt ?: inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+  }
+  private fun inputDevice(): AudioDeviceInfo? {
+    val device = wantedDevice()
     micType = device?.type ?: AudioDeviceInfo.TYPE_BUILTIN_MIC
+    micLabel = if (micType == AudioDeviceInfo.TYPE_BUILTIN_MIC) "phone" else "bt"
     return device
   }
 
@@ -143,6 +153,19 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
           if (cellular == null && android.os.SystemClock.elapsedRealtime() >= speakerCheck) {
             speakerCheck = android.os.SystemClock.elapsedRealtime() + 500
             val now = speakerOn()
+            // 블루투스 마이크 옵션을 바꾸거나 이어폰을 연결·해제했으면 마이크만 바꿔 엶. 못 열면 쓰던 마이크 그대로
+            val wantType = runCatching { wantedDevice()?.type ?: AudioDeviceInfo.TYPE_BUILTIN_MIC }.getOrDefault(micType)
+            if (now == onSpeaker && wantType != micType) {
+              val keepType = micType; val keepLabel = micLabel
+              val next = runCatching { openFor(now) }.getOrNull()
+              if (next != null) {
+                val old = source
+                source = next
+                mic = source
+                runCatching { old.stop() }
+                old.release()
+              } else { micType = keepType; micLabel = keepLabel }
+            }
             if (now != onSpeaker) {
               // 스피커를 켜거나 껐어요: 받던 조각은 이어서, 마이크만 바꿔 엽니다
               onSpeaker = now

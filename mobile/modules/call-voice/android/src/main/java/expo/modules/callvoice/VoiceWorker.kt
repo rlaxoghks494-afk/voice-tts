@@ -80,7 +80,7 @@ class VoiceWorker(private val app: Context) : Binder() {
         when (code) {
           START -> start(packet)
           SELECT -> select(packet.getInt("epoch"),packet.getBoolean("enable"))
-          BT_MIC -> btMic = packet.getBoolean("on")
+          BT_MIC -> { btMic = packet.getBoolean("on"); route?.setBtMic(btMic) }
           NOISE_CUT -> { noiseCut = packet.getBoolean("on"); route?.noiseCut(noiseCut) }
           CHOOSE -> preferred = packet.getString("pkg") // 다음 확인(0.5초 안)에 그 앱으로 바꿈
           GUARD -> guardService = packet.getBinder("service")
@@ -229,7 +229,7 @@ class VoiceWorker(private val app: Context) : Binder() {
           if (gate.accepts(epoch) && !failed) {
             // 조각이 늦어도 앱 쪽에서 건너뛰며 따라잡으므로 5초(10조각) 넘게 밀릴 때만 멈춤
             if (sent - received >= 10) fail("변환 지연")
-            else try { post(INPUT,Bundle().apply { putByteArray("audio",block); putInt("rate",link.rate); putBoolean("phone",link.onPhone) },sent++) }
+            else try { post(INPUT,Bundle().apply { putByteArray("audio",block); putInt("rate",link.rate); putBoolean("phone",link.onPhone); putString("mic",link.micLabel) },sent++) }
             catch (_: Throwable) { shutdown() }
           }
         }
