@@ -1,7 +1,12 @@
 package expo.modules.callvoice
 
+import android.app.ActivityOptions
 import android.content.Context
+import android.content.Intent
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.graphics.drawable.GradientDrawable
 import android.view.*
 import android.widget.*
@@ -26,7 +31,62 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
   private var shownFor: String? = null
 
   /** 통화가 끝나면 닫고, 다음 통화는 펼친 상태로 시작 */
-  fun end() { hide(); shownFor = null }
+  fun end() { hide(); shownFor = null; userClosed = false }
+
+  // ---- 작은 창(VoiceWindow): 팝업과 같은 모양. 떠 있는 동안 안드로이드가 빠른 코어를 줌 ----
+  private val main = Handler(Looper.getMainLooper())
+  /** 폰이 작은 창을 안 띄워 주면 false (이번 실행 동안은 예전 팝업만) */
+  private var windowOk = true
+  /** 통화 중 사용자가 작은 창을 닫으면 이번 통화는 예전 팝업으로 */
+  private var userClosed = false
+  private var opening = false
+  private var windowExpanded: Boolean? = null
+  private var closing: VoiceWindow? = null
+
+  private fun launchWindow() {
+    if (!windowOk || userClosed || opening) return
+    opening = true
+    windowExpanded = expanded
+    runCatching {
+      val v = content(context, false)
+      v.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+      val screen = window.currentWindowMetrics.bounds
+      val w = v.measuredWidth.coerceAtLeast(dp(30)); val h = v.measuredHeight.coerceAtLeast(dp(30))
+      val left = ((screen.width() - w) / 2 + windowParams.x).coerceIn(0, (screen.width() - w).coerceAtLeast(0))
+      val top = windowParams.y.coerceIn(0, (screen.height() - h).coerceAtLeast(0))
+      val opts = ActivityOptions.makeBasic().setLaunchBounds(Rect(left, top, left + w, top + h))
+      context.startActivity(Intent(context, VoiceWindow::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION), opts.toBundle())
+    }.onFailure { opening = false; windowRefused() }
+    // 3초 안에 안 뜨면 예전 팝업으로
+    main.postDelayed({ if (opening) { opening = false; windowRefused() } }, 3000)
+  }
+
+  /** 작은 창이 떴음: 팝업 내용을 창에 그리고 예전 팝업은 숨김 */
+  internal fun attachWindow(win: VoiceWindow) {
+    opening = false
+    if (shownFor == null) { closing = win; win.finish(); return }
+    win.setContentView(content(win, false))
+    overlayHide()
+    mode = "window"
+  }
+
+  /** 전체 화면으로 떴거나 못 띄움: 예전 팝업 그대로 */
+  internal fun windowRefused() {
+    windowOk = false; opening = false; mode = "overlay(refused)"
+    if (shownFor != null && view == null) last?.invoke()
+  }
+
+  internal fun windowClosed(win: VoiceWindow) {
+    if (closing === win) { closing = null; return }
+    // 사용자가 닫음 (또는 폰이 닫음): 이번 통화는 예전 팝업
+    if (shownFor != null) { userClosed = true; mode = "overlay(closed)"; last?.invoke() }
+  }
+
+  private fun closeWindow() {
+    VoiceWindow.current?.let { closing = it; it.finish() }
+    windowExpanded = null
+  }
 
   /** 끌면 옮기고, 거의 안 움직이고 떼면 누른 것으로 봄 */
   private fun draggable(v: View, target: () -> View, onTap: () -> Unit) {
@@ -57,12 +117,32 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
     context.packageManager.run { getApplicationLabel(getApplicationInfo(pkg,0)).toString() }
   }.getOrDefault(pkg)
 
-  fun hide() { view?.let { window.removeViewImmediate(it) }; view = null }
+  private fun overlayHide() { view?.let { window.removeViewImmediate(it) }; view = null }
+  fun hide() { overlayHide(); closeWindow() }
+
+  private var pkg = ""; private var epoch = 0; private var converting = false; private var failed = false
+  private var label = ""; private var others: List<String> = emptyList()
 
   fun show(pkg: String, epoch: Int, converting: Boolean, failed: Boolean, label: String, others: List<String> = emptyList()) {
+    active = this
     last = { show(pkg, epoch, converting, failed, label, others) }
     if (pkg != shownFor) { shownFor = pkg; expanded = true } // 통화 시작: 펼쳐서 바로 고를 수 있게
-    hide()
+    this.pkg = pkg; this.epoch = epoch; this.converting = converting; this.failed = failed; this.label = label; this.others = others
+    val win = VoiceWindow.current
+    if (windowOk && !userClosed && win != null && closing !== win) {
+      if (windowExpanded == expanded) { win.setContentView(content(win, false)); overlayHide(); mode = "window"; return }
+      closeWindow() // 접기·펼치기로 크기가 바뀌면 그 크기로 다시 띄움
+    }
+    overlayHide()
+    val v = content(context, true)
+    window.addView(v, if (expanded) windowParams else WindowManager.LayoutParams().apply { copyFrom(windowParams); width = dp(30); height = dp(30) })
+    view = v
+    if (mode == "window") mode = "overlay"
+    launchWindow() // 작은 창이 뜨면 팝업은 숨김
+  }
+
+  /** 팝업 모양 (예전 팝업과 작은 창이 같이 씀). overlay=true면 끌어서 옮기기 */
+  private fun content(context: Context, overlay: Boolean): View {
     if (!expanded) {
       // 글자 대신 마이크 아이콘. 색으로 상태를 보여 줍니다 (회색=내 목소리, 파랑=변환, 주황=문제)
       val bubble = ImageView(context).apply {
@@ -79,10 +159,10 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
           setStroke(dp(2), 0x66ffffff)
         }
       }
-      draggable(bubble, { bubble }) { expanded = true; last?.invoke() }
-      window.addView(bubble, WindowManager.LayoutParams().apply { copyFrom(windowParams); width = dp(30); height = dp(30) })
-      view = bubble
-      return
+      if (overlay) draggable(bubble, { bubble }) { expanded = true; last?.invoke() }
+      else bubble.setOnClickListener { expanded = true; last?.invoke() }
+      if (!overlay) bubble.layoutParams = ViewGroup.LayoutParams(dp(30), dp(30))
+      return bubble
     }
     val title = name(pkg)
     val box = LinearLayout(context).apply {
@@ -97,7 +177,8 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
       setTextColor(if (failed) 0xffffbc9a.toInt() else -1)
       setPadding(0,dp(4),0,dp(8))
     }
-    draggable(header, { box }) { expanded = false; last?.invoke() }
+    if (overlay) draggable(header, { box }) { expanded = false; last?.invoke() }
+    else header.setOnClickListener { expanded = false; last?.invoke() }
     header.text = header.text.toString().replaceFirst("⠿   ", "⠿  ▾ ")
     box.addView(header)
     val probeOnly = pkg == PHONE && !supportsPhoneVoice()
@@ -125,7 +206,12 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
       backgroundTintList = android.content.res.ColorStateList.valueOf(0xff26354b.toInt())
       setOnClickListener { choose(other) }
     })
-    window.addView(box,windowParams)
-    view = box
+    return box
+  }
+
+  companion object {
+    @Volatile var active: VoicePopup? = null
+    /** 기록용: window=작은 창, overlay=예전 팝업 */
+    @Volatile var mode = "overlay"
   }
 }
