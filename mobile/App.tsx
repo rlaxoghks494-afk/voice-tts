@@ -3,13 +3,14 @@ import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File, Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Platform, Pressable, SafeAreaView, ScrollView, Share, StatusBar as RNStatusBar, Text, TextInput, View } from 'react-native';
+import { Alert, AppState, Platform, Pressable, ToastAndroid, SafeAreaView, ScrollView, Share, StatusBar as RNStatusBar, Text, TextInput, View } from 'react-native';
 import { File as LogFile, Paths as LogPaths } from 'expo-file-system';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { callLogText, loadCallLog, setAppStateGetter, setCallLogSaver, setPerfGetter } from './src/voice/callLog';
 
 import { CallCard } from './src/CallCard';
 import { checkLastExit, loadPrefs, recordJsErrors, savePrefs } from './src/prefs';
+import { autoSave, cleanupOldTtsOnce, pickSaveDir, saveDirLabel } from './src/ttsSave';
 
 recordJsErrors();
 import { AudioFile } from './src/Recorder';
@@ -76,6 +77,8 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [prefs] = useState(loadPrefs);
+  useEffect(() => { cleanupOldTtsOnce(); }, []);
+  const [saveLabel, setSaveLabel] = useState(saveDirLabel);
   // 다크 모드: 첫 화면 그리기 전에 색을 맞춤. 바꿔도 변환·통화는 다시 시작하지 않고 색만 바뀜
   const [dark, setDark] = useState(() => { const d = !!prefs.dark; applyTheme(d); return d; });
   const setDarkMode = (d: boolean) => { applyTheme(d); setDark(d); savePrefs({ dark: d }); };
@@ -177,6 +180,11 @@ export default function App() {
     const t0 = Date.now();
     const r = await convertToFile(engine, wav16k, semitones, prefix, setProgress, indexRate, profile, tone, endings);
     setResultUri(r.uri);
+    // 읽을 때마다 저장 위치(처음엔 다운로드)에 새 파일로 저장. 못 해도 앱 안에서는 들을 수 있음
+    if (prefix === 'tts' && Platform.OS === 'android') {
+      autoSave(r.uri).then((msg) => ToastAndroid.show(msg, ToastAndroid.SHORT))
+        .catch((e: any) => Alert.alert('저장하지 못했어요', e?.message ?? String(e)));
+    }
     console.log(`변환 ${(wav16k.length / SR_16K).toFixed(1)}초 → ${((Date.now() - t0) / 1000).toFixed(1)}초 걸림`);
   }, [engine, semitones, indexRate, profile, tone]);
 
@@ -370,6 +378,10 @@ export default function App() {
             <View style={{ flex: 1 }}><Button title="다시 듣기" kind="secondary" disabled={!resultUri} onPress={() => { player.seekTo(0); player.play(); }} /></View>
             <View style={{ flex: 1 }}><Button title="멈추기" kind="secondary" disabled={!resultUri} onPress={() => player.pause()} /></View>
           </View>
+          {/* 저장 위치: 길게 누르면 폴더 고르기 (다시 켜도 기억) */}
+          <Pressable onLongPress={async () => { const n = await pickSaveDir(); if (n) setSaveLabel(saveDirLabel()); }} hitSlop={8}>
+            <Text style={styles.small}>저장 위치: {saveLabel}</Text>
+          </Pressable>
           <Text style={styles.small}>{profile ? `내 목소리(높이 ${profile.pitchHz}Hz, 억양 폭, 음색)에 맞춰 읽어요.` : '위에서 녹음 파일로 등록하면 내 목소리에 맞춰 읽어요.'}</Text>
         </Card>
 

@@ -46,6 +46,27 @@ class CallVoiceModule : Module() {
         "pss" to (info.pss / 1024).toDouble(),
       )
     }
+    // TTS 결과를 폰의 Download 폴더에 저장 (권한 필요 없음, 안드로이드 10 이상). 같은 이름이 있으면 안드로이드가 번호를 붙임
+    AsyncFunction("saveToDownloads") { src: String, name: String ->
+      val input = java.io.File(android.net.Uri.parse(src).path ?: src)
+      if (android.os.Build.VERSION.SDK_INT < 29) throw IllegalStateException("이 폰에서는 Download 폴더에 바로 저장할 수 없어요.")
+      val values = android.content.ContentValues().apply {
+        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+        put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "audio/wav")
+        put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+        put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+      }
+      val resolver = ctx.contentResolver
+      val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        ?: throw IllegalStateException("Download 폴더에 파일을 만들지 못했어요.")
+      try {
+        resolver.openOutputStream(uri)?.use { out -> input.inputStream().use { it.copyTo(out) } }
+          ?: throw IllegalStateException("Download 폴더에 쓰지 못했어요.")
+        values.clear(); values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+      } catch (e: Exception) { resolver.delete(uri, null, null); throw e }
+      name
+    }
     Function("setBtMic") { on: Boolean -> CallBus.current?.setBtMic(on); Unit }
     Function("setNoiseCut") { on: Boolean -> CallBus.current?.setNoiseCut(on); Unit }
     // 이 폰에 메아리 제거가 있는지 (실시간 변환 스피커 모드에서 씀)

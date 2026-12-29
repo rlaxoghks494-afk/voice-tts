@@ -1,5 +1,5 @@
 // 앱의 TTS·파일 변환과 가상 폰 자동 테스트가 똑같이 쓰는 변환 → 저장 경로.
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 
 import { normalize } from './dsp';
 import { stylePitch, type VoiceEngine } from './engine';
@@ -57,6 +57,13 @@ export async function convertToFile(
   const file = new File(Paths.document, `${prefix}-${Date.now()}.wav`);
   file.create({ overwrite: true });
   file.write(encodeWav(normalize(y), engine.sr));
+  // 앱 안 듣기용 파일은 마지막 것 하나만 (쌓이지 않게). 같은 이름을 다시 쓰면 플레이어가 새 소리를 못 읽어서 새 이름 + 예전 것 지우기
+  try {
+    const re = new RegExp(`^${prefix.replace(/[^\w-]/g, '')}-\\d+\\.wav$`);
+    for (const item of new Directory(Paths.document).list()) {
+      if (item instanceof File && re.test(item.name) && item.uri !== file.uri) { try { item.delete(); } catch {} }
+    }
+  } catch { /* 못 지워도 듣기에는 문제없음 */ }
   return { uri: file.uri, rms: level, samples: y.length };
 }
 
