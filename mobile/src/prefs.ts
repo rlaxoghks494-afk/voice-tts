@@ -11,7 +11,6 @@ export type Prefs = {
   btMic?: boolean;
   monitor?: boolean;
   ambientGate?: boolean;
-  fastCompute?: boolean;
   pitchModel?: 'swift' | 'fcpe';
   lastExitSeen?: number;
 };

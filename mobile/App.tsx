@@ -18,7 +18,7 @@ import { Button, Card, colors, styles } from './src/ui';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
-import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, saveRegistration, registrationUri, setFastCompute, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel } from './src/voice/model';
+import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, saveRegistration, registrationUri, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel } from './src/voice/model';
 import { convertToFile, measureProfile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
 import { useRealtime } from './src/voice/useRealtime';
@@ -68,8 +68,6 @@ export default function App() {
   const [btMic, setBtMic] = useState(prefs.btMic ?? false);
   const [monitor, setMonitor] = useState(prefs.monitor ?? false);
   const [ambientGate, setAmbientGate] = useState(prefs.ambientGate ?? false);
-  const [fastCompute, setFastComputeState] = useState(prefs.fastCompute ?? false);
-  const [fcpe, setFcpe] = useState(prefs.pitchModel === 'fcpe');
   const [profile, setProfile] = useState(() => { try { return loadProfile(); } catch { return null; } });
 
   const [callWatch, setCallWatch] = useState(false);
@@ -89,12 +87,8 @@ export default function App() {
   const openModel = useCallback(async () => {
     setModelState('loading');
     try {
-      // 가상 폰 테스트는 빠른 계산 쪽을 확인합니다 (안 되면 자동으로 기본 계산)
-      // 빠른 계산(XNNPACK)과 음높이 읽기 FCPE: 켜고 끌 수 있음, 기본 꺼짐 (1.0.5와 같게, 12-29 하린님).
-      // 1.0.6~1.0.13은 둘 다 켜짐 고정이었음. 안 되는 기기·모델이면 각각 자동으로 기본 계산·SWIFT로 엽니다
-      const pf = loadPrefs();
-      setFastCompute(SELFTEST || (pf.fastCompute ?? false));
-      setPitchModel(SELFTEST || pf.pitchModel === 'fcpe' ? 'fcpe' : 'swift');
+      // 빠른 계산(XNNPACK)은 뺐어요: 늘 기본 계산 (12-29 하린님: 이것 때문에 느렸음). 1.0.6~1.0.13은 켜짐 고정이었음
+      setPitchModel('fcpe'); // 음높이 읽기는 FCPE로 고정 (12-29 하린님: 상관없어서 켜기 고정, 메뉴 삭제)
       // 다시 열 때는 예전 모델을 먼저 닫아 메모리가 두 배로 쌓이지 않게 합니다
       setEngine((old) => { old?.close(); return null; });
       const e = await loadEngine();
@@ -240,20 +234,7 @@ export default function App() {
           {(modelState === 'loaded-not-open' || modelState === 'error') && hasModel() && (
             <Button title="모델 열기" disabled={registering} onPress={openModel} />
           )}
-          {/* 누르면 바로 모델을 다시 열어 적용 (1.0.5는 앱을 다시 켜야 적용돼서 바뀐 줄 몰랐음). 통화·실시간 변환 중에는 못 바꿈 */}
-          <Button
-            title={fastCompute ? '빠른 계산(XNNPACK): 켜짐' : '빠른 계산(XNNPACK): 꺼짐'}
-            kind={fastCompute ? undefined : 'secondary'}
-            disabled={registering || callWatch || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
-            onPress={() => { const v = !fastCompute; savePrefs({ fastCompute: v }); setFastComputeState(v); if (hasModel()) void openModel(); }}
-          />
-          <Button
-            title={fcpe ? '음높이 읽기: FCPE' : '음높이 읽기: SWIFT'}
-            kind={fcpe ? undefined : 'secondary'}
-            disabled={registering || callWatch || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
-            onPress={() => { const v = !fcpe; savePrefs({ pitchModel: v ? 'fcpe' : 'swift' }); setFcpe(v); if (hasModel()) void openModel(); }}
-          />
-          <Text style={styles.small}>{engine ? `지금 쓰는 방식: 빠른 계산 ${fastCompute ? '켜짐' : '꺼짐'} · ${engine.f0Hop === 160 ? 'FCPE' : 'SWIFT'}` : ''}</Text>
+          <Text style={styles.small}>{engine ? `지금 쓰는 방식: 기본 계산 · ${engine.f0Hop === 160 ? 'FCPE' : 'SWIFT'}` : ''}</Text>
           <Button title="녹음 파일로 내 목소리 등록" kind="secondary" busy={registering}
             disabled={callWatch || recording || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
             onPress={registerFile} />

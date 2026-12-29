@@ -223,7 +223,6 @@ export function setPitchModel(kind: 'swift' | 'fcpe') { pitchKind = kind; }
 
 const ort = () => require('../../modules/ort-lite') as typeof import('../../modules/ort-lite');
 /** 빠른 계산(XNNPACK) 켜기/끄기. 다음에 모델을 열 때부터 적용 */
-export function setFastCompute(on: boolean) { ort().setFastCompute(on); }
 export function setComputeCores(n: number) { ort().setComputeCores(n); }
 
 export async function withPitchReader<T>(engine: VoiceEngine | null, analyze: (reader: PitchReader) => Promise<T>): Promise<T> {
