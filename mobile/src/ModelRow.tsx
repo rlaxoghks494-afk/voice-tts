@@ -18,7 +18,8 @@ export function ModelRow({ models, activeId, disabled, onSelect, onPickPhoto, on
   const size = Math.max(36, item - 10);
   const rename = (m: ModelEntry) => { setDraft(m.name); setEditing(m); };
   return (
-    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+    // 프로필 줄을 연한 회색 직사각형으로 감싸고 밑과 살짝 띄움 (12-30 하린님)
+    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ backgroundColor: '#F1F1F7', borderRadius: 9, paddingVertical: 6, marginBottom: 4 }}>
       {item ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           {models.map((m, i) => {
