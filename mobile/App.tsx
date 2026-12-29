@@ -225,10 +225,10 @@ export default function App() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <MicIcon size={26} color={colors.text} />
           <Text style={{ fontSize: 26, fontWeight: '800', color: colors.text }}>음성 TTS</Text>
-          {/* 제목 줄 오른쪽 끝: 밝을 땐 달(누르면 어둡게), 어두울 땐 해(누르면 밝게). 제목보다 작게, 누르는 자리는 넓게 */}
+          {/* 제목 줄 오른쪽 끝: 지금 모드를 보여 줌. 밝을 땐 해, 어두울 땐 달. 누르면 번갈아 바뀜. 제목보다 작게, 누르는 자리는 넓게 */}
           <View style={{ flex: 1 }} />
           <Pressable onPress={() => setDarkMode(!dark)} hitSlop={12} style={{ width: 44, height: 44, alignItems: 'flex-end', justifyContent: 'center' }}>
-            {dark ? <SunIcon size={20} color={colors.text} /> : <MoonIcon size={20} color={colors.text} bg={colors.bg} />}
+            {dark ? <MoonIcon size={20} color={colors.text} bg={colors.bg} /> : <SunIcon size={20} color={colors.text} />}
           </Pressable>
         </View>
         {/* 버전 글씨를 길게 누르면 통화 기록(계산 시간·건너뛴 조각, 소리 없음)을 보낼 수 있어요 */}

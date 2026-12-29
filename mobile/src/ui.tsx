@@ -110,7 +110,7 @@ export function Toggle({ label, sub, value, onChange, disabled }: {
   );
 }
 
-/** 달 (선 그림): 누르면 어두운 화면으로. 동그라미 테두리에서 오른쪽 위를 배경색 원(테두리 있음)으로 파냄 = 초승달 */
+/** 달 (선 그림): 어두운 화면일 때 보임. 동그라미 테두리에서 오른쪽 위를 배경색 원(테두리 있음)으로 파냄 = 초승달 */
 export function MoonIcon({ size, color, bg }: { size: number; color: string; bg: string }) {
   const w = Math.max(1.5, size / 12);
   const d = size * 0.84, b = d * 0.78;
@@ -123,7 +123,7 @@ export function MoonIcon({ size, color, bg }: { size: number; color: string; bg:
   );
 }
 
-/** 해 (선 그림): 누르면 밝은 화면으로. 가운데 원 + 짧은 선 8개 */
+/** 해 (선 그림): 밝은 화면일 때 보임. 가운데 원 + 짧은 선 8개 */
 export function SunIcon({ size, color }: { size: number; color: string }) {
   const w = Math.max(1.5, size / 12);
   const c = size / 2, r = size * 0.2;
