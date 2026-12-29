@@ -228,9 +228,12 @@ export default function App() {
 
         <Card title="내 목소리 모델"
           hint={'드라이브 voice-tts/model 에서 voice.onnx, contentvec.onnx, index.onnx 를 골라 주세요. voice.onnx를 넣을 때마다 새 모델로 따로 저장돼서, 여러 모델을 넣고 골라 쓸 수 있어요. contentvec.onnx는 한 번만 넣으면 모든 모델이 같이 써요.'}>
-          <Text style={styles.small}>
-            {modelState === 'ready' ? `● 준비됨: ${models.find((m) => m.id === activeId)?.name ?? engine?.meta.name} (${engine!.sr / 1000}kHz)` : modelState === 'loading' ? '불러오는 중…' : modelState === 'error' ? '○ 불러오기 실패' : modelState === 'loaded-not-open' ? '✓ 모델 파일이 들어 있어요. 아래 "모델 열기"를 눌러 주세요.' : '○ 아직 모델이 없습니다'}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text style={[styles.small, { flex: 1 }]} numberOfLines={modelState === 'ready' ? 1 : undefined}>
+              {modelState === 'ready' ? `● 준비됨: ${models.find((m) => m.id === activeId)?.name ?? engine?.meta.name} (${engine!.sr / 1000}kHz)` : modelState === 'loading' ? '불러오는 중…' : modelState === 'error' ? '○ 불러오기 실패' : modelState === 'loaded-not-open' ? '✓ 모델 파일이 들어 있어요. 아래 "모델 열기"를 눌러 주세요.' : '○ 아직 모델이 없습니다'}
+            </Text>
+            {profile && modelState === 'ready' ? <Text style={styles.small}>음높이 {profile.pitchHz}Hz</Text> : null}
+          </View>
           {models.length ? (
             <ModelRow models={models} activeId={activeId}
               disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
@@ -299,7 +302,6 @@ export default function App() {
                 } },
               ], { cancelable: true });
             }} />
-          {profile && !registering ? <Text style={styles.small}>음높이 {profile.pitchHz}Hz</Text> : null}
           <View style={[styles.row, { alignItems: 'center' }]}>
             <Text style={[styles.small, { flex: 1 }]}>음높이 조절: {semitones > 0 ? `+${semitones}` : semitones} 반음{'\n'}(남자↔여자 목소리를 바꿀 때 ±12 정도)</Text>
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setSemitones((s) => Math.max(-12, s - 1))} /></View>
