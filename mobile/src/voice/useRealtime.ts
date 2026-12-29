@@ -133,7 +133,8 @@ export function useRealtime() {
     };
 
     let busy = Promise.resolve();
-    const level = new InputLevel();
+    // 스피커로 나올 때는 마이크 소리를 최대 5배까지만 키움 (12배면 남은 메아리까지 커져서 다시 변환됨, 12-29 하린님). 이어폰은 12배 그대로
+    const level = speakerMode ? new InputLevel(0.9, 5) : new InputLevel();
     const gate = new NoiseGate(3, 0.006, 0.05); // 통화와 같은 값
     const session = { stopped: false, playback };
     // 블루투스 이어폰 마이크는 전화 음질(SCO, 8~16kHz + 잡음 제거)이라 발음이 뭉개질 수 있어
