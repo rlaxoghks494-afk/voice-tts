@@ -25,7 +25,7 @@ export function useRealtime() {
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [lagMs, setLagMs] = useState<number | null>(null);
-  const refs = useRef<{ recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean; playback: SpeakerPlayback } }>({});
+  const refs = useRef<{ recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean; playback: SpeakerPlayback }; comm?: boolean }>({});
 
   const stop = useCallback(async () => {
     const r = refs.current;
@@ -38,6 +38,8 @@ export function useRealtime() {
     try {
       const { AudioManager } = require('react-native-audio-api') as typeof import('react-native-audio-api');
       await AudioManager.setInputDevice('default');
+      // 스피커 모드에서 켠 통화 상태를 풉니다
+      if (r.comm) { AudioManager.setSystemOptions({ android: {} }); await AudioManager.setAudioSessionActivity(false); }
     } catch {}
     setStatus((s) => (s === 'error' ? s : 'idle'));
   }, []);
@@ -62,9 +64,15 @@ export function useRealtime() {
       setStatus('error');
       return;
     }
+    // 스피커 모드: 변환 목소리를 통화 소리로 내보내고 폰을 통화 상태로 둡니다.
+    // 폰의 메아리 제거는 통화 소리로 나간 것을 기준으로 빼서, 음악처럼 내보내면 일부만 걸러져
+    // 메아리가 한두 번 다시 변환됐어요 (12-29). 이어폰 모드는 그대로
+    if (speakerMode) {
+      try { AudioManager.setSystemOptions({ android: { mode: 'inCommunication', communicationDevice: 'speaker' } }); } catch {}
+    }
     await AudioManager.setAudioSessionActivity(true);
 
-    const ctx = new AudioContext({ sampleRate: engine.sr });
+    const ctx = new AudioContext(speakerMode ? { sampleRate: engine.sr, androidOutputProfile: 'voiceCommunication' } : { sampleRate: engine.sr });
     const queue = ctx.createBufferQueueSource();
     queue.connect(ctx.destination);
     queue.start();
@@ -123,8 +131,9 @@ export function useRealtime() {
     } catch {
       /* 고를 수 없으면 기본 마이크 */
     }
+    // 스피커 모드만 메아리 제거가 붙은 마이크 (이어폰은 스피커로 나오는 소리가 없어서 그대로)
     const recorder = new AudioRecorder(speakerMode ? { androidInputPreset: 'voiceCommunication' } : undefined);
-    refs.current = { recorder, ctx, queue, session };
+    refs.current = { recorder, ctx, queue, session, comm: speakerMode };
     recorder.onAudioReady({ sampleRate: SR_16K, bufferLength: 1600, channelCount: 1 }, ({ buffer }) => {
       if (session.stopped || playback.blocked) return;
       if (echoGuard && ctx.currentTime < queuedUntil + 0.2) return;
