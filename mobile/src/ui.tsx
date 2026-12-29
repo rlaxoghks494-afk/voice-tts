@@ -13,13 +13,13 @@ export function Card({ title, hint, children }: { title: string; hint?: string; 
   );
 }
 
-export function Button({ title, onPress, kind = 'primary', disabled, busy }: {
-  title: string; onPress: () => void; kind?: 'primary' | 'secondary' | 'danger'; disabled?: boolean; busy?: boolean;
+export function Button({ title, onPress, onLongPress, kind = 'primary', disabled, busy }: {
+  title: string; onPress: () => void; onLongPress?: () => void; kind?: 'primary' | 'secondary' | 'danger'; disabled?: boolean; busy?: boolean;
 }) {
   const bg = kind === 'primary' ? colors.primary : kind === 'danger' ? colors.danger : '#EEF0F6';
   const fg = kind === 'secondary' ? colors.text : '#FFFFFF';
   return (
-    <Pressable onPress={onPress} disabled={disabled || busy} style={({ pressed }) => [styles.button, { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.8 : 1 }]}>
+    <Pressable onPress={onPress} onLongPress={onLongPress} disabled={disabled || busy} style={({ pressed }) => [styles.button, { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.8 : 1 }]}>
       {busy ? <ActivityIndicator color={fg} /> : <Text style={[styles.buttonText, { color: fg }]}>{title}</Text>}
     </Pressable>
   );

@@ -367,6 +367,12 @@ export function saveRegistration(samples: Float32Array) {
   tmp.move(new File(dir, 'my_reg.wav'), { overwrite: true });
 }
 
+/** 지금 고른 모델의 등록(보관한 녹음, 높이·억양·음색, 말소리 조각)을 지웁니다. 폰에 있는 원래 녹음 파일과 다른 모델은 그대로 */
+export function clearRegistration() {
+  const d = regDir();
+  for (const n of REG_FILES) { const f = new File(d, n); if (f.exists) f.delete(); }
+}
+
 export function registrationUri(): string | null {
   const f = new File(regDir(), 'my_reg.wav');
   return f.exists ? f.uri : null;

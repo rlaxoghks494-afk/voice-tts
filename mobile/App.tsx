@@ -19,7 +19,7 @@ import { ModelRow } from './src/ModelRow';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
-import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, saveRegistration, registrationUri, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel, setModelName, setModelPhoto } from './src/voice/model';
+import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, saveRegistration, registrationUri, clearRegistration, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel, setModelName, setModelPhoto } from './src/voice/model';
 import { convertToFile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
 import { useRealtime } from './src/voice/useRealtime';
@@ -249,7 +249,20 @@ export default function App() {
           )}
           <Button title="녹음 파일로 내 목소리 등록" kind="secondary" busy={registering}
             disabled={callWatch || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
-            onPress={registerFile} />
+            onPress={registerFile}
+            onLongPress={() => {
+              // 길게 누르면 이 모델의 등록 녹음 지우기 (12-30 하린님). 등록이 없으면 아무것도 안 함
+              if (!profile && !registrationUri()) return;
+              const name = models.find((m) => m.id === activeId)?.name ?? '이 모델';
+              Alert.alert('녹음 파일 삭제', `${name}에 등록한 녹음 파일을 삭제할까요?`, [
+                { text: '아니오', style: 'cancel' },
+                { text: '예', style: 'destructive', onPress: () => {
+                  clearRegistration();
+                  engine?.setMine(null);
+                  setProfile(null);
+                } },
+              ], { cancelable: true });
+            }} />
           <Text style={styles.small}>{registering ? '파일을 선택하면 목소리를 분석합니다.' :
             profile ? `등록됨 · 음높이 ${profile.pitchHz}Hz · 억양 폭과 음색 반영` : '이 모델은 아직 등록 전이에요. 혼자 말한 녹음 파일을 고르면 내 목소리 높이와 음색을 재서 이 모델에 저장해요.'}</Text>
           <View style={[styles.row, { alignItems: 'center' }]}>
