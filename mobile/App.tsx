@@ -365,18 +365,13 @@ export default function App() {
               });
               await convertAndSave(wav, 'tts', endings);
             })} />
+          {/* 결과 창을 없애고 다시 듣기·멈추기를 읽기 버튼 바로 밑으로 (12-30 하린님). 들을 게 없으면 흐리게 */}
+          <View style={styles.row}>
+            <View style={{ flex: 1 }}><Button title="다시 듣기" kind="secondary" disabled={!resultUri} onPress={() => { player.seekTo(0); player.play(); }} /></View>
+            <View style={{ flex: 1 }}><Button title="멈추기" kind="secondary" disabled={!resultUri} onPress={() => player.pause()} /></View>
+          </View>
           <Text style={styles.small}>{profile ? `내 목소리(높이 ${profile.pitchHz}Hz, 억양 폭, 음색)에 맞춰 읽어요.` : '위에서 녹음 파일로 등록하면 내 목소리에 맞춰 읽어요.'}</Text>
         </Card>
-
-        {resultUri ? (
-          <Card title="결과">
-            <View style={styles.row}>
-              <View style={{ flex: 1 }}><Button title="다시 듣기" kind="secondary" onPress={() => { player.seekTo(0); player.play(); }} /></View>
-              <View style={{ flex: 1 }}><Button title="멈추기" kind="secondary" onPress={() => player.pause()} /></View>
-            </View>
-            <Text style={styles.small}>저장 위치: {resultUri}</Text>
-          </Card>
-        ) : null}
 
         <Card title="2. 실시간 변환">
           <Text style={styles.small}>
