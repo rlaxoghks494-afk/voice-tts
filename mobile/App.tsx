@@ -182,7 +182,8 @@ export default function App() {
     setResultUri(r.uri);
     // 읽을 때마다 저장 위치(처음엔 다운로드)에 새 파일로 저장. 못 해도 앱 안에서는 들을 수 있음
     if (prefix === 'tts' && Platform.OS === 'android') {
-      autoSave(r.uri).then((msg) => ToastAndroid.show(msg, ToastAndroid.SHORT))
+      // 저장했다는 알림은 띄우지 않음 (12-30 하린님). 고른 폴더가 안 돼서 다운로드에 대신 저장한 경우만 알림
+      autoSave(r.uri).then((msg) => { if (msg.includes('대신') || msg.includes('못해서')) ToastAndroid.show(msg, ToastAndroid.LONG); })
         .catch((e: any) => Alert.alert('저장하지 못했어요', e?.message ?? String(e)));
     }
     console.log(`변환 ${(wav16k.length / SR_16K).toFixed(1)}초 → ${((Date.now() - t0) / 1000).toFixed(1)}초 걸림`);
