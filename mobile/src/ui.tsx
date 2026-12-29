@@ -78,7 +78,7 @@ export function MicIcon({ size, color }: { size: number; color: string }) {
   );
 }
 
-/** 켜고 끄는 옵션 한 줄: 왼쪽 이름, 오른쪽 스위치 + 켜짐/꺼짐 (폰 설정처럼, 12-30 하린님). 줄 전체를 눌러도 바뀜 */
+/** 켜고 끄는 옵션 한 줄: 왼쪽 이름, 오른쪽 스위치 + ON/OFF (폰 설정처럼, 12-30 하린님). 줄 전체를 눌러도 바뀜 */
 export function Toggle({ label, sub, value, onChange, disabled }: {
   label: string; sub?: string; value: boolean; onChange: (on: boolean) => void; disabled?: boolean;
 }) {
@@ -89,7 +89,7 @@ export function Toggle({ label, sub, value, onChange, disabled }: {
         <Text style={{ fontSize: 15, fontWeight: '600', color: colors.text }}>{label}</Text>
         {sub ? <Text style={{ fontSize: 12, color: colors.sub, marginTop: 2 }}>{sub}</Text> : null}
       </View>
-      <Text style={{ fontSize: 13, fontWeight: '700', color: value ? colors.primary : colors.sub, marginRight: 8 }}>{value ? '켜짐' : '꺼짐'}</Text>
+      <Text style={{ fontSize: 13, fontWeight: '700', color: value ? colors.primary : colors.sub, marginRight: 8 }}>{value ? 'ON' : 'OFF'}</Text>
       <View style={{ width: 46, height: 28, borderRadius: 14, padding: 3, backgroundColor: value ? colors.primary : '#C5C8D2', alignItems: value ? 'flex-end' : 'flex-start' }}>
         <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: '#FFFFFF' }} />
       </View>
