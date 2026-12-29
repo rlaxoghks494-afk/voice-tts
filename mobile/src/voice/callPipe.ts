@@ -29,7 +29,8 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
   let avgMs = 0;
   let fast = false;
   const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, {
-    tailFrames, pitchTracker, indexRate: fast && !engine.hasMine ? 0 : params.indexRate, lite: fast, semitones: params.semitones,
+    // 통화: 녹음 조각 섞기와 '가벼운 모드'는 빼고 1.0.8처럼 (밀리면 닮은 정도 계산만 잠시 끔). 조각마다 0.06초 아낌 (12-29)
+    tailFrames, pitchTracker, indexRate: fast ? 0 : params.indexRate, noMine: true, semitones: params.semitones,
     target: profile ?? undefined, expression: params.tone.expression, steady: params.tone.steady,
   }), engine.outHop, { blockFrames: chunk, contextFrames: chunk === 50 ? 50 : 30, stableJoin: true });
   const grouped = chunk !== 50;
@@ -53,6 +54,12 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
     if (bytes.length !== 16000) throw new Error('입력 길이 오류');
     return Float32Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, 8000), v => v / 32768);
   };
+  const emit = (out: Float32Array, rate: number) => {
+    if (eq) { eq.observe(out); out = eq.process(out); }
+    const y = resample(bright.process(deEss.process(out), params.tone.brightness), engine.sr, rate);
+    if (!y.every(Number.isFinite)) throw new Error('출력 오류');
+    fifo = concat([fifo, y]);
+  };
   const run = async (pcm: string, settings: CallSettings, seq: number, rate: number) => {
     if (rate !== 16000 && rate !== 48000) throw new Error("송신 형식 오류");
     params = settings;
@@ -60,15 +67,12 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
     const input = settings.ambientGate ? gate.process(raw) : raw;
     const t0 = Date.now();
     if (grouped) {
-      for (let out of (await proc.feed(level.process(input))) as Float32Array[]) {
+      for (const out of (await proc.feed(level.process(input))) as Float32Array[]) {
         const ms = (Date.now() - t0) * 50 / chunk; // 0.5초 기준으로 맞춰 같은 문턱 사용
         avgMs = avgMs ? 0.6 * avgMs + 0.4 * ms : ms;
         if (!fast && (avgMs > 420 || ms > 480)) fast = true;
         else if (fast && avgMs < 300) fast = false;
-        if (eq) { eq.observe(out); out = eq.process(out); }
-        const y = resample(bright.process(deEss.process(out), params.tone.brightness), engine.sr, rate);
-        if (!y.every(Number.isFinite)) throw new Error('출력 오류');
-        fifo = concat([fifo, y]);
+        emit(out, rate);
       }
       return pop(rate);
     }
@@ -88,9 +92,13 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
   };
   /** 밀린 조각: 변환은 건너뛰고 앞 문맥으로만 씁니다. 음높이·음색 맞춤 상태는 그대로 이어 가서,
    *  다음 조각부터 같은 목소리로 계속됩니다. (변환하는 조각의 소리 처리는 바뀌지 않음) */
-  const skip = (pcm: string, rate: number): string | null => {
+  const skip = async (pcm: string, rate: number, keep = false): Promise<string | null> => {
     const raw = decode(pcm);
-    proc.skip(level.process(params?.ambientGate ? gate.process(raw) : raw));
+    const x = level.process(params?.ambientGate ? gate.process(raw) : raw);
+    // 긴 조각: 조용한 조각을 건너뛸 때, 모으던 직전 말소리(최대 0.25초)는 버리지 않고 마저 변환해서 내보냅니다.
+    // (1.0.9~1.0.11은 이걸 버려서 말끝이 잘렸어요, 12-29)
+    if (grouped && keep && !proc.idle) for (const out of await proc.flush()) emit(out, rate);
+    proc.skip(x);
     return grouped ? pop(rate) : null; // 긴 조각은 쌓아 둔 소리를 먼저 보냄
   };
   return Object.assign(run, { skip, idle: () => proc.idle });
@@ -132,15 +140,15 @@ export class CallPipe {
     this.key = key;
     this.convert = undefined;
     this.next = 0;
-    this.waiting = 0;
+    // (기다리는 수는 0으로 만들지 않음: 아직 줄에 남은 조각이 빠지면서 음수가 됐어요)
   }
 
   /** 아직 처리하지 못하고 기다리는 조각 수 */
   private waiting = 0;
 
   push({ key, seq, pcm, rate = 48000, phone = false }: Packet, settings: CallSettings) {
-    // 기본 전화는 1.0.5처럼 0.5초 조각 (0.75초 고정 뒤 기본 전화가 더 끊겼음). 앱 통화는 설정대로
-    const want = phone ? 50 : settings.chunk ?? 50;
+    // 기본 전화도 앱 통화처럼 0.75초씩 묶어 계산 (앞 문맥 0.3초). 1초당 계산이 줄어 0.5초 안에 끝나게 (12-29 사용자 선택)
+    const want = settings.chunk ?? 50;
     this.waiting++;
     this.queue = this.queue.then(async () => {
       this.waiting--;
@@ -155,7 +163,7 @@ export class CallPipe {
         // 1.0.5 방식: 0.75초 묶음에서도 밀리면 조용한 조각을 건너뜀 (1.0.6에서 모으는 중엔 안 건너뛰게 했더니 못 따라잡고 쌓였음, 12-28 되돌림)
         if (this.convert && (this.waiting >= 5 || (this.waiting >= 1 && quiet(pcm)))) {
           callLog(`${phone ? 'P' : 'A'} #${seq} wait=${this.waiting} skip=${this.waiting >= 5 ? 'speech' : 'quiet'}`);
-          this.deliver(key, seq, this.convert.skip(pcm, rate) ?? fromByteArray(new Uint8Array(rate)));
+          this.deliver(key, seq, (await this.convert.skip(pcm, rate, this.waiting < 5)) ?? fromByteArray(new Uint8Array(rate)));
           return;
         }
         this.chunk = want;

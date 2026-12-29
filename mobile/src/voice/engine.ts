@@ -98,8 +98,10 @@ export type ConvertOptions = {
   tailFrames?: number;
   /** 0~1: 내 녹음에서 찾은 소리 조각을 얼마나 섞을지 (index.onnx가 있을 때) */
   indexRate?: number;
-  /** 가볍게: 무거운 index.onnx(1만 묶음) 대신 내 녹음 조각(128묶음)만 찾기. 통화가 밀릴 때 씀 */
+  /** 가볍게: 무거운 index.onnx(1만 묶음) 대신 내 녹음 조각(128묶음)만 찾기 */
   lite?: boolean;
+  /** 내 녹음 말소리 조각 섞기를 하지 않음 (통화: 조각마다 0.06초 더 들어서 뺌, 12-29) */
+  noMine?: boolean;
   /** 실시간: 조각 사이 음높이 이어 주기 */
   pitchTracker?: PitchTracker;
   /** 내 목소리의 높이·억양 폭. 누가 말하든 여기에 맞춥니다 */
@@ -294,7 +296,7 @@ export class VoiceEngine extends PitchReader {
       const out = from ? Float32Array.from(feats50) : new Float32Array(t50 * c);
       out.set(mixed.mixed.data as Float32Array, from * c);
       // 등록한 내 녹음의 말소리 조각도 반반 섞기: 모델이 찾은 조각(idx)과 내 녹음에서 찾은 조각(mine)을 같은 비율로
-      if (this.mine && this.mine.c === c && !this.mine.same) {
+      if (this.mine && this.mine.c === c && !this.mine.same && !opts.noMine) {
         t0 = Date.now();
         const mine = retrieve(orig50, from, t50, this.mine);
         tm.mine = Date.now() - t0;
@@ -305,7 +307,7 @@ export class VoiceEngine extends PitchReader {
         }
       }
       feats50 = out;
-    } else if (this.mine && this.mine.c === c && indexRate > 0 && (lite || !this.index)) {
+    } else if (this.mine && this.mine.c === c && indexRate > 0 && (lite || !this.index) && !opts.noMine) {
       // 모델에 index.onnx가 없으면 내 녹음 조각만 섞기
       const tail50 = opts.tailFrames ? Math.min(t50, Math.ceil(opts.tailFrames / 2) + 3) : t50;
       const from = t50 - tail50;
