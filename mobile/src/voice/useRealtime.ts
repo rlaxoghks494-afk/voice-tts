@@ -17,12 +17,23 @@ import { StreamProcessor } from './stream';
 
 /** 이어폰(유선·블루투스·USB)이 연결돼 있는지. 없으면 폰 스피커로 나감 */
 const EARPHONES = ['Wired Headset', 'Wired Headphones', 'Bluetooth A2DP', 'Bluetooth SCO', 'Bluetooth LE Headset', 'USB Headset'];
+const BT_MICS = ['Bluetooth SCO', 'Bluetooth LE Headset'];
 async function earphonesConnected(): Promise<boolean> {
   try {
     const { AudioManager } = require('react-native-audio-api') as typeof import('react-native-audio-api');
     const info = await AudioManager.getDevicesInfo();
-    return info.availableOutputs.some((d) => EARPHONES.includes(d.category));
+    // 블루투스 스피커·시계처럼 마이크 없는 블루투스(A2DP만)는 이어폰으로 치지 않음 (12-30)
+    const btHeadset = info.availableInputs.some((d) => BT_MICS.includes(d.category));
+    return info.availableOutputs.some((d) => EARPHONES.includes(d.category) && (d.category !== 'Bluetooth A2DP' || btHeadset));
   } catch { return true; } // 모르면 소리를 안 건드리는 이어폰 방식
+}
+/** 블루투스 이어폰 마이크 (연결돼 있을 때만) */
+async function btMicDevice(): Promise<{ id: string } | null> {
+  try {
+    const { AudioManager } = require('react-native-audio-api') as typeof import('react-native-audio-api');
+    const info = await AudioManager.getDevicesInfo();
+    return info.availableInputs.find((d) => BT_MICS.includes(d.category)) ?? null;
+  } catch { return null; }
 }
 
 export type RealtimeStatus = 'idle' | 'starting' | 'live' | 'error';
@@ -35,7 +46,10 @@ export function useRealtime() {
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [lagMs, setLagMs] = useState<number | null>(null);
-  const refs = useRef<{ recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean; playback: SpeakerPlayback }; comm?: boolean; route?: { remove(): void } }>({});
+  /** 지금 실제로 쓰는 마이크 (실시간 변환 중일 때) */
+  const [mic, setMic] = useState<'phone' | 'earphone' | null>(null);
+  const btRef = useRef(false);
+  const refs = useRef<{ recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean; playback: SpeakerPlayback }; comm?: boolean; route?: { remove(): void }; restart?: () => Promise<void> }>({});
 
   const startRef = useRef<((engine: VoiceEngine, semitones: number, indexRate?: number, profile?: VoiceProfile | null, tone?: Tone, btMic?: boolean, ambientGate?: boolean) => Promise<void>) | null>(null);
   const stop = useCallback(async () => {
@@ -53,6 +67,7 @@ export function useRealtime() {
       // 스피커 모드에서 켠 통화 상태를 풉니다
       if (r.comm) { AudioManager.setSystemOptions({ android: {} }); await AudioManager.setAudioSessionActivity(false); }
     } catch {}
+    setMic(null);
     setStatus((s) => (s === 'error' ? s : 'idle'));
   }, []);
 
@@ -138,14 +153,22 @@ export function useRealtime() {
     const gate = new NoiseGate(3, 0.006, 0.05); // 통화와 같은 값
     const session = { stopped: false, playback };
     // 블루투스 이어폰 마이크는 전화 음질(SCO, 8~16kHz + 잡음 제거)이라 발음이 뭉개질 수 있어
-    // 기본은 폰 내장 마이크로 받습니다. 이어폰마다 달라서 옵션으로 블루투스 마이크를 쓸 수 있어요.
-    if (!btMic) try {
-      const info = await AudioManager.getDevicesInfo();
-      const builtIn = info.availableInputs.find((d) => d.category === 'Built-in Mic');
-      if (builtIn) await AudioManager.setInputDevice(builtIn.id);
+    // 기본은 폰 내장 마이크로 받습니다. 옵션을 켜도 블루투스 이어폰(마이크 있는 것)이 연결돼 있을 때만 그 마이크를 쓰고,
+    // 없으면 오류 없이 폰 마이크 (12-30 하린님)
+    btRef.current = btMic;
+    const bt = btMic ? await btMicDevice() : null;
+    let usingBt = false;
+    try {
+      if (bt) { await AudioManager.setInputDevice(bt.id); usingBt = true; }
+      else {
+        const info = await AudioManager.getDevicesInfo();
+        const builtIn = info.availableInputs.find((d) => d.category === 'Built-in Mic');
+        if (builtIn) await AudioManager.setInputDevice(builtIn.id);
+      }
     } catch {
       /* 고를 수 없으면 기본 마이크 */
     }
+    setMic(usingBt ? 'earphone' : 'phone');
     // 스피커 모드만 메아리 제거가 붙은 마이크 (이어폰은 스피커로 나오는 소리가 없어서 그대로)
     const recorder = new AudioRecorder(speakerMode ? { androidInputPreset: 'voiceCommunication' } : undefined);
     refs.current = { recorder, ctx, queue, session, comm: speakerMode };
@@ -187,18 +210,24 @@ export function useRealtime() {
     try {
       const { AudioManager: AM } = require('react-native-audio-api') as typeof import('react-native-audio-api');
       let switching = false;
-      refs.current.route = AM.addSystemEventListener('routeChange', async () => {
+      const restart = async () => {
         if (switching || session.stopped) return;
         const now = !(await earphonesConnected());
-        if (now === speakerMode || session.stopped) return;
+        const wantBt = btRef.current && !!(await btMicDevice());
+        if ((now === speakerMode && wantBt === usingBt) || session.stopped) return;
         switching = true;
         await stop();
         const p = params.current;
-        await startRef.current?.(engine, p.semitones, p.indexRate, p.profile, p.tone, btMic, p.ambientGate);
-      });
+        await startRef.current?.(engine, p.semitones, p.indexRate, p.profile, p.tone, btRef.current, p.ambientGate);
+      };
+      // 이어폰을 끼거나 빼면, 또는 도중에 블루투스 마이크 옵션을 바꾸면 맞는 마이크·방식으로 바로 다시 이어서 변환
+      refs.current.route = AM.addSystemEventListener('routeChange', restart);
+      refs.current.restart = restart;
     } catch { /* 못 들으면 처음 방식 그대로 */ }
   }, [stop]);
   startRef.current = start;
 
-  return { status, error, lagMs, playing, start, stop, setParams };
+  /** 블루투스 마이크 옵션은 변환 중에도 바꿀 수 있음: 실제로 쓰는 마이크가 달라질 때만 잠깐 다시 시작 */
+  const setBtMic = useCallback((on: boolean) => { btRef.current = on; void refs.current.restart?.(); }, []);
+  return { status, error, lagMs, playing, mic, start, stop, setParams, setBtMic };
 }

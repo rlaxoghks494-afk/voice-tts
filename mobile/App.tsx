@@ -394,9 +394,10 @@ export default function App() {
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
             : <Button title="실시간 변환 시작" disabled={callWatch || registering || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, tone, btMic, ambientGate)} />}
-          <Toggle label="블루투스 이어폰 마이크 쓰기" sub={btMic ? undefined : '폰 마이크'} value={btMic}
-            disabled={realtime.status === 'live' || realtime.status === 'starting'}
-            onChange={setBtMic} />
+          {/* 언제든 켜고 끌 수 있음. 켜도 블루투스 이어폰이 연결돼 있을 때만 그 마이크를 씀 (12-30 하린님) */}
+          <Toggle label="블루투스 이어폰 마이크 쓰기"
+            sub={realtime.mic ? `지금: ${realtime.mic === 'earphone' ? '이어폰 마이크' : '폰 마이크'}` : undefined} value={btMic}
+            onChange={(on) => { setBtMic(on); realtime.setBtMic(on); }} />
         </Card>
       </ScrollView>
     </SafeAreaView>
