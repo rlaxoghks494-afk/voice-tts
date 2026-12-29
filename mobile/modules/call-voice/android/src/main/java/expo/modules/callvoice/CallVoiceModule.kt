@@ -6,6 +6,9 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.functions.Queues
 
 class CallVoiceModule : Module() {
+  private var photoPromise: expo.modules.kotlin.Promise? = null
+  private val PHOTO_REQ = 7311
+
   private val ctx get() = checkNotNull(appContext.reactContext).applicationContext
   private val emit: (String,Map<String,Any>) -> Unit = { event,data -> sendEvent(event,data) }
 
@@ -47,6 +50,34 @@ class CallVoiceModule : Module() {
       )
     }
     // TTS 결과를 폰의 Download 폴더에 저장 (권한 필요 없음, 안드로이드 10 이상). 같은 이름이 있으면 안드로이드가 번호를 붙임
+    // 프로필 사진: 폰의 앨범(사진 고르기 화면)을 열어 고른 사진을 캐시에 복사해 file:// 경로로 돌려줌 (권한 필요 없음, 12-30 하린님)
+    AsyncFunction("pickPhoto") { promise: expo.modules.kotlin.Promise ->
+      val activity = appContext.currentActivity ?: throw IllegalStateException("앱 화면을 찾지 못했어요.")
+      photoPromise?.resolve(null)
+      photoPromise = promise
+      val intent = if (android.os.Build.VERSION.SDK_INT >= 33 || android.provider.MediaStore.getPickImagesMaxLimit() > 0)
+        Intent(android.provider.MediaStore.ACTION_PICK_IMAGES)
+      else Intent(Intent.ACTION_PICK, android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI).setType("image/*")
+      runCatching { activity.startActivityForResult(intent, PHOTO_REQ) }.onFailure {
+        // 앨범 화면이 없는 폰: 일반 사진 고르기
+        runCatching { activity.startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), PHOTO_REQ) }
+          .onFailure { e -> photoPromise = null; promise.reject("ERR_PHOTO", e.message ?: "사진 고르기를 열지 못했어요.", e) }
+      }
+    }
+
+    OnActivityResult { activity, payload ->
+      if (payload.requestCode != PHOTO_REQ) return@OnActivityResult
+      val p = photoPromise ?: return@OnActivityResult
+      photoPromise = null
+      val uri = payload.data?.data
+      if (payload.resultCode != android.app.Activity.RESULT_OK || uri == null) { p.resolve(null); return@OnActivityResult }
+      runCatching {
+        val out = java.io.File(activity.cacheDir, "photo-${System.currentTimeMillis()}.jpg")
+        activity.contentResolver.openInputStream(uri)!!.use { i -> out.outputStream().use { i.copyTo(it) } }
+        "file://" + out.absolutePath
+      }.onSuccess { p.resolve(it) }.onFailure { e -> p.reject("ERR_PHOTO", e.message ?: "사진을 읽지 못했어요.", e) }
+    }
+
     AsyncFunction("saveToDownloads") { src: String, name: String ->
       val input = java.io.File(android.net.Uri.parse(src).path ?: src)
       if (android.os.Build.VERSION.SDK_INT < 29) throw IllegalStateException("이 폰에서는 Download 폴더에 바로 저장할 수 없어요.")

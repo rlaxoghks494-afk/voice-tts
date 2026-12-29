@@ -66,11 +66,21 @@ export default function App() {
     setIndexRate(m.indexRate ?? DEFAULT_INDEX_RATE);
     setTone({ ...DEFAULT_TONE, ...((m.tone as Partial<Tone>) ?? {}), steady: true });
   };
-  /** 모델 프로필 사진 고르기 (폰의 사진 고르는 화면, 권한 필요 없음). 앱 폴더에 복사해 둠 */
+  /** 모델 프로필 사진 고르기 (폰의 앨범, 권한 필요 없음). 앱 폴더에 복사해 둠 */
   const pickModelPhoto = async (id: string) => {
-    const res = await DocumentPicker.getDocumentAsync({ type: 'image/*', copyToCacheDirectory: true });
-    if (res.canceled || !res.assets[0]) return;
-    try { setModelPhoto(id, res.assets[0].uri); refreshModels(); }
+    // 길게 누르면 폰의 앨범이 열림 (12-30 하린님). 앨범을 못 열면 예전처럼 파일 고르기
+    let uri: string | null = null;
+    try {
+      const api = requireOptionalNativeModule<{ pickPhoto(): Promise<string | null> }>('CallVoice');
+      if (!api) throw new Error('no native');
+      uri = await api.pickPhoto();
+      if (!uri) return; // 취소
+    } catch {
+      const res = await DocumentPicker.getDocumentAsync({ type: 'image/*', copyToCacheDirectory: true });
+      if (res.canceled || !res.assets[0]) return;
+      uri = res.assets[0].uri;
+    }
+    try { setModelPhoto(id, uri); refreshModels(); }
     catch (e: any) { Alert.alert('사진을 넣지 못했어요', e?.message ?? String(e)); }
   };
   const [modelState, setModelState] = useState<'none' | 'loaded-not-open' | 'loading' | 'ready' | 'error'>(hasModel() ? 'loaded-not-open' : 'none');
