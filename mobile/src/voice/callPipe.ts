@@ -1,4 +1,4 @@
-import { callLog } from './callLog';
+import { appState, callLog } from './callLog';
 import { fromByteArray, toByteArray } from 'base64-js';
 import { concat, InputLevel, resample, NoiseGate } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
@@ -163,7 +163,10 @@ export class CallPipe {
         this.convert ??= converter(settings.engine, settings.profile, this.chunk);
         const t0 = Date.now();
         const result = await this.convert(pcm, settings, seq, rate);
-        callLog(`${phone ? 'P' : 'A'} #${seq} wait=${this.waiting} ms=${Date.now() - t0}${quiet(pcm) ? ' q' : ''}`);
+        const tm = (settings.engine as { lastTiming?: VoiceEngine['lastTiming'] }).lastTiming ?? { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
+        // 단계별 시간(말 분석/인덱스/내 조각/음높이/목소리)과 앱이 앞에 있는지(active)·뒤에 있는지(background)
+        callLog(`${phone ? 'P' : 'A'} #${seq} wait=${this.waiting} ms=${Date.now() - t0}${quiet(pcm) ? ' q' : ''} | vec=${tm.vec} idx=${tm.index} mine=${tm.mine} f0=${tm.pitch} voice=${tm.voice} app=${appState()}`);
+        if ('lastTiming' in settings.engine) settings.engine.lastTiming = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
         if (key === this.key) this.deliver(key, seq, result);
       } catch (e) {
         callLog(`${phone ? 'P' : 'A'} #${seq} error ${(e as Error)?.message ?? e}`);

@@ -3,9 +3,9 @@ import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File, Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Platform, Pressable, SafeAreaView, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { Alert, AppState, Platform, Pressable, SafeAreaView, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import { File as LogFile, Paths as LogPaths } from 'expo-file-system';
-import { callLogText, loadCallLog, setCallLogSaver } from './src/voice/callLog';
+import { callLogText, loadCallLog, setAppStateGetter, setCallLogSaver } from './src/voice/callLog';
 
 import { CallCard } from './src/CallCard';
 import { checkLastExit, loadPrefs, recordJsErrors, savePrefs } from './src/prefs';
@@ -46,6 +46,7 @@ async function readRegistrationAudio(uri: string) {
 // 통화 기록을 앱 폴더에 보관 (앱을 다시 켜도 마지막 통화 기록을 보낼 수 있게)
 const callLogFile = () => new LogFile(LogPaths.document, 'call-log.txt');
 try { const f = callLogFile(); if (f.exists) loadCallLog(f.textSync()); } catch { /* 없으면 새로 */ }
+setAppStateGetter(() => String(AppState.currentState));
 setCallLogSaver((text) => { const f = callLogFile(); f.create({ overwrite: true }); f.write(text); });
 
 export default function App() {

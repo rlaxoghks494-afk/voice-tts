@@ -5,6 +5,11 @@ const lines: string[] = [];
 let saveHook: ((text: string) => void) | null = null;
 let dirty = 0;
 
+let stateHook: () => string = () => '?';
+/** 앱이 앞(active)에 있는지 뒤(background)에 있는지 (App에서 연결) */
+export function setAppStateGetter(fn: () => string) { stateHook = fn; }
+export function appState() { try { return stateHook(); } catch { return '?'; } }
+
 export function setCallLogSaver(fn: (text: string) => void) { saveHook = fn; }
 
 export function callLog(line: string) {

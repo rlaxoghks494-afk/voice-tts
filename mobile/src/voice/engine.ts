@@ -263,10 +263,17 @@ export class VoiceEngine extends PitchReader {
   }
 
     /** 16kHz 모노 → 내 목소리 (this.sr). tailFrames를 주면 뒤쪽 그만큼만 돌려줍니다. */
+  /** 마지막 변환의 단계별 시간(ms): 말 분석, 닮은 정도(인덱스), 내 녹음 조각, 음높이, 목소리 만들기. 통화 기록용 */
+  lastTiming = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
+
   async convert(wav16k: Float32Array, opts: ConvertOptions = {}): Promise<Float32Array> {
     const T = this.Tensor;
     if (wav16k.length < FRAME_HOP * 4) return new Float32Array(0);
+    const tm = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
+    this.lastTiming = tm;
+    let t0 = Date.now();
     const vecOut = (await this.vec.run({ audio: new T('float32', wav16k, [1, wav16k.length]) })).feats;
+    tm.vec = Date.now() - t0;
     const [, t50, c] = vecOut.dims;
     let feats50 = vecOut.data as Float32Array;
     const orig50 = feats50;
@@ -278,15 +285,19 @@ export class VoiceEngine extends PitchReader {
       // 앞쪽 문맥까지 섞으면 폰이 0.5초 안에 못 끝내 끊겼습니다.
       const tail50 = opts.tailFrames ? Math.min(t50, Math.ceil(opts.tailFrames / 2) + 3) : t50;
       const from = t50 - tail50;
+      t0 = Date.now();
       const mixed = await this.index.run({
         feats: new T('float32', feats50.slice(from * c), [1, tail50, c]),
         rate: new T('float32', new Float32Array([indexRate]), [1]),
       });
+      tm.index = Date.now() - t0;
       const out = from ? Float32Array.from(feats50) : new Float32Array(t50 * c);
       out.set(mixed.mixed.data as Float32Array, from * c);
       // 등록한 내 녹음의 말소리 조각도 반반 섞기: 모델이 찾은 조각(idx)과 내 녹음에서 찾은 조각(mine)을 같은 비율로
       if (this.mine && this.mine.c === c && !this.mine.same) {
+        t0 = Date.now();
         const mine = retrieve(orig50, from, t50, this.mine);
+        tm.mine = Date.now() - t0;
         for (let i = 0; i < mine.length; i++) {
           const o = from * c + i;
           const idx = (out[o] - (1 - indexRate) * orig50[o]) / indexRate;
@@ -298,14 +309,18 @@ export class VoiceEngine extends PitchReader {
       // 모델에 index.onnx가 없으면 내 녹음 조각만 섞기
       const tail50 = opts.tailFrames ? Math.min(t50, Math.ceil(opts.tailFrames / 2) + 3) : t50;
       const from = t50 - tail50;
+      t0 = Date.now();
       const mine = retrieve(orig50, from, t50, this.mine);
+      tm.mine = Date.now() - t0;
       const out = Float32Array.from(feats50);
       for (let i = 0; i < mine.length; i++) out[from * c + i] = (1 - indexRate) * orig50[from * c + i] + indexRate * mine[i];
       feats50 = out;
     }
     const feats = repeatFrames(feats50, t50, c);
     const t = t50 * 2;
+    t0 = Date.now();
     const f0 = opts.reading ? new Float32Array(t) : await this.pitch(wav16k, t, 0);
+    tm.pitch = Date.now() - t0;
     if (opts.reading) {
       const { pitch, start } = opts.reading;
       f0.set(pitch.subarray(start, start + t));
@@ -331,6 +346,7 @@ export class VoiceEngine extends PitchReader {
     }
     // voice.onnx는 뒤쪽 rate 비율만 만듭니다: head = floor(t * (1 - rate))
     const rate = Math.min(1, (tail + 0.5) / t);
+    t0 = Date.now();
     const out = await this.voice.run({
       phone: new T('float32', feats, [1, t, c]),
       phone_lengths: new T('int64', BigInt64Array.from([BigInt(t)]), [1]),
@@ -339,6 +355,7 @@ export class VoiceEngine extends PitchReader {
       pitch: new T('int64', f0ToCoarse(f0), [1, t]),
       nsff0: new T('float32', f0, [1, t]),
     });
+    tm.voice = Date.now() - t0;
     const audio = out.audio.data as Float32Array;
     const want = tail * this.outHop;
     return audio.length > want ? audio.slice(audio.length - want) : Float32Array.from(audio);
