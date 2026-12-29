@@ -15,6 +15,16 @@ function aecAvailable(): boolean {
 }
 import { StreamProcessor } from './stream';
 
+/** 이어폰(유선·블루투스·USB)이 연결돼 있는지. 없으면 폰 스피커로 나감 */
+const EARPHONES = ['Wired Headset', 'Wired Headphones', 'Bluetooth A2DP', 'Bluetooth SCO', 'Bluetooth LE Headset', 'USB Headset'];
+async function earphonesConnected(): Promise<boolean> {
+  try {
+    const { AudioManager } = require('react-native-audio-api') as typeof import('react-native-audio-api');
+    const info = await AudioManager.getDevicesInfo();
+    return info.availableOutputs.some((d) => EARPHONES.includes(d.category));
+  } catch { return true; } // 모르면 소리를 안 건드리는 이어폰 방식
+}
+
 export type RealtimeStatus = 'idle' | 'starting' | 'live' | 'error';
 
 /** 실시간 블록 길이 (10ms 단위) */
@@ -25,12 +35,14 @@ export function useRealtime() {
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [lagMs, setLagMs] = useState<number | null>(null);
-  const refs = useRef<{ recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean; playback: SpeakerPlayback }; comm?: boolean }>({});
+  const refs = useRef<{ recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean; playback: SpeakerPlayback }; comm?: boolean; route?: { remove(): void } }>({});
 
+  const startRef = useRef<((engine: VoiceEngine, semitones: number, indexRate?: number, profile?: VoiceProfile | null, tone?: Tone, btMic?: boolean) => Promise<void>) | null>(null);
   const stop = useCallback(async () => {
     const r = refs.current;
     if (r.session) { r.session.stopped = true; r.session.playback.stop(); }
     refs.current = {};
+    try { r.route?.remove(); } catch {}
     try { r.recorder?.clearOnAudioReady(); await r.recorder?.stop(); } catch {}
     setPlaying(false);
     try { if (r.queue) r.queue.onbufferended = null; } catch {}
@@ -44,14 +56,15 @@ export function useRealtime() {
     setStatus((s) => (s === 'error' ? s : 'idle'));
   }, []);
 
-  const params = useRef({ semitones: 0, indexRate: undefined as number | undefined, profile: null as VoiceProfile | null, speakerMode: false, tone: DEFAULT_TONE as Tone });
+  const params = useRef({ semitones: 0, indexRate: undefined as number | undefined, profile: null as VoiceProfile | null, tone: DEFAULT_TONE as Tone });
   /** 실시간 도중에 음높이·닮은 정도를 바꾸면 다음 조각부터 바로 반영됩니다 */
-  // 스피커 모드도 이어폰처럼 계속 변환합니다 (누르고 말하기는 뺐어요, 12-28 사용자 요청).
-  // 대신 스피커 모드에서는 폰의 메아리 제거가 붙은 마이크로 받아서, 스피커로 나온 변환 목소리가 다시 들어가지 않게 해요.
-  const setParams = useCallback((semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false, tone: Tone = DEFAULT_TONE) => { params.current = { semitones, indexRate, profile, speakerMode, tone }; }, []);
+  // 이어폰·스피커 모드는 하나로 합쳤어요 (12-29 하린님). 이어폰이 없으면 스피커로 나가니까 메아리 제거를 켜고,
+  // 이어폰이 있으면 소리를 그대로 둡니다. 도중에 이어폰을 끼거나 빼면 맞는 방식으로 다시 시작해요.
+  const setParams = useCallback((semitones: number, indexRate?: number, profile: VoiceProfile | null = null, tone: Tone = DEFAULT_TONE) => { params.current = { semitones, indexRate, profile, tone }; }, []);
 
-  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, speakerMode = false, tone: Tone = DEFAULT_TONE, btMic = false) => {
-    params.current = { semitones, indexRate, profile, speakerMode, tone };
+  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, tone: Tone = DEFAULT_TONE, btMic = false): Promise<void> => {
+    params.current = { semitones, indexRate, profile, tone };
+    const speakerMode = !(await earphonesConnected());
     const bright = new Brightness(engine.sr);
     const deEss = new DeEsser(engine.sr);
     const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
@@ -167,7 +180,22 @@ export function useRealtime() {
       return;
     }
     setStatus('live');
+    // 이어폰을 끼거나 빼면: 맞는 방식(스피커=메아리 제거, 이어폰=그대로)으로 다시 시작
+    try {
+      const { AudioManager: AM } = require('react-native-audio-api') as typeof import('react-native-audio-api');
+      let switching = false;
+      refs.current.route = AM.addSystemEventListener('routeChange', async () => {
+        if (switching || session.stopped) return;
+        const now = !(await earphonesConnected());
+        if (now === speakerMode || session.stopped) return;
+        switching = true;
+        await stop();
+        const p = params.current;
+        await startRef.current?.(engine, p.semitones, p.indexRate, p.profile, p.tone, btMic);
+      });
+    } catch { /* 못 들으면 처음 방식 그대로 */ }
   }, [stop]);
+  startRef.current = start;
 
   return { status, error, lagMs, playing, start, stop, setParams };
 }

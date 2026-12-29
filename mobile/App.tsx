@@ -12,14 +12,14 @@ import { CallCard } from './src/CallCard';
 import { checkLastExit, loadPrefs, recordJsErrors, savePrefs } from './src/prefs';
 
 recordJsErrors();
-import { AudioFile, RecordButton } from './src/Recorder';
+import { AudioFile } from './src/Recorder';
 import { installSelftestModels, runSelftest, SELFTEST } from './src/selftest';
 import { Button, Card, colors, styles } from './src/ui';
 import { SR_16K } from './src/voice/dsp';
 import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
 import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, saveRegistration, registrationUri, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel } from './src/voice/model';
-import { convertToFile, measureProfile } from './src/voice/pipeline';
+import { convertToFile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
 import { useRealtime } from './src/voice/useRealtime';
 import { renderReading, type Ending } from './src/voice/reading';
@@ -62,8 +62,8 @@ export default function App() {
   const [prefs] = useState(loadPrefs);
   const [semitones, setSemitones] = useState(prefs.semitones ?? 0);
   const [indexRate, setIndexRate] = useState(prefs.indexRate ?? DEFAULT_INDEX_RATE);
-  const [speakerMode, setSpeakerMode] = useState(prefs.speakerMode ?? false);
-  const [tone, setTone] = useState<Tone>(() => ({ ...DEFAULT_TONE, ...((prefs.tone as Partial<Tone>) ?? {}) }));
+  // 떨림 줄이기는 켜짐 고정 (메뉴 삭제, 12-29 하린님). 저장된 값이 꺼짐이어도 켬
+  const [tone, setTone] = useState<Tone>(() => ({ ...DEFAULT_TONE, ...((prefs.tone as Partial<Tone>) ?? {}), steady: true }));
   const [ttsRate, setTtsRate] = useState(prefs.ttsRate ?? 1);
   const [btMic, setBtMic] = useState(prefs.btMic ?? false);
   const [monitor, setMonitor] = useState(prefs.monitor ?? false);
@@ -74,10 +74,8 @@ export default function App() {
   // 통화가 시작되면 앱의 실시간 변환은 멈춥니다 (마이크와 변환 엔진을 통화에 넘김)
   useEffect(() => { if (callWatch) void realtimeStopRef.current?.(); }, [callWatch]);
   const realtimeStopRef = useRef<(() => Promise<void>) | null>(null);
-  const [recording, setRecording] = useState(false);
-  const [source, setSource] = useState<AudioFile | null>(null);
   const [text, setText] = useState(prefs.text ?? '안녕하세요, 제 목소리로 읽어 주는 TTS입니다.');
-  useEffect(() => { savePrefs({ semitones, indexRate, speakerMode, tone, ttsRate, text, btMic, monitor }); }, [semitones, indexRate, speakerMode, tone, ttsRate, text, btMic, monitor]);
+  useEffect(() => { savePrefs({ semitones, indexRate, tone, ttsRate, text, btMic, monitor }); }, [semitones, indexRate, tone, ttsRate, text, btMic, monitor]);
   const [resultUri, setResultUri] = useState<string | null>(null);
   const player = useAudioPlayer(resultUri ? { uri: resultUri } : null);
   const realtime = useRealtime();
@@ -177,7 +175,7 @@ export default function App() {
     Alert.alert('내 목소리 등록 완료', `${file.name}의 음높이(${next.pitchHz}Hz), 억양 폭, 음색${speech ? ', 말소리 조각' : ''}을 저장했어요.${!speech && !ready ? ' 모델을 연 뒤 다시 등록하면 말소리 조각도 같이 써서 더 닮아져요.' : ''}`);
   });
   // 실시간 도중에 조절해도 바로 반영
-  useEffect(() => { setParams(semitones, indexRate, profile, speakerMode, tone); }, [setParams, semitones, indexRate, profile, speakerMode, tone]);
+  useEffect(() => { setParams(semitones, indexRate, profile, tone); }, [setParams, semitones, indexRate, profile, tone]);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -237,7 +235,7 @@ export default function App() {
           )}
           <Text style={styles.small}>{engine ? `지금 쓰는 방식: 기본 계산 · ${engine.f0Hop === 160 ? 'FCPE' : 'SWIFT'}` : ''}</Text>
           <Button title="녹음 파일로 내 목소리 등록" kind="secondary" busy={registering}
-            disabled={callWatch || recording || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
+            disabled={callWatch || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
             onPress={registerFile} />
           <Text style={styles.small}>{registering ? '파일을 선택하면 목소리를 분석합니다.' :
             profile ? `등록됨 · 음높이 ${profile.pitchHz}Hz · 억양 폭과 음색 반영` : '혼자 말한 녹음 파일을 고르면 내 목소리 높이와 음색을 재서 저장해요. 아래 2번에서 직접 녹음해도 돼요.'}</Text>
@@ -251,9 +249,6 @@ export default function App() {
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setTone((t) => ({ ...t, expression: Math.max(0.5, Math.round((t.expression - 0.1) * 10) / 10) }))} /></View>
             <View style={{ width: 56 }}><Button title="+" kind="secondary" onPress={() => setTone((t) => ({ ...t, expression: Math.min(1.5, Math.round((t.expression + 0.1) * 10) / 10) }))} /></View>
           </View>
-          <Button title={tone.steady ? '떨림 줄이기: 켜짐' : '떨림 줄이기: 꺼짐'} kind={tone.steady ? undefined : 'secondary'}
-            onPress={() => setTone((t) => ({ ...t, steady: !t.steady }))} />
-          <Text style={styles.small}>목소리가 염소처럼 빠르게 떨리면 켜 보세요. 억양은 남기고 떨림만 고르게 해요. 억양 크기를 100%로 낮추는 것도 도움이 돼요.</Text>
           <View style={[styles.row, { alignItems: 'center' }]}>
             <Text style={[styles.small, { flex: 1 }]}>목소리 밝기: {tone.brightness > 0 ? `+${tone.brightness}` : tone.brightness}{'\n'}(낮추면 굵고 따뜻하게, 높이면 맑고 또렷하게)</Text>
             <View style={{ width: 56 }}><Button title="−" kind="secondary" onPress={() => setTone((t) => ({ ...t, brightness: Math.max(-6, t.brightness - 1) }))} /></View>
@@ -272,7 +267,7 @@ export default function App() {
 
         <CallCard btMic={btMic} monitor={monitor} setMonitor={setMonitor} settings={{ engine: ready ? engine : null, profile, tone, indexRate, semitones, ambientGate, chunk: 75 }}
           ambientGate={ambientGate} setAmbientGate={(on) => { setAmbientGate(on); savePrefs({ ambientGate: on }); }}
-          blocked={recording || !!busy || realtime.status === 'live' || realtime.status === 'starting'}
+          blocked={!!busy || realtime.status === 'live' || realtime.status === 'starting'}
           onActive={setCallWatch} />
 
         <Card title="1. 글자를 내 목소리로 (TTS)" hint="폰에 들어 있는 한국어 TTS로 먼저 읽은 뒤, 그 소리를 내 목소리로 바꿉니다.">
@@ -297,29 +292,6 @@ export default function App() {
           <Text style={styles.small}>{profile ? `내 목소리(높이 ${profile.pitchHz}Hz, 억양 폭, 음색)에 맞춰 읽어요.` : '위에서 녹음 파일로 등록하면 내 목소리에 맞춰 읽어요.'}</Text>
         </Card>
 
-        <Card title="2. 녹음·음성 파일을 내 목소리로" hint="원래 말투와 억양은 그대로 두고 목소리만 바꿉니다.">
-          <View style={styles.row}>
-            <View style={{ flex: 1 }}><RecordButton onActiveChange={setRecording} disabled={callWatch || registering} label="녹음하기" onRecorded={async (f) => {
-              setSource(f);
-              // 내가 직접 녹음한 목소리라서, 평소 목소리 높이를 재 둡니다 (TTS 높이 맞추기용)
-              // 녹음 파일로 등록해 둔 게 있으면 그 등록을 바꾸지 않습니다 (녹음할 때마다 등록값이 조금씩 바뀌었음)
-              if (engine && !registrationUri()) {
-                try {
-                  const p = await measureProfile(engine, await load16k(f.uri), profile);
-                  if (p) { saveProfile(p); setProfile(p); }
-                } catch { /* 못 재도 변환에는 문제없음 */ }
-              }
-            }} /></View>
-            <View style={{ flex: 1 }}><Button title="파일 선택" disabled={registering} kind="secondary" onPress={async () => { const f = await pickAudio(); if (f) setSource(f); }} /></View>
-          </View>
-          {source ? <Text style={styles.small}>🎧 {source.name}</Text> : null}
-          <Button title={busy === 'convert' && progress !== null ? `변환 중… ${Math.round(progress * 100)}%` : '내 목소리로 변환'}
-            disabled={callWatch || registering || !ready || !source} busy={busy === 'convert' && progress === null}
-            onPress={() => run('convert', async () => {
-              await convertAndSave(await load16k(source!.uri), 'converted');
-            })} />
-        </Card>
-
         {resultUri ? (
           <Card title="결과">
             <View style={styles.row}>
@@ -330,9 +302,7 @@ export default function App() {
           </Card>
         ) : null}
 
-        <Card title="3. 실시간 변환" hint={speakerMode
-          ? '스피커로 0.5~1초 뒤 변환된 목소리가 나옵니다. 폰의 메아리 제거로 스피커 소리가 다시 들어가지 않게 해요.'
-          : '이어폰으로 0.5~1초 뒤 변환된 목소리를 듣습니다. 이어폰이 없으면 스피커 모드를 켜세요.'}>
+        <Card title="2. 실시간 변환" hint="0.5~1초 뒤 변환된 목소리가 나옵니다. 이어폰이 없으면 스피커로 나오고, 폰의 메아리 제거로 스피커 소리가 다시 들어가지 않게 해요.">
           <Text style={styles.small}>
             {realtime.status === 'live'
               ? `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (700ms보다 작아야 끊기지 않음)` : ''}`
@@ -340,13 +310,7 @@ export default function App() {
           </Text>
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
-            : <Button title="실시간 변환 시작" disabled={callWatch || registering || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, speakerMode, tone, btMic)} />}
-          <Button
-            title={speakerMode ? '스피커 모드 켜짐' : '스피커 모드 꺼짐 (이어폰용)'}
-            kind={speakerMode ? undefined : 'secondary'}
-            disabled={realtime.status === 'live' || realtime.status === 'starting'}
-            onPress={() => setSpeakerMode((v) => !v)}
-          />
+            : <Button title="실시간 변환 시작" disabled={callWatch || registering || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, tone, btMic)} />}
           <Button
             title={btMic ? '블루투스 이어폰 마이크 쓰기: 켜짐' : '블루투스 이어폰 마이크 쓰기: 꺼짐 (폰 마이크)'}
             kind={btMic ? undefined : 'secondary'}

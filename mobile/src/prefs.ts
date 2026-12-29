@@ -4,7 +4,6 @@ import { Directory, File, Paths } from 'expo-file-system';
 export type Prefs = {
   semitones?: number;
   indexRate?: number;
-  speakerMode?: boolean;
   tone?: unknown;
   ttsRate?: number;
   text?: string;
