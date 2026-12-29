@@ -3,7 +3,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 
 import { normalize } from './dsp';
 import { stylePitch, type VoiceEngine } from './engine';
-import { readingPitch, shapeEndings, type Ending } from './reading';
+import { readingPitch, shapeEndings, applyAccents, type Accent, type Ending } from './reading';
 import { convertLong } from './stream';
 import { normalizeInput } from './profile';
 import { Brightness, DEFAULT_TONE, EqMatcher, pitchStats, type Tone, type VoiceProfile } from './timbre';
@@ -38,10 +38,11 @@ export async function convertToFile(
     if (st.n >= 20) source = st;
   }
   const target = profile && source ? profile : undefined;
-  const options = { semitones, indexRate, source, target, expression: tone.expression, steady: tone.steady };
+  const options = { semitones, indexRate, source, target, expression: tone.expression, steady: false }; // TTS에선 떨림 줄이기 안 씀: 폰 TTS 목소리는 원래 안 떨리고 억양만 밋밋해짐 (12-30 하린님)
+  let accents: Accent[] = [];
   if (pitch) {
     stylePitch(pitch, options);
-    shapeEndings(pitch, endings, tone.expression);
+    accents = shapeEndings(pitch, endings, tone.expression);
   }
   let y = sanitize(await convertLong((w, t, start) => engine.convert(w, {
     ...options, tailFrames: t, reading: pitch ? { pitch, start } : undefined,
@@ -52,6 +53,7 @@ export async function convertToFile(
     y = sanitize(eq.process(y));
   }
   if (tone.brightness) y = sanitize(new Brightness(engine.sr).process(y, tone.brightness));
+  if (accents.length) applyAccents(y, accents, engine.sr);
   const level = rms(y);
   if (level < 1e-4) throw new Error('변환 결과가 무음으로 나왔어요. 모델 파일을 다시 확인해 주세요.');
   const file = new File(Paths.document, `${prefix}-${Date.now()}.wav`);

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Platform, Pressable, ToastAndroid, SafeAreaView, ScrollView, Share, StatusBar as RNStatusBar, Text, TextInput, View } from 'react-native';
 import { File as LogFile, Paths as LogPaths } from 'expo-file-system';
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import { callLogText, loadCallLog, setAppStateGetter, setCallLogSaver, setPerfGetter } from './src/voice/callLog';
+import { callLog, callLogText, loadCallLog, setAppStateGetter, setCallLogSaver, setPerfGetter } from './src/voice/callLog';
 
 import { CallCard } from './src/CallCard';
 import { checkLastExit, loadPrefs, recordJsErrors, savePrefs } from './src/prefs';
@@ -371,6 +371,7 @@ export default function App() {
                   try { new File(uri).delete(); } catch { /* 합성이 완료된 임시 파일만 정리 */ }
                 }
               });
+              callLog(`TTS voice=${(require('./modules/phone-tts') as typeof import('./modules/phone-tts')).voiceName()}`);
               await convertAndSave(wav, 'tts', endings);
             })} />
           {/* 결과 창을 없애고 다시 듣기·멈추기를 읽기 버튼 바로 밑으로 (12-30 하린님). 들을 게 없으면 흐리게 */}

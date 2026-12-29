@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { phrases, readingPitch, renderReading, shapeEndings } from '../src/voice/reading';
+import { applyAccents, phrases, readingPitch, renderReading, shapeEndings } from '../src/voice/reading';
 import { convertLong } from '../src/voice/stream';
 
 test('물음표와 따옴표, 연속 부호, 쉼표, 말줄임표를 원문 그대로 나눈다', () => {
@@ -51,13 +51,33 @@ test('이미 높은 의문문은 유지하고 강하게 내려가는 발음도 �
   shapeEndings(rising, question);
   shapeEndings(falling, question);
   assert.deepEqual(rising, old);
-  assert.ok(falling[27] > 100 && falling[27] <= 100 * 2 ** (5 / 12) + 0.001);
+  assert.ok(falling[27] > 100 && falling[27] <= 100 * 2 ** (7 / 12) + 0.001);
 });
 
 test('느낌표는 중간을 강조하고 말줄임표는 부드럽게 낮춘다', () => {
   const f = new Float32Array(56).fill(180);
-  shapeEndings(f, [{ start: 0, end: 28, mark: '!' }, { start: 28, end: 56, mark: '…' }]);
-  assert.ok(f[14] > 200 && f[27] === 180 && f[55] < 180 && f[55] > 165);
+  const accents = shapeEndings(f, [{ start: 0, end: 28, mark: '!' }, { start: 28, end: 56, mark: '…' }]);
+  // 가운데는 약 4반음 위, 끝은 약 1반음 아래, 말줄임표는 그대로 부드럽게
+  assert.ok(f[14] > 180 * 2 ** (3 / 12) && f[14] < 180 * 2 ** (6 / 12));
+  assert.ok(Math.abs(12 * Math.log2(f[27] / 180) + 1) < 0.15);
+  assert.ok(f[55] < 180 && f[55] > 165);
+  assert.equal(accents.length, 1);
+  assert.ok(Math.abs(accents[0].db - 2.5) < 1e-6);
+});
+
+test('물음표는 평평한 끝을 약 5반음 올린다', () => {
+  const f = new Float32Array(28).fill(150);
+  shapeEndings(f, [{ start: 0, end: 28, mark: '?' }]);
+  const up = 12 * Math.log2(f[27] / 150);
+  assert.ok(up > 4.8 && up < 5.2, String(up));
+});
+
+test('느낌표 끝 글자만 최대 +2.5dB로 키우고 앞뒤는 그대로', () => {
+  const y = new Float32Array(4000).fill(0.1);
+  applyAccents(y, [{ from: 10, to: 20, db: 2.5 }], 16000);
+  assert.equal(y[1599], Math.fround(0.1)); assert.equal(y[3300], Math.fround(0.1));
+  const max = Math.max(...y);
+  assert.ok(Math.abs(20 * Math.log10(max / 0.1) - 2.5) < 0.05);
 });
 
 test('8초 경계 양쪽과 마지막 짧은 블록에서 보정 시점이 어긋나지 않는다', async () => {

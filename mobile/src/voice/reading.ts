@@ -98,8 +98,13 @@ function median(arr: number[]) {
   return arr.sort((a, b) => a - b)[arr.length >> 1];
 }
 
-/** 음색·억양 폭을 맞춘 뒤 부족한 변화만 더한다. 무성음과 쉼에는 음높이를 만들지 않는다. */
-export function shapeEndings(f0: Float32Array, endings: Ending[], expression = 1) {
+/** 느낌표 끝 글자를 키울 구간(10ms 프레임)과 세기(dB) */
+export type Accent = { from: number; to: number; db: number };
+
+/** 음색·억양 폭을 맞춘 뒤 부족한 변화만 더한다. 무성음과 쉼에는 음높이를 만들지 않는다.
+ *  물음표는 끝을 약 5반음까지(최대 7), 느낌표는 4반음 올렸다(최대 6) 끝을 1반음 낮추고 마지막 글자를 +2.5dB (12-30 하린님) */
+export function shapeEndings(f0: Float32Array, endings: Ending[], expression = 1): Accent[] {
+  const accents: Accent[] = [];
   for (const { start, end, mark } of endings) {
     if (!mark || mark === ',') continue;
     const voiced: number[] = [];
@@ -115,18 +120,37 @@ export function shapeEndings(f0: Float32Array, endings: Ending[], expression = 1
     const change = median(notes.slice(-n)) - first;
     const strength = Math.min(1, voiced.length / 12) * expression;
     let delta = 0;
-    if (mark === '?') delta = Math.max(0, Math.min(5, 3.2 * strength - change));
+    if (mark === '?') delta = Math.max(0, Math.min(7, 5 * strength - change));
     if (mark === '.' || mark === '…') {
       const fall = mark === '.' ? 1.6 : 0.8;
       delta = Math.min(0, Math.max(-2.5, -fall * strength - change));
     }
-    const emphasis = mark === '!' ? Math.max(0, 2.4 * strength - (Math.max(...notes) - first)) : 0;
+    const emphasis = mark === '!' ? Math.min(6, Math.max(0, 4 * strength - (Math.max(...notes) - first))) : 0;
+    if (mark === '!') {
+      delta = -1 * strength;
+      accents.push({ from: voiced[0], to: voiced[voiced.length - 1] + 1, db: 2.5 * Math.min(1, expression) });
+    }
     for (const [j, frame] of voiced.entries()) {
       const x = j / (voiced.length - 1);
       const shift = delta * x * x * (3 - 2 * x) + emphasis * Math.sin(Math.PI * x) ** 2;
       if (shift && f0[frame] >= F0_MIN && f0[frame] <= F0_MAX) {
         f0[frame] = Math.max(F0_MIN, Math.min(F0_MAX, f0[frame] * 2 ** (shift / 12)));
       }
+    }
+  }
+  return accents;
+}
+
+/** 느낌표 끝 글자 소리를 부드럽게 키운다 (가운데에서 가장 크게, 앞뒤는 서서히). 프레임 = 10ms */
+export function applyAccents(y: Float32Array, accents: Accent[], sr: number) {
+  const per = sr / 100;
+  for (const { from, to, db } of accents) {
+    const a = Math.floor(from * per), b = Math.min(y.length, Math.ceil(to * per));
+    if (b - a < 2) continue;
+    const peak = 10 ** (db / 20) - 1;
+    for (let i = a; i < b; i++) {
+      const x = (i - a) / (b - a - 1);
+      y[i] *= 1 + peak * Math.sin(Math.PI * x) ** 2;
     }
   }
 }

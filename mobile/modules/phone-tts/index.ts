@@ -5,6 +5,7 @@ type PhoneTtsNative = {
   /** wav 파일 경로(file://...)를 돌려줍니다. */
   synthesizeToFile(text: string, language: string, rate: number, pitch: number): Promise<string>;
   maxInputLength(): number;
+  voiceName(): string;
 };
 
 const native = requireNativeModule<PhoneTtsNative>('PhoneTts');
@@ -15,4 +16,9 @@ export function synthesizeToFile(text: string, opts: { language?: string; rate?:
 
 export function maxInputLength(): number {
   return native.maxInputLength();
+}
+
+/** 마지막으로 읽은 폰 TTS 목소리 (기록용) */
+export function voiceName(): string {
+  try { return native.voiceName(); } catch { return '?'; }
 }

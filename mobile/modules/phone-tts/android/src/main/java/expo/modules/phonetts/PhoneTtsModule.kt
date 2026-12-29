@@ -15,6 +15,35 @@ import java.util.concurrent.ConcurrentHashMap
 class PhoneTtsModule : Module() {
   private var tts: TextToSpeech? = null
   private var ready = false
+  /** 마지막으로 읽은 목소리 이름 (기록용) */
+  @Volatile private var lastVoice = ""
+  /** 한 번 고른 목소리는 계속 씀 */
+  private var chosen: android.speech.tts.Voice? = null
+  private var chosenFor = ""
+
+  /** 깔린 한국어 목소리 중 인터넷 없이 되는 것을 품질 점수로 골라, 지금 기본 목소리보다 점수가 높을 때만 바꿈 (12-30 하린님) */
+  private fun pickVoice(engine: TextToSpeech, locale: Locale) {
+    val key = locale.toLanguageTag()
+    val keep = chosen
+    if (chosenFor == key && keep != null) {
+      if (runCatching { engine.setVoice(keep) }.getOrNull() == TextToSpeech.SUCCESS) { lastVoice = keep.name; return }
+    }
+    val current = runCatching { engine.voice }.getOrNull()
+    val best = runCatching { engine.voices }.getOrNull().orEmpty()
+      .filter { it.locale.language == locale.language && !it.isNetworkConnectionRequired &&
+        !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
+      .sortedWith(compareByDescending<android.speech.tts.Voice> { it.quality }.thenBy { it.latency }.thenBy { it.name })
+      .firstOrNull()
+    chosenFor = key
+    if (best != null && current != null && best.quality > current.quality &&
+      runCatching { engine.setVoice(best) }.getOrNull() == TextToSpeech.SUCCESS) {
+      chosen = best
+      lastVoice = "${best.name} q${best.quality} (기본 ${current.name} q${current.quality})"
+    } else {
+      chosen = current
+      lastVoice = current?.let { "${it.name} q${it.quality} (기본 그대로${if (best != null) ", 후보 ${best.name} q${best.quality}" else ""})" } ?: "기본"
+    }
+  }
   private val waiting = mutableListOf<() -> Unit>()
   private val pending = ConcurrentHashMap<String, Pair<Promise, File>>()
 
@@ -58,6 +87,7 @@ class PhoneTtsModule : Module() {
     Name("PhoneTts")
 
     Function("maxInputLength") { TextToSpeech.getMaxSpeechInputLength() }
+    Function("voiceName") { lastVoice }
 
     AsyncFunction("synthesizeToFile") { text: String, language: String, rate: Double, pitch: Double, promise: Promise ->
       val fail = { msg: String -> promise.reject(CodedException("ERR_TTS", msg, null)) }
@@ -68,6 +98,7 @@ class PhoneTtsModule : Module() {
           fail("폰 TTS에 '$language' 음성이 없습니다. 설정에서 한국어 음성 데이터를 받아 주세요.")
           return@withTts
         }
+        runCatching { pickVoice(engine, locale) }.onFailure { lastVoice = "기본 (고르기 실패)" }
         engine.setSpeechRate(rate.toFloat())
         engine.setPitch(pitch.toFloat())
         val id = UUID.randomUUID().toString()
