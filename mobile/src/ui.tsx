@@ -19,7 +19,7 @@ export function Button({ title, sub, onPress, onLongPress, kind = 'primary', dis
   const bg = kind === 'primary' ? colors.primary : kind === 'danger' ? colors.danger : '#EEF0F6';
   const fg = kind === 'secondary' ? colors.text : '#FFFFFF';
   return (
-    <Pressable onPress={onPress} onLongPress={onLongPress} disabled={disabled || busy} style={({ pressed }) => [styles.button, { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.8 : 1 }]}>
+    <Pressable onPress={onPress} onLongPress={onLongPress} disabled={disabled || busy} style={({ pressed }) => [styles.button, sub !== undefined && { minHeight: 64, justifyContent: 'center' }, { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.8 : 1 }]}>
       {busy ? <ActivityIndicator color={fg} /> : <Text style={[styles.buttonText, { color: fg }]}>{title}</Text>}
       {sub && !busy ? <Text style={{ fontSize: 12, color: kind === 'secondary' ? colors.sub : '#FFFFFFCC', marginTop: 2 }}>{sub}</Text> : null}
     </Pressable>

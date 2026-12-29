@@ -286,7 +286,7 @@ export default function App() {
           {(modelState === 'loaded-not-open' || modelState === 'error') && hasModel() && (
             <Button title="모델 열기" disabled={registering} onPress={openModel} />
           )}
-          <Button title="녹음 파일로 내 목소리 등록" sub={profile ? '등록됨' : '등록 전'} kind="secondary" busy={registering}
+          <Button title="녹음 파일로 내 목소리 등록" sub={profile ? '등록됨' : ''} kind="secondary" busy={registering}
             disabled={callWatch || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
             onPress={registerFile}
             onLongPress={() => {
