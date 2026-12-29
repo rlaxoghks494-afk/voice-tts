@@ -116,7 +116,8 @@ export function deleteModel(id: string) {
 const voiceDir = () => slotDir(activeModelId());
 
 /** 녹음 파일로 한 내 목소리 등록(높이·억양 폭·음색, 말소리 조각, 보관한 녹음)은 모델마다 따로 (12-29 하린님).
- *  예전에는 모든 모델이 하나를 같이 썼어요: 업데이트 뒤 처음 한 번, 그 등록을 모든 모델에 복사해서 소리가 그대로이게 */
+ *  예전에는 하나를 같이 썼어요: 업데이트 뒤 처음 한 번, 그 등록은 그때 고른 모델에만 옮기고 다른 모델은 '등록 전'으로.
+ *  옮길 곳에 다 복사한 다음에만 원래 자리에서 지웁니다 */
 const REG_FILES = ['my_profile.json', 'my_reg.wav', 'my_feats.bin'];
 function regDir(): Directory {
   splitRegistration();
@@ -127,12 +128,16 @@ function splitRegistration() {
   const done = new File(root, 'reg_per_model.done');
   if (!root.exists || done.exists) return;
   try {
-    for (const m of listModels()) {
-      if (!m.id) continue; // 처음 넣은 모델은 원래 자리 그대로
-      const d = slotDir(m.id);
+    const id = activeModelId();
+    if (id) { // 처음 넣은 모델이면 원래 자리가 그 모델 자리라 그대로
+      const d = slotDir(id);
       for (const n of REG_FILES) {
         const from = new File(root, n), to = new File(d, n);
         if (from.exists && !to.exists) from.copySync(to);
+      }
+      for (const n of REG_FILES) {
+        const from = new File(root, n), to = new File(d, n);
+        if (from.exists && to.exists && to.size === from.size) from.delete();
       }
     }
     done.create({ overwrite: true });
