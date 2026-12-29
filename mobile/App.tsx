@@ -181,8 +181,8 @@ export default function App() {
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg, paddingTop: Platform.OS === 'android' ? RNStatusBar.currentHeight ?? 0 : 0 }}>
       {/* 화면 맨 위 상태 표시줄(시계) 높이만큼만 내림: 제목이 시계에 붙고, 내린 글이 시계 밑으로 들어가던 것 (12-29 하린님) */}
       <StatusBar style="dark" />
-      <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
-        <Text style={{ fontSize: 26, fontWeight: '800', color: colors.text, marginTop: 8 }}>내 목소리 TTS</Text>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 0, gap: 14, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
+        <Text style={{ fontSize: 26, fontWeight: '800', color: colors.text }}>음성 TTS</Text>
         {/* 버전 글씨를 길게 누르면 통화 기록(계산 시간·건너뛴 조각, 소리 없음)을 보낼 수 있어요 */}
         <Text style={styles.small} onLongPress={() => { void Share.share({ message: callLogText().split('\n').slice(-600).join('\n') || '통화 기록 없음' }); }}>버전 {process.env.EXPO_PUBLIC_BUILD ?? '개발용'}</Text>
 

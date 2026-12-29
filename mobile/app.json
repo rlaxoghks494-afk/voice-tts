@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "내 목소리 TTS",
+    "name": "음성 TTS",
     "slug": "voice-tts",
     "version": "1.0.0",
     "orientation": "portrait",
