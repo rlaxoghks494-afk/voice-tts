@@ -92,13 +92,12 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
     finally { setWaiting(false); }
   };
   return (
-    <Card title="통화 목소리" hint="기본 전화와, 통화 중 마이크를 쓰는 앱(카톡·디스코드·Session 등)을 자동으로 찾아요. 삼성 음성 녹음도 같이 변환돼요. 처음엔 내 목소리로 시작하고, 팝업에서 변환 목소리를 고르세요.">
-      <Text style={styles.hint}>무선 디버깅으로 시작한 Shizuku가 필요해요. 기본 전화는 수화기·블루투스 이어폰·스피커폰 모두 바뀌어요. 스피커폰은 상대 목소리가 메아리로 섞일 수 있어 소리를 조금 줄여 주세요. 통화 통역과 음소거는 꺼 주세요.</Text>
+    <Card title="통화 목소리">
       <Text style={[styles.hint, { color: colors.danger }]}>바꾸는 순간 잠깐 원음이 들리거나 끊길 수 있어요. 소리가 돌아오지 않으면 통화를 끝내고 폰을 다시 시작하세요.</Text>
       <Button title={monitor ? '이어폰으로 내 변환 목소리 듣기: 켜짐' : '이어폰으로 내 변환 목소리 듣기: 꺼짐'}
         kind={monitor ? undefined : 'secondary'}
         onPress={() => { const on = !monitor; setMonitor?.(on); try { api.setMonitor(on); } catch {} }} />
-      <Text style={styles.small}>이어폰(유선·블루투스)으로 통화할 때만 들려요. 스피커·수화기에선 메아리 때문에 틀지 않아요. 통화 중에도 바로 켜고 끌 수 있어요.</Text>
+      <Text style={styles.small}>이어폰(유선·블루투스)으로 통화할 때만 들려요.</Text>
       <Button title={ambientGate ? '주변 소리 막기: 켜짐' : '주변 소리 막기: 꺼짐'} kind={ambientGate ? undefined : 'secondary'}
         onPress={() => setAmbientGate?.(!ambientGate)} />
       <Text style={styles.small}>TV·바람 소리가 내 목소리로 바뀌어 나가면 켜세요. 내 말보다 작은 소리는 변환하지 않아요. 말 시작이 살짝 잘리면 꺼 주세요. 통화 중에도 바로 바뀌어요.</Text>

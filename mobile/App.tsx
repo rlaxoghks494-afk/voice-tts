@@ -182,7 +182,6 @@ export default function App() {
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
         <Text style={{ fontSize: 26, fontWeight: '800', color: colors.text, marginTop: 8 }}>내 목소리 TTS</Text>
-        <Text style={styles.small}>모든 변환은 인터넷 없이 이 폰 안에서 처리됩니다.</Text>
         {/* 버전 글씨를 길게 누르면 통화 기록(계산 시간·건너뛴 조각, 소리 없음)을 보낼 수 있어요 */}
         <Text style={styles.small} onLongPress={() => { void Share.share({ message: callLogText().split('\n').slice(-600).join('\n') || '통화 기록 없음' }); }}>버전 {process.env.EXPO_PUBLIC_BUILD ?? '개발용'}</Text>
 
@@ -204,7 +203,7 @@ export default function App() {
           ) : null}
           {/* 모델이 하나뿐이어도(처음 넣은 기본 모델 포함) 지울 수 있게 */}
           {models.length ? (
-              <Button title="지금 모델 지우기" kind="danger" disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live'}
+              <Button title="모델 지우기" kind="danger" disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live'}
                 onPress={() => Alert.alert('모델 지우기', `"${models.find((m) => m.id === activeId)?.name}" 모델을 지울까요? 내 목소리 등록은 그대로예요.`, [
                   { text: '취소', style: 'cancel' },
                   { text: '지우기', style: 'destructive', onPress: () => { setEngine((old) => { old?.close(); return null; }); deleteModel(activeId); refreshModels(); setModelState(hasModel() ? 'loaded-not-open' : 'none'); } },
@@ -233,7 +232,6 @@ export default function App() {
           {(modelState === 'loaded-not-open' || modelState === 'error') && hasModel() && (
             <Button title="모델 열기" disabled={registering} onPress={openModel} />
           )}
-          <Text style={styles.small}>{engine ? `지금 쓰는 방식: 기본 계산 · ${engine.f0Hop === 160 ? 'FCPE' : 'SWIFT'}` : ''}</Text>
           <Button title="녹음 파일로 내 목소리 등록" kind="secondary" busy={registering}
             disabled={callWatch || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
             onPress={registerFile} />
@@ -302,7 +300,7 @@ export default function App() {
           </Card>
         ) : null}
 
-        <Card title="2. 실시간 변환" hint="0.5~1초 뒤 변환된 목소리가 나옵니다. 이어폰이 없으면 스피커로 나오고, 폰의 메아리 제거로 스피커 소리가 다시 들어가지 않게 해요.">
+        <Card title="2. 실시간 변환">
           <Text style={styles.small}>
             {realtime.status === 'live'
               ? `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (700ms보다 작아야 끊기지 않음)` : ''}`
