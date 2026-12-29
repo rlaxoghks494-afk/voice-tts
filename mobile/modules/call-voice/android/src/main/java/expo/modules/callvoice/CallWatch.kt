@@ -132,7 +132,6 @@ class CallWatch : Service(), ServiceConnection {
   override fun onServiceConnected(name: ComponentName, service: IBinder) {
     if (ending) return
     remote = service
-    WorkerOrt.attach(service) // 통화 중 목소리 계산을 그쪽(빠른 코어를 안 뺏기는 쪽)에서
     try {
       service.linkToDeath({ main.post { finish("연결 종료 · 원음 주의") } },0)
       send(START,Bundle().apply { putBinder("owner",inbox.binder); putStringArrayList("apps",apps); putBoolean("btMic",btMic); putBoolean("noiseCut",noiseCut) })
@@ -195,7 +194,6 @@ class CallWatch : Service(), ServiceConnection {
   private fun finish(text: String = "꺼짐") {
     if (ending) return
     ending = true
-    WorkerOrt.detach()
     main.removeCallbacksAndMessages(null)
     runCatching { popup.hide() }
     runCatching { ear?.release() }; ear = null

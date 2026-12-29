@@ -75,12 +75,6 @@ class VoiceWorker(private val app: Context) : Binder() {
     if (code == INTERFACE_TRANSACTION) return super.onTransact(code,data,reply,flags)
     check(getCallingUid() == app.applicationInfo.uid && Process.myUid() == 2000)
     val packet = data.readBundle(javaClass.classLoader) ?: return false
-    // 목소리 계산 (바로 답을 돌려줌). 실패하면 앱이 자기 쪽에서 계산합니다
-    if (code in ORT_HAS..ORT_RUN) {
-      val out = runCatching { ShellOrt.handle(code,packet) }.getOrElse { Bundle().apply { putString("error",it.toString().take(120)) } }
-      reply?.writeBundle(out)
-      return true
-    }
     handler.post {
       try {
         when (code) {
