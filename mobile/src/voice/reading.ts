@@ -1,22 +1,26 @@
 import { concat, F0_MAX, F0_MIN, FRAME_HOP, SR_16K } from './dsp';
 import type { PitchReader } from './engine';
 
-type Mark = '?' | '!' | '.' | ',' | '…' | '';
+// '‽' = ?! / !? (놀람), '~' = 길게 늘이는 끝 (12-30 하린님)
+type Mark = '?' | '!' | '‽' | '~' | '.' | ',' | '…' | '';
 type Phrase = { text: string; mark: Mark };
 export type Ending = { start: number; end: number; mark: Mark }; // 10ms 프레임, end 제외
 
 function markOf(run: string): Mark {
+  if (/[?？]/.test(run) && /[!！]/.test(run)) return '‽';
   if (/[?？]/.test(run)) return '?';
   if (/[!！]/.test(run)) return '!';
   if (/…|\.{2}/.test(run)) return '…';
   if (/[.。．]/.test(run)) return '.';
+  if (/[~～〜]/.test(run)) return '~';
+  if (/\n/.test(run)) return '.'; // 줄바꿈은 마침표처럼
   return ',';
 }
 
 /** 문장부호를 TTS에도 그대로 보낸다. 숫자, 버전, 웹 주소 안쪽은 분리하지 않는다. */
 export function phrases(text: string): Phrase[] {
   const parts: Phrase[] = [];
-  const tokens = /(?:https?:\/\/|www\.)[^\s<>"“”]+|[?？!！.,，。．…]+["'”’」』)\]）]*/gi;
+  const tokens = /(?:https?:\/\/|www\.)[^\s<>"“”]+|[?？!！.,，。．…~～〜]+["'”’」』)\]）]*|\s*\n\s*/gi;
   let start = 0;
   let m: RegExpExecArray | null;
   while ((m = tokens.exec(text)) !== null) {
@@ -31,6 +35,8 @@ export function phrases(text: string): Phrase[] {
     const prev = text[i - 1] ?? '';
     const next = text[stop] ?? '';
     if (/^[.,，．]$/.test(run) && /\d/.test(prev) && /\d/.test(next)) continue;
+    // 3~5시 같은 숫자 사이 물결은 그대로 읽게 둠
+    if (/^[~～〜]+$/.test(run) && /\d/.test(prev) && /\d/.test(text[i + run.length] ?? '')) continue;
     if (run === '.' && /[A-Za-z0-9]/.test(prev) && /[A-Za-z0-9]/.test(next)) continue;
     const part = text.slice(start, stop).trim();
     if (!/[^?？!！.,，。．…\s"'“”‘’「」『』()\[\]（）]/.test(part)) continue;
@@ -48,7 +54,39 @@ export function phrases(text: string): Phrase[] {
   return parts;
 }
 
-const gapMs = { ',': 145, '.': 290, '?': 310, '!': 270, '…': 520, '': 0 };
+const gapMs = { ',': 145, '.': 290, '?': 310, '!': 270, '‽': 330, '~': 360, '…': 520, '': 0 };
+
+/** '~' 끝: 마지막 약 0.2초를 1.6배로 늘린다 (겹쳐 잇기). 변환 모델이 다시 만들어서 이음새는 거의 안 남음 */
+export function drawOut(wav: Float32Array, end: number, sec = 0.2, factor = 1.6): Float32Array {
+  const len = Math.min(end, Math.round(SR_16K * sec));
+  const from = end - len;
+  if (len < 960) return wav;
+  const win = 480, hopOut = 240, hopIn = hopOut / factor;
+  const outLen = Math.round(len * factor);
+  const out = new Float32Array(outLen + win);
+  const norm = new Float32Array(outLen + win);
+  for (let o = 0, k = 0; o < outLen; o += hopOut, k++) {
+    const src = from + Math.min(len - win, Math.round(k * hopIn));
+    for (let j = 0; j < win; j++) {
+      const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * j) / (win - 1));
+      out[o + j] += (wav[src + j] ?? 0) * w;
+      norm[o + j] += w;
+    }
+  }
+  const stretched = new Float32Array(outLen);
+  for (let j = 0; j < outLen; j++) stretched[j] = norm[j] > 1e-3 ? out[j] / norm[j] : 0;
+  // 앞부분과 이음: 10ms 겹쳐 부드럽게
+  const res = new Float32Array(wav.length - len + outLen);
+  res.set(wav.subarray(0, from), 0);
+  res.set(stretched, from);
+  const fade = Math.min(160, from);
+  for (let j = 0; j < fade; j++) {
+    const t = j / fade;
+    res[from + j] = wav[from + j] * (1 - t) + stretched[j] * t;
+  }
+  res.set(wav.subarray(end), from + outLen);
+  return res;
+}
 
 export async function renderReading(text: string, rate: number, synth: (s: string) => Promise<Float32Array>) {
   const parts = phrases(text);
@@ -56,12 +94,17 @@ export async function renderReading(text: string, rate: number, synth: (s: strin
   const endings: Ending[] = [];
   let length = 0, pauseLeft = 0;
   for (const [i, part] of parts.entries()) {
-    const wav = await synth(part.text);
+    let wav = await synth(part.text);
     // 합성기가 이미 넣은 양쪽 무음을 정리한다. 자음 보호를 위해 양쪽 25ms는 남긴다.
     let a = 0, b = wav.length;
     while (a < b && Math.abs(wav[a]) < 0.0005) a++;
     while (b > a && Math.abs(wav[b - 1]) < 0.0005) b--;
     if (a === b) throw new Error((i + 1) + '번째 구절에서 음성이 생성되지 않았어요.');
+    if (part.mark === '~') {
+      const before = wav.length;
+      wav = drawOut(wav, b);
+      b += wav.length - before;
+    }
     const left = i ? Math.max(0, a - 400) : 0;
     const right = i + 1 === parts.length ? wav.length : Math.min(wav.length, b + 400);
     if (i) {
@@ -121,11 +164,14 @@ export function shapeEndings(f0: Float32Array, endings: Ending[], expression = 1
     const strength = Math.min(1, voiced.length / 12) * expression;
     let delta = 0;
     if (mark === '?') delta = Math.max(0, Math.min(7, 5 * strength - change));
+    if (mark === '‽') delta = Math.max(0, Math.min(8, 6 * strength - change));
     if (mark === '.' || mark === '…') {
       const fall = mark === '.' ? 1.6 : 0.8;
       delta = Math.min(0, Math.max(-2.5, -fall * strength - change));
     }
-    const emphasis = mark === '!' ? Math.min(6, Math.max(0, 4 * strength - (Math.max(...notes) - first))) : 0;
+    const hump = mark === '!' ? 4 : mark === '‽' ? 3 : mark === '~' ? 1.5 : 0;
+    const emphasis = hump ? Math.min(6, Math.max(0, hump * strength - (Math.max(...notes) - first))) : 0;
+    if (mark === '‽') accents.push({ from: voiced[0], to: voiced[voiced.length - 1] + 1, db: 2 * Math.min(1, expression) });
     if (mark === '!') {
       delta = -1 * strength;
       accents.push({ from: voiced[0], to: voiced[voiced.length - 1] + 1, db: 2.5 * Math.min(1, expression) });

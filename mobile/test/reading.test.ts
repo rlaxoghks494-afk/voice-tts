@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { applyAccents, phrases, readingPitch, renderReading, shapeEndings } from '../src/voice/reading';
+import { applyAccents, drawOut, phrases, readingPitch, renderReading, shapeEndings } from '../src/voice/reading';
 import { convertLong } from '../src/voice/stream';
 
 test('물음표와 따옴표, 연속 부호, 쉼표, 말줄임표를 원문 그대로 나눈다', () => {
   assert.deepEqual(phrases('“괜찮아?!” 응, 정말이야！ 잠깐... 글쎄… 그래？끝.'), [
-    { text: '“괜찮아?!”', mark: '?' }, { text: '응,', mark: ',' },
+    { text: '“괜찮아?!”', mark: '‽' }, { text: '응,', mark: ',' },
     { text: '정말이야！', mark: '!' }, { text: '잠깐...', mark: '…' },
     { text: '글쎄…', mark: '…' }, { text: '그래？', mark: '?' }, { text: '끝.', mark: '.' },
   ]);
@@ -94,4 +94,30 @@ test('8초 경계 양쪽과 마지막 짧은 블록에서 보정 시점이 어�
     return new Float32Array(tail * 160);
   }, 160, wav);
   assert.deepEqual(starts, [0, 700, 1500]);
+});
+
+test('물결·줄바꿈·?!: 숫자 사이 물결은 그대로, 부호 뒤 줄바꿈은 쉼을 한 번만', () => {
+  assert.deepEqual(phrases('그래~ 3~5시에 봐\n정말?!\n끝.\n다음'), [
+    { text: '그래~', mark: '~' }, { text: '3~5시에 봐', mark: '.' },
+    { text: '정말?!', mark: '‽' }, { text: '끝.', mark: '.' }, { text: '다음', mark: '' },
+  ]);
+  assert.deepEqual(phrases('좋아!?'), [{ text: '좋아!?', mark: '‽' }]);
+});
+
+test('물결 끝은 마지막 0.2초를 늘리고 앞부분은 그대로 둔다', () => {
+  const w = Float32Array.from({ length: 16000 }, (_, i) => 0.3 * Math.sin(i / 8));
+  const y = drawOut(w, 16000);
+  assert.equal(y.length, 16000 - 3200 + Math.round(3200 * 1.6));
+  assert.deepEqual(y.subarray(0, 12800), w.subarray(0, 12800));
+  assert.ok(y.every(Number.isFinite) && Math.max(...y.map(Math.abs)) < 0.35);
+});
+
+test('?!는 물음표보다 더 높이 올리고, 물결은 살짝 올렸다 내린다', () => {
+  const q = new Float32Array(28).fill(150), s = new Float32Array(28).fill(150), t = new Float32Array(28).fill(150);
+  shapeEndings(q, [{ start: 0, end: 28, mark: '?' }]);
+  const acc = shapeEndings(s, [{ start: 0, end: 28, mark: '‽' }]);
+  shapeEndings(t, [{ start: 0, end: 28, mark: '~' }]);
+  assert.ok(s[27] > q[27] && Math.max(...s) > Math.max(...q));
+  assert.equal(acc.length, 1);
+  assert.ok(t[14] > 150 * 2 ** (1 / 12) && Math.abs(t[27] - 150) < 0.5);
 });
