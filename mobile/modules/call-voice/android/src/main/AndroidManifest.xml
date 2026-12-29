@@ -16,11 +16,6 @@
               android:exported="true" android:multiprocess="false"
               android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
     <!-- 최근 앱 화면에서 밀어 닫아도 통화 변환이 꺼지지 않게 stopWithTask=false -->
-    <!-- 통화 팝업과 똑같이 생긴 작은 창 (빠른 코어를 받으려고). 최근 앱에 안 보이고, 앱 본 화면과 따로 뜸 -->
-    <activity android:name=".VoiceWindow" android:exported="false" android:excludeFromRecents="true"
-              android:taskAffinity="${applicationId}.voicewindow" android:resizeableActivity="true"
-              android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
-              android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
     <service android:name=".CallWatch" android:exported="false" android:stopWithTask="false"
              android:foregroundServiceType="microphone"/>
   </application>
