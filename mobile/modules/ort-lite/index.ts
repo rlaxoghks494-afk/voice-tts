@@ -8,7 +8,8 @@ export { toFloat32 };
 type Native = {
   open(path: string, threads: number, fast: boolean, keep: boolean): Promise<number>;
   openPart(path: string, threads: number, stage: string, device: string): Promise<number>;
-  partMatch(id: number): Promise<number>;
+  partCompare(id: number): Promise<void>;
+  partOutput(id: number, which: number): Uint8Array;
   partPlacement(id: number): Promise<number[]>;
   lastSaved(): string;
   cleanSaved(): Promise<void>;
@@ -16,6 +17,8 @@ type Native = {
   inputNames(id: number): string[];
   setInput(id: number, name: string, type: string, dims: number[], data: Float32Array | BigInt64Array): void;
   run(id: number, shrink: boolean): Promise<string[]>;
+  runOn(id: number, shrink: boolean, lane: number): Promise<string[]>;
+  lastRun(id: number): number[];
   outputDims(id: number): number[];
   outputDims(id: number, name: string): number[];
   outputData(id: number, name: string): Uint8Array;
@@ -67,25 +70,29 @@ export class Tensor {
 
 export class Session {
   private queue: Promise<unknown> = Promise.resolve();
-  private constructor(private id: number) {}
+  /** 마지막 계산의 [시작, 끝] 시각(ms, 네이티브에서 잼) */
+  span: number[] = [];
+  private constructor(private id: number, private lane = 0) {}
 
   /** keep: 이 폰에 맞게 정리한 모델을 저장해 두고 다음부터 그것으로 엶 (메모리·여는 시간 줄임, 결과는 같음)
-   *  noFast: 빠른 계산(XNNPACK)을 이 모델만 끔 (.pth에서 만든 모델은 XNNPACK에서 꺼짐) */
-  static async create(path: string, threads = 0, noFast = false, keep = false): Promise<Session> {
-    return new Session(await getNative().open(path, threads || cores, false, keep));
+   *  noFast: 빠른 계산(XNNPACK)을 이 모델만 끔 (.pth에서 만든 모델은 XNNPACK에서 꺼짐)
+   *  lane: 계산하는 줄 (0=말 분석과 나머지, 1=음높이, 2=목소리 만들기). 줄이 다르면 동시에 계산할 수 있음 */
+  static async create(path: string, threads = 0, noFast = false, keep = false, lane = 0): Promise<Session> {
+    return new Session(await getNative().open(path, threads || cores, false, keep), lane);
   }
 
   /** 모델의 무거운 뒷부분을 GPU나 NPU에서 계산하게 엽니다 (앞부분은 CPU). 안 되면 오류를 냅니다 */
   static async createPart(path: string, stage: 'vec' | 'voice', device: 'gpu' | 'npu'): Promise<Session> {
-    return new Session(await getNative().openPart(path, cores, stage, device));
+    return new Session(await getNative().openPart(path, cores, stage, device), stage === 'voice' ? 2 : 0);
   }
 
-  /** createPart로 연 모델: CPU로 계산한 것과 얼마나 같은지 (1이면 똑같음) */
-  match(feeds: Record<string, Tensor>): Promise<number> {
-    const job = this.queue.then(() => {
+  /** createPart로 연 모델: 같은 입력을 고른 곳(there)과 CPU(cpu)에서 계산한 결과 (비교용) */
+  compare(feeds: Record<string, Tensor>): Promise<{ there: Float32Array; cpu: Float32Array }> {
+    const job = this.queue.then(async () => {
       const n = getNative();
       for (const [name, t] of Object.entries(feeds)) n.setInput(this.id, name, t.type, [...t.dims], t.data);
-      return n.partMatch(this.id);
+      await n.partCompare(this.id);
+      return { there: toFloat32(n.partOutput(this.id, 0), 'float32'), cpu: toFloat32(n.partOutput(this.id, 1), 'float32') };
     });
     this.queue = job.catch(() => {});
     return job;
@@ -104,7 +111,8 @@ export class Session {
   private async runNow(feeds: Record<string, Tensor>) {
     const n = getNative();
     for (const [name, t] of Object.entries(feeds)) n.setInput(this.id, name, t.type, [...t.dims], t.data);
-    const names = await n.run(this.id, isLong(feeds));
+    const names = await (this.lane ? n.runOn(this.id, isLong(feeds), this.lane) : n.run(this.id, isLong(feeds)));
+    this.span = n.lastRun(this.id);
     const out: Record<string, { data: Float32Array; dims: number[] }> = {};
     for (const name of names) {
       out[name] = { data: toFloat32(n.outputData(this.id, name), n.outputType(this.id, name)), dims: n.outputDims(this.id, name) };

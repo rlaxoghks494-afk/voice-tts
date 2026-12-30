@@ -3,6 +3,7 @@ package expo.modules.ortlite
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -10,6 +11,7 @@ import expo.modules.kotlin.typedarray.TypedArray
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -31,9 +33,14 @@ class OrtLiteModule : Module() {
   // 계산 방식 시험: 무거운 뒷부분만 GPU·NPU에서 계산하는 모델 (PartSession). 고르지 않으면 비어 있음
   private val parts = ConcurrentHashMap<Int, PartSession>()
   private val npu by lazy { NpuDevice(env, appContext.reactContext ?: throw CodedException("ERR_NO_CONTEXT", "앱을 찾지 못했습니다", null)) }
+  private val compared = ConcurrentHashMap<Int, List<ByteBuffer>>()
   private val inputs = ConcurrentHashMap<Int, MutableMap<String, OnnxTensor>>()
   private val outputs = ConcurrentHashMap<Int, OrtSession.Result>()
   private val nextId = AtomicInteger(1)
+  // 동시에 계산하는 줄. 0번(말 분석과 나머지)은 원래 쓰던 줄, 1번은 음높이, 2번은 목소리 만들기
+  private val lanes = List(2) { Executors.newSingleThreadExecutor() }
+  // 모델마다 마지막 계산의 [시작, 끝] 시각(ms). 정말 겹쳐서 돌았는지 앱 기록에 남기는 데 씀
+  private val spans = ConcurrentHashMap<Int, List<Double>>()
 
   private fun session(id: Int) = sessions[id] ?: throw CodedException("ERR_NO_SESSION", "모델이 열려 있지 않습니다 ($id)", null)
 
@@ -49,6 +56,26 @@ class OrtLiteModule : Module() {
 
   private fun TypedArray.direct() = toDirectBuffer().order(ByteOrder.nativeOrder())
   private fun floats(a: TypedArray) = FloatArray(a.length).also { a.direct().asFloatBuffer().get(it) }
+
+  // shrink: 긴 소리(글 읽기·녹음 등록)를 계산한 뒤 쓰고 남은 메모리를 바로 폰에 돌려줌 (ONNX Runtime 기능, 결과 값은 같음)
+  private fun compute(id: Int, shrink: Boolean): List<String> {
+    val p = parts[id]
+    val s = if (p == null) session(id) else null
+    PerfHint.running()
+    clearOutputs(id)
+    val feeds = inputs[id] ?: throw CodedException("ERR_NO_INPUT", "입력이 없습니다", null)
+    val from = System.nanoTime()
+    val result = if (s == null) p!!.run(feeds) else if (!shrink) s.run(feeds) else try {
+      OrtSession.RunOptions().use { o ->
+        o.addRunConfigEntry("memory.enable_memory_arena_shrinkage", "cpu:0")
+        s.run(feeds, o)
+      }
+    } catch (_: ai.onnxruntime.OrtException) { s.run(feeds) } // 이 기능이 안 되는 기기면 예전처럼 계산
+    spans[id] = listOf(from / 1e6, System.nanoTime() / 1e6)
+    clearInputs(id)
+    outputs[id] = result
+    return result.map { it.key }
+  }
 
   override fun definition() = ModuleDefinition {
     Name("OrtLite")
@@ -89,8 +116,16 @@ class OrtLiteModule : Module() {
       id
     }
 
-    // setInput으로 넣은 입력으로 CPU와 얼마나 같은지 잼 (1이면 똑같음). 입력은 다음 run에서 또 씀
-    AsyncFunction("partMatch") { id: Int -> part(id).match(inputs[id] ?: emptyMap()) }
+    // setInput으로 넣은 입력을 고른 곳과 CPU에서 함께 계산 (비교용). 결과는 partOutput으로 꺼냄 (0=고른 곳, 1=CPU)
+    AsyncFunction("partCompare") { id: Int ->
+      compared[id] = part(id).compare(inputs[id] ?: emptyMap())
+      clearInputs(id)
+    }
+    Function("partOutput") { id: Int, which: Int ->
+      val out = compared[id]?.get(which)?.array() ?: throw CodedException("ERR_NO_OUTPUT", "비교한 결과가 없습니다", null)
+      if (which == 1) compared.remove(id)
+      out
+    }
 
     // 실제로 [GPU·NPU, CPU]에서 한 계산 수. 부른 뒤에는 세지 않음
     AsyncFunction("partPlacement") { id: Int -> part(id).placement() }
@@ -138,25 +173,22 @@ class OrtLiteModule : Module() {
       map[name] = tensor
     }
 
-    // 계산은 예전처럼 한 줄로 차례차례 합니다. (동시에 돌리고 CPU 공회전을 끈 버전은
-    // 폰에서 오히려 느려져 통화가 밀리고 톤이 나빠졌습니다, 2026-12-24)
-    // shrink: 긴 소리(글 읽기·녹음 등록)를 계산한 뒤 쓰고 남은 메모리를 바로 폰에 돌려줌 (ONNX Runtime 기능, 결과 값은 같음)
-    AsyncFunction("run") { id: Int, shrink: Boolean ->
-      val p = parts[id]
-      val s = if (p == null) session(id) else null
-      PerfHint.running()
-      clearOutputs(id)
-      val feeds = inputs[id] ?: throw CodedException("ERR_NO_INPUT", "입력이 없습니다", null)
-      val result = if (s == null) p!!.run(feeds) else if (!shrink) s.run(feeds) else try {
-        OrtSession.RunOptions().use { o ->
-          o.addRunConfigEntry("memory.enable_memory_arena_shrinkage", "cpu:0")
-          s.run(feeds, o)
-        }
-      } catch (_: ai.onnxruntime.OrtException) { s.run(feeds) } // 이 기능이 안 되는 기기면 예전처럼 계산
-      clearInputs(id)
-      outputs[id] = result
-      result.map { it.key }
+    AsyncFunction("run") { id: Int, shrink: Boolean -> compute(id, shrink) }
+
+    // 다른 줄(1=음높이, 2=목소리 만들기)에서 계산: 말 분석과 동시에 돌 수 있음.
+    // 2026-12-24에 전부 동시에 돌리고 CPU 공회전까지 껐을 때는 CPU 모델끼리 코어를 다퉈 느려졌습니다. 그래서 공회전은 그대로 두고,
+    // 음높이는 남는 코어 2개만 쓰고, CPU에서 만드는 목소리는 다른 계산과 겹치지 않게 부르는 쪽(engine.ts)이 정합니다.
+    AsyncFunction("runOn") { id: Int, shrink: Boolean, lane: Int, promise: Promise ->
+      lanes[lane - 1].execute {
+        try { promise.resolve(compute(id, shrink)) }
+        catch (e: CodedException) { promise.reject(e) }
+        catch (e: Throwable) { promise.reject("ERR_RUN", e.message ?: e.javaClass.simpleName, e) }
+      }
     }
+
+    Function("lastRun") { id: Int -> spans[id] ?: emptyList<Double>() }
+
+    OnDestroy { lanes.forEach { it.shutdown() } }
 
     Function("outputDims") { id: Int, name: String ->
       val t = outputs[id]?.get(name)?.orElse(null) as? OnnxTensor
@@ -207,6 +239,7 @@ class OrtLiteModule : Module() {
       PerfHint.remove(id)
       clearInputs(id)
       clearOutputs(id)
+      compared.remove(id); spans.remove(id)
       sessions.remove(id)?.close()
       parts.remove(id)?.close()
     }

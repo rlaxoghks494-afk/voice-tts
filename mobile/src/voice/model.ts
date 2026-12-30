@@ -6,6 +6,7 @@ import { decodeMine, encodeMine, kmeans, MINE_K, type MineFeats } from './mine';
 import { FCPE_HOP, SWIFT_HOP } from './dsp';
 import { PitchReader, VoiceEngine, VoiceMeta } from './engine';
 import { matchModelFile, MODEL_FILES } from './match';
+import { Standby } from './standby';
 import { setEqNative, type VoiceProfile } from './timbre';
 import { callLog, setPerfHint } from './callLog';
 
@@ -333,10 +334,11 @@ export async function loadEngine(): Promise<VoiceEngine> {
     } catch { /* 기본값 사용 */ }
   }
   await cleanSaved(); // 지운 모델의 저장본
-  const open = async (name: string, uri?: string, noFast = false, keep = false) => {
+  // lane: 줄이 다른 모델은 동시에 계산할 수 있음. 음높이는 말 분석(코어 6개)과 겹쳐 돌므로 남는 코어 2개만 씀
+  const open = async (name: string, uri?: string, noFast = false, keep = false, lane = 0) => {
     mark(name);
     const t0 = Date.now();
-    const s = await Session.create(toPath(uri ?? new File(dir, name).uri), 0, noFast, keep);
+    const s = await Session.create(toPath(uri ?? new File(dir, name).uri), lane === 1 ? 2 : 0, noFast, keep, lane);
     if (keep) callLog(`M ${name} ${lastSaved()} ms=${Date.now() - t0}`); // 저장본으로 열렸는지 앱 기록으로 확인
     return s;
   };
@@ -347,20 +349,29 @@ export async function loadEngine(): Promise<VoiceEngine> {
   let f0Hop = SWIFT_HOP;
   if (pitchKind === 'fcpe') {
     try {
-      f0 = await open('fcpe.onnx', await bundledFcpe(), false, true);
+      f0 = await open('fcpe.onnx', await bundledFcpe(), false, true, 1);
       f0Hop = FCPE_HOP;
     } catch (e) { console.log(`ENGINE fcpe unavailable ${(e as Error)?.message ?? e}`); }
   }
-  f0 ??= await open('swift.onnx', ownSwift.exists ? ownSwift.uri : await bundledSwift());
+  f0 ??= await open('swift.onnx', ownSwift.exists ? ownSwift.uri : await bundledSwift(), false, false, 1);
   // .pth에서 만든 모델(가중치를 voice.weights에 따로 둔 것)은 빠른 계산(XNNPACK)으로 열면 앱이 꺼져서,
   // 목소리 모델만 기본 계산으로 엽니다. 나머지(말 분석·음높이)는 그대로 빠른 계산.
-  const voice = await open('voice.onnx', undefined, (meta as { from?: string }).from === 'pth', true);
+  const noFast = (meta as { from?: string }).from === 'pth';
+  const voice = await open('voice.onnx', undefined, noFast, true, 2);
   console.log(`ENGINE fast=${ort().lastFast()} pitch=${f0Hop === FCPE_HOP ? 'fcpe' : 'swift'}`);
   // index.onnx는 없어도 됩니다 (있으면 더 닮게)
   const idxFile = new File(dir, 'index.onnx');
-  const index = idxFile.exists && fileSize(idxFile.uri) > 0 ? await open('index.onnx') : null;
+  const index = idxFile.exists && fileSize(idxFile.uri) > 0 ? await open('index.onnx', undefined, false, true) : null;
   clearCrashMarker();
-  const engine = new VoiceEngine(Tensor, vec, f0, voice, meta, index, f0Hop);
+  // 다시 열 때도 같은 파일·같은 방식으로 (GPU·NPU를 고른 동안 닫아 두었다가 필요할 때 엶)
+  const vecPath = toPath(new File(root, 'contentvec.onnx').uri), voicePath = toPath(new File(dir, 'voice.onnx').uri);
+  const again = (name: string, path: string, slow: boolean, lane: number) => async () => {
+    const t0 = Date.now();
+    const s = await Session.create(path, 0, slow, true, lane);
+    callLog(`M ${name} reopen ${lastSaved()} ms=${Date.now() - t0}`);
+    return s;
+  };
+  const engine = new VoiceEngine(Tensor, new Standby(vec, again('contentvec.onnx', vecPath, false, 0)), f0, new Standby(voice, again('voice.onnx', voicePath, noFast, 2)), meta, index, f0Hop);
   engine.setMine(await loadMine());
   return engine;
 }
