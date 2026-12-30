@@ -31,8 +31,8 @@ class VoiceWindow : Activity() {
     }
     current = this
     Keeper.attached(this)
-    main.postDelayed({ if (current === this && !isFinishing) Keeper.landed(this, windowManager.currentWindowMetrics.bounds.top) }, 300)
-    main.postDelayed(check, 2000)
+    main.postDelayed({ if (current === this && !isFinishing) Keeper.landed(this, windowManager.currentWindowMetrics.bounds.top) }, 1500)
+    main.postDelayed(check, 3000)
   }
 
   private val main = android.os.Handler(android.os.Looper.getMainLooper())
