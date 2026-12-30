@@ -24,6 +24,7 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      "./plugins/withExtractedLibs",
       [
         "expo-audio",
         {
