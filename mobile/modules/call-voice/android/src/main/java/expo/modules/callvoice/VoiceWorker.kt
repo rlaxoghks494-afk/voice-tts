@@ -354,7 +354,7 @@ class VoiceWorker(private val app: Context) : Binder() {
         val linked = own.isNotEmpty() && own.all { link.connected(it.third) }
         // 대상 앱이 마이크를 연 형식·경로·막힘 여부 (바뀔 때만 통화 기록에 남음)
         link.targetInfo = own.firstOrNull()?.third?.let { c ->
-          " to=${c.clientFormat.sampleRate}x${c.clientFormat.channelCount} src=${c.clientSource} dev=${c.audioDevice?.type ?: -1} sil=${if (c.isClientSilenced) 1 else 0} ch=${link.channels}"
+          " to=${c.clientFormat.sampleRate}x${c.clientFormat.channelCount} src=${c.audioSource} dev=${c.audioDevice?.type ?: -1} sil=${if (c.isClientSilenced) 1 else 0} ch=${link.channels}"
         } ?: ""
         when {
           audio.isMicrophoneMute -> fail("마이크 음소거")
