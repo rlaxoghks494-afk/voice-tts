@@ -269,6 +269,10 @@ export class VoiceEngine extends PitchReader {
     /** 16kHz 모노 → 내 목소리 (this.sr). tailFrames를 주면 뒤쪽 그만큼만 돌려줍니다. */
   /** 마지막 변환의 단계별 시간(ms): 말 분석, 닮은 정도(인덱스), 내 녹음 조각, 음높이, 목소리 만들기. 통화 기록용 */
   lastTiming = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
+  /** 마지막 변환의 음높이 (실시간 기록용): 들어온 높이·내보낸 높이(Hz, 내보낼 구간 중앙값), 유성음 프레임 수, 숨소리라 건너뜀 */
+  lastPitch = { inHz: 0, outHz: 0, voiced: 0, skipped: false };
+  /** 변환한 횟수 (무음 조각은 안 셈) */
+  converts = 0;
 
   async convert(wav16k: Float32Array, opts: ConvertOptions = {}): Promise<Float32Array> {
     const T = this.Tensor;
@@ -330,12 +334,16 @@ export class VoiceEngine extends PitchReader {
       f0.set(pitch.subarray(start, start + t));
     }
     const tail = Math.min(t, opts.tailFrames ?? t);
+    this.converts++;
+    const med = (from: number) => { const v: number[] = []; for (let i = from; i < t; i++) if (f0[i] > 0) v.push(f0[i]); v.sort((a, b) => a - b); return { hz: v.length ? Math.round(v[v.length >> 1]) : 0, n: v.length }; };
+    const inP = med(t - tail);
+    this.lastPitch = { inHz: inP.hz, outHz: 0, voiced: inP.n, skipped: false };
     // 숨소리·바람 소리 막기 (실시간·통화): 내보낼 구간과 그 앞 0.3초에 음높이가 하나도 없으면(말소리가 아님) 변환하지 않고 무음.
     // 앞 0.3초를 같이 보는 건 말끝 무성음(ㅅ·ㅎ)을 지키려고. 구간 끝 0.1초는 다음 조각이 다시 만들어서 말 시작 자음도 안 잘림 (12-30 하린님)
     if (opts.skipUnvoiced) {
       let voiced = 0;
       for (let i = Math.max(0, t - tail - 30); i < t; i++) if (f0[i] > 0) voiced++;
-      if (voiced < 3) return new Float32Array(tail * this.outHop);
+      if (voiced < 3) { this.lastPitch.skipped = true; return new Float32Array(tail * this.outHop); }
     }
     if (opts.pitchTracker) f0.set(smoothF0(f0)); // 실시간: 프레임마다 흔들리는 음높이 다듬기
     f0.set(foldOctaves(f0)); // 몇 프레임만 한 옥타브 튄 것 되돌리기 (떨림 줄이기보다 먼저: 튄 곳이 중간 높이로 섞이지 않게)
@@ -346,6 +354,7 @@ export class VoiceEngine extends PitchReader {
       const k = Math.pow(2, opts.semitones / 12);
       for (let i = 0; i < f0.length; i++) f0[i] *= k;
     }
+    this.lastPitch.outHz = med(t - tail).hz;
     // 자음 보호 (Applio/RVC의 protect): 인덱스로 섞은 소리 조각은 ㅅ·ㅊ·ㅎ 같은 무성 자음을
     // 뭉개뜨립니다. 음높이가 없는(무성) 프레임은 원래 말 분석 결과를 더 많이 씁니다.
     const protect = opts.protect ?? DEFAULT_PROTECT;

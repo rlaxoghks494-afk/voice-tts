@@ -14,6 +14,7 @@ function aecAvailable(): boolean {
   try { return Platform.OS !== 'android' || (requireOptionalNativeModule<{ aecAvailable(): boolean }>('CallVoice')?.aecAvailable() ?? true); } catch { return true; }
 }
 import { StreamProcessor } from './stream';
+import { appState, callLog, perfInfo } from './callLog';
 
 /** 이어폰(유선·블루투스·USB)이 연결돼 있는지. 없으면 폰 스피커로 나감 */
 const EARPHONES = ['Wired Headset', 'Wired Headphones', 'Bluetooth A2DP', 'Bluetooth SCO', 'Bluetooth LE Headset', 'USB Headset'];
@@ -55,6 +56,7 @@ export function useRealtime() {
     const r = refs.current;
     if (r.session) { r.session.stopped = true; r.session.playback.stop(); }
     refs.current = {};
+    if (r.session) callLog('R stop');
     try { r.route?.remove(); } catch {}
     try { r.recorder?.clearOnAudioReady(); await r.recorder?.stop(); } catch {}
     setPlaying(false);
@@ -140,6 +142,7 @@ export function useRealtime() {
     };
 
     let busy = Promise.resolve();
+    let logSeq = 0;
     // 마이크 키우기는 이어폰·스피커 모두 최대 5배 (12-30 하린님)
     const makeLevel = (_spk: boolean) => new InputLevel();
     let level = makeLevel(speakerMode);
@@ -180,9 +183,15 @@ export function useRealtime() {
         const t0 = Date.now();
         try {
           // 주변 소리 막기: 통화와 같은 문턱 (내 말보다 작은 소리는 5%로 줄임, 말 시작은 20ms 미리 보고 열고 말끝은 0.25초 붙잡음)
+          const n0 = engine.converts;
           const out = await proc.feed(level.process(params.current.ambientGate ? gate.process(packet.audio) : packet.audio));
           if (session.stopped) return;
-          if (out.length) setLagMs(Date.now() - t0);
+          if (out.length) {
+            setLagMs(Date.now() - t0);
+            // 실시간 기록 (숫자만, 소리는 저장 안 함, 12-30 하린님). 버전 글씨 길게 눌러 통화 기록과 같이 보냄
+            const tm = engine.lastTiming, p = engine.lastPitch, conv = engine.converts > n0;
+            callLog(`R #${++logSeq} ms=${Date.now() - t0}${conv ? (p.skipped ? ' skip' : '') : ' quiet'} in=${conv ? p.inHz : 0} out=${conv ? p.outHz : 0} v=${conv ? p.voiced : 0} gain=${level.lastGain.toFixed(1)} peak=${level.lastPeak.toFixed(3)} mic=${usingBt ? 'bt' : 'phone'} ${speakerMode ? 'speaker' : 'earphone'} gate=${params.current.ambientGate ? 1 : 0} st=${params.current.semitones} idx=${params.current.indexRate ?? '-'} | vec=${conv ? tm.vec : 0} f0=${conv ? tm.pitch : 0} voice=${conv ? tm.voice : 0} app=${appState()} ${perfInfo()}`);
+          }
           pending.push(...out);
           if (pending.some(b => b.length)) play(pending, false);
           pending = [];
@@ -211,6 +220,7 @@ export function useRealtime() {
       return;
     }
     setStatus('live');
+    callLog(`R start ${speakerMode ? 'speaker' : 'earphone'} mic=${usingBt ? 'bt' : 'phone'} block=${BLOCK_FRAMES}`);
     // 이어폰을 끼거나 빼면, 또는 도중에 블루투스 마이크 옵션을 바꾸면: 변환은 멈추지 않고 마이크만 바꿔 끼움 (12-30 하린님 "항상 유지되게").
     // 소리 내보내기·변환 상태·재생 대기열은 그대로. 스피커↔이어폰이 바뀌면 메아리 제거 켜고 끄기 때문에 마이크만 새로 엶 (그 사이 잠깐 마이크 소리만 빔)
     try {
@@ -223,6 +233,7 @@ export function useRealtime() {
           const spk = !(await earphonesConnected());
           const wantBt = btRef.current && !!(await btMicDevice());
           if (session.stopped || (spk === speakerMode && wantBt === usingBt)) return;
+          callLog(`R switch ${spk ? 'speaker' : 'earphone'} bt=${wantBt ? 1 : 0} (was ${speakerMode ? 'speaker' : 'earphone'} bt=${usingBt ? 1 : 0})`);
           if (spk !== speakerMode) {
             const old = refs.current.recorder;
             try { old?.clearOnAudioReady(); await old?.stop(); } catch {}

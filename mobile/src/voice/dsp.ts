@@ -202,6 +202,10 @@ export class InputLevel {
   // 최대 5배 (실시간·통화, 이어폰·스피커 모두, 12-30 하린님). 0.1초 평균이 0.004보다 작은 소리(손가락 스치는 소리 같은 아주 작은 소리)는 안 키움
   constructor(private target = 0.9, private maxGain = 5, private noise = 0.01, private quietRms = 0.004) {}
 
+  /** 기록용: 지금 키우는 배수, 마지막 조각의 원래 크기(peak) */
+  get lastGain() { return this.applied; }
+  lastPeak = 0;
+
   process(x: Float32Array): Float32Array {
     let peak = 0;
     for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
@@ -224,6 +228,7 @@ export class InputLevel {
       y[i] = Math.max(-1, Math.min(1, x[i] * g));
     }
     this.applied = target;
+    this.lastPeak = peak;
     return y;
   }
 }
