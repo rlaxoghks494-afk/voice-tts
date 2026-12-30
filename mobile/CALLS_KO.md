@@ -120,3 +120,10 @@
 - 삼성 음성 녹음(`com.sec.android.app.voicenote`)이 단독 대상이고 연결 시 일반 모드일 때만 적용한다. 통신 장치가 스피커여도 일반 마이크로 열고, 변환된 PCM을 실제 출력 트랙의 채널 수에 맞춘다. [참조 구현](https://github.com/ys05086/rvc-voice-studio-mobile/tree/1fd3bf56a8ec1923184d49d3e5910702ed641a78/android/app/src/main/java/dev/virtualmic)처럼 출력이 실시간보다 20ms 넘게 앞서지 않게 한다. 기기에서 실제로 과속 출력이 발생했는지는 미확인이다.
 - 대기열에 넣은 시점에는 성공을 표시하지 않는다. 기존 기록의 `recIn=1`은 입력에서, `recOut=1`은 출력 트랙이 받은 변환 데이터에서 0이 아닌 바이트가 한 번 이상 확인됐다는 뜻이다. 잡음도 포함될 수 있다. `stalled=1`이면 트랙에서 2초 이상 쓰기가 진행되지 않았다. `sil=1`이면 안드로이드가 녹음 앱의 입력 중 하나 이상을 무음 처리하고 있다. [입력 공유 정책](https://developer.android.com/media/platform/sharing-audio-input)과 [출력 쓰기](https://developer.android.com/reference/android/media/AudioTrack) 참고.
 - API 37 통화 모듈 Kotlin 독립 컴파일, RecorderFeedTest, KeeperPlacementTest, CallGateTest, 타입 검사, callPipe 테스트 7개 통과. 기존 린트 결과와 동일하다. 녹음 앱 파일에 실제로 담겼는지는 별도 재생 검사가 필요하다. 폴드8에서 원음과 변환을 각각 녹음해 재생하고 변환 중 앱 하단 버전을 길게 눌러 얻은 기록에서 같은 시각의 mic, sil, recIn, recOut, stalled를 대조한다.
+
+### 구버전 기록으로 판단할 수 있는 범위
+
+- d691b75의 `A mic=phone`은 기본 전화 이외의 경로에서 휴대폰 마이크를 선택했다는 뜻이다. 대상 앱 이름이나 녹음 성공 여부는 알 수 없다. `P`는 기본 전화, `R`은 앱 자체 실시간 변환 기록이다.
+- `A #` 한 건은 변환 전 입력 0.5초다. `q`는 해당 입력의 RMS가 최대 크기의 0.8% 미만일 때 붙는다. 실제 무음, 작은 소리, 녹음 중 발화 중단을 이 값만으로 구분할 수 없다. `voice`는 모델 처리 시간(ms)이다. `chunk=75`에서는 0.75초씩 모아 처리하므로 모든 입력마다 계산하지 않는다.
+- 구버전에서 연속된 입력과 모델 실행 기록이 있어도 변환된 소리가 녹음 파일에 남았는지는 알 수 없다. `sil` 필드가 없으면 상태 미상이다. `recIn`과 `recOut`은 연결 중 한 번이라도 신호를 감지하면 1로 유지되므로 중간에 신호가 끊겼는지 판단할 때는 해당 구간의 `q`와 `stalled`도 확인한다.
+- 공유되는 최근 600줄에는 여러 실행의 기록이 섞일 수 있다. 재현 시각과 대상 앱을 대조한다. `req`와 `top`은 세로 좌표이므로 손잡이의 가로 쏠림은 `x`와 `target`으로 확인한다.
