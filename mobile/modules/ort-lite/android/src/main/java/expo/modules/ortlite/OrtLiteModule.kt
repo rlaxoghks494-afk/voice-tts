@@ -22,6 +22,11 @@ import java.util.concurrent.atomic.AtomicInteger
 class OrtLiteModule : Module() {
   private val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
   @Volatile private var lastFast = false
+  // 정리해 저장한 모델 (SavedModel). 백업에 들어가지 않는 앱 전용 폴더
+  private val saved by lazy {
+    val ctx = appContext.reactContext ?: throw CodedException("ERR_NO_CONTEXT", "앱을 찾지 못했습니다", null)
+    SavedModel(java.io.File(ctx.noBackupFilesDir, "models-saved"), "${android.os.Build.MODEL} ${android.os.Build.HARDWARE}")
+  }
   private val sessions = ConcurrentHashMap<Int, OrtSession>()
   private val inputs = ConcurrentHashMap<Int, MutableMap<String, OnnxTensor>>()
   private val outputs = ConcurrentHashMap<Int, OrtSession.Result>()
@@ -43,7 +48,7 @@ class OrtLiteModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("OrtLite")
 
-    AsyncFunction("open") { path: String, threads: Int, fast: Boolean ->
+    AsyncFunction("open") { path: String, threads: Int, fast: Boolean, keep: Boolean ->
       val file = path.removePrefix("file://")
       fun options(xnn: Boolean): OrtSession.SessionOptions {
         val opts = OrtSession.SessionOptions()
@@ -56,7 +61,10 @@ class OrtLiteModule : Module() {
         return opts
       }
       // 빠른 계산이 안 되는 기기·모델이면 조용히 기본 계산으로 엽니다
-      val (s, tids) = PerfHint.opening { if (fast) {
+      val (s, tids) = PerfHint.opening { if (keep && !fast) {
+        lastFast = false
+        saved.open(env, file) { OrtSession.SessionOptions().apply { if (threads > 0) setIntraOpNumThreads(threads) } }
+      } else if (fast) {
         try { env.createSession(file, options(true)).also { lastFast = true } }
         catch (_: Throwable) { lastFast = false; env.createSession(file, options(false)) }
       } else { lastFast = false; env.createSession(file, options(false)) } }
@@ -67,6 +75,10 @@ class OrtLiteModule : Module() {
     }
 
     Function("lastFast") { lastFast }
+
+    // 마지막 모델을 저장본으로 열었는지 (앱 기록용), 원본이 지워진 저장본 치우기
+    Function("lastSaved") { saved.last }
+    AsyncFunction("cleanSaved") { saved.clean() }
 
     // 파일 복사 (content:// 또는 file://). 끝까지 다 쓴 뒤에 바이트 수를 돌려줍니다.
     AsyncFunction("copyFile") { from: String, to: String ->

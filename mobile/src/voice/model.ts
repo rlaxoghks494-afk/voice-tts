@@ -7,7 +7,7 @@ import { FCPE_HOP, SWIFT_HOP } from './dsp';
 import { PitchReader, VoiceEngine, VoiceMeta } from './engine';
 import { matchModelFile, MODEL_FILES } from './match';
 import { setEqNative, type VoiceProfile } from './timbre';
-import { setPerfHint } from './callLog';
+import { callLog, setPerfHint } from './callLog';
 
 export { MODEL_FILES };
 
@@ -112,6 +112,7 @@ export function deleteModel(id: string) {
     for (const n of VOICE_FILES) { const f = new File(modelDir(), n); if (f.exists) f.delete(); }
   }
   setActiveModel(listModels()[0]?.id ?? '');
+  void ort().cleanSaved(); // 정리해 저장한 것도 같이 지움
 }
 
 const voiceDir = () => slotDir(activeModelId());
@@ -320,7 +321,7 @@ export async function loadEngine(): Promise<VoiceEngine> {
   };
   // 네이티브 모듈은 필요할 때 불러옵니다. 불러오다 꺼져도 알 수 있게 먼저 적어 둡니다.
   mark('모델 계산 모듈 준비');
-  const { Session, Tensor, fileSize, eqNative, perfHint } = ort();
+  const { Session, Tensor, fileSize, eqNative, perfHint, cleanSaved, lastSaved } = ort();
   setEqNative(eqNative);
   setPerfHint(perfHint);
   let meta = DEFAULT_META;
@@ -331,25 +332,29 @@ export async function loadEngine(): Promise<VoiceEngine> {
       if (m.sr) meta = { ...DEFAULT_META, ...m };
     } catch { /* 기본값 사용 */ }
   }
-  const open = async (name: string, uri?: string, noFast = false) => {
+  await cleanSaved(); // 지운 모델의 저장본
+  const open = async (name: string, uri?: string, noFast = false, keep = false) => {
     mark(name);
-    return Session.create(toPath(uri ?? new File(dir, name).uri), 0, noFast);
+    const t0 = Date.now();
+    const s = await Session.create(toPath(uri ?? new File(dir, name).uri), 0, noFast, keep);
+    if (keep) callLog(`M ${name} ${lastSaved()} ms=${Date.now() - t0}`); // 저장본으로 열렸는지 앱 기록으로 확인
+    return s;
   };
   // 하나씩 열어서 메모리를 한꺼번에 쓰지 않게 하고, 어느 파일에서 문제인지 알 수 있게 합니다.
-  const vec = await open('contentvec.onnx', new File(root, 'contentvec.onnx').uri);
+  const vec = await open('contentvec.onnx', new File(root, 'contentvec.onnx').uri, false, true);
   const ownSwift = new File(dir, 'swift.onnx');
   let f0: Awaited<ReturnType<typeof open>> | null = null;
   let f0Hop = SWIFT_HOP;
   if (pitchKind === 'fcpe') {
     try {
-      f0 = await open('fcpe.onnx', await bundledFcpe());
+      f0 = await open('fcpe.onnx', await bundledFcpe(), false, true);
       f0Hop = FCPE_HOP;
     } catch (e) { console.log(`ENGINE fcpe unavailable ${(e as Error)?.message ?? e}`); }
   }
   f0 ??= await open('swift.onnx', ownSwift.exists ? ownSwift.uri : await bundledSwift());
   // .pth에서 만든 모델(가중치를 voice.weights에 따로 둔 것)은 빠른 계산(XNNPACK)으로 열면 앱이 꺼져서,
   // 목소리 모델만 기본 계산으로 엽니다. 나머지(말 분석·음높이)는 그대로 빠른 계산.
-  const voice = await open('voice.onnx', undefined, (meta as { from?: string }).from === 'pth');
+  const voice = await open('voice.onnx', undefined, (meta as { from?: string }).from === 'pth', true);
   console.log(`ENGINE fast=${ort().lastFast()} pitch=${f0Hop === FCPE_HOP ? 'fcpe' : 'swift'}`);
   // index.onnx는 없어도 됩니다 (있으면 더 닮게)
   const idxFile = new File(dir, 'index.onnx');
