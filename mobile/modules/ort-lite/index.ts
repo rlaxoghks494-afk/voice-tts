@@ -7,6 +7,9 @@ export { toFloat32 };
 
 type Native = {
   open(path: string, threads: number, fast: boolean, keep: boolean): Promise<number>;
+  openPart(path: string, threads: number, stage: string, device: string): Promise<number>;
+  partMatch(id: number): Promise<number>;
+  partPlacement(id: number): Promise<number[]>;
   lastSaved(): string;
   cleanSaved(): Promise<void>;
   lastFast(): boolean;
@@ -71,6 +74,25 @@ export class Session {
   static async create(path: string, threads = 0, noFast = false, keep = false): Promise<Session> {
     return new Session(await getNative().open(path, threads || cores, false, keep));
   }
+
+  /** 모델의 무거운 뒷부분을 GPU나 NPU에서 계산하게 엽니다 (앞부분은 CPU). 안 되면 오류를 냅니다 */
+  static async createPart(path: string, stage: 'vec' | 'voice', device: 'gpu' | 'npu'): Promise<Session> {
+    return new Session(await getNative().openPart(path, cores, stage, device));
+  }
+
+  /** createPart로 연 모델: CPU로 계산한 것과 얼마나 같은지 (1이면 똑같음) */
+  match(feeds: Record<string, Tensor>): Promise<number> {
+    const job = this.queue.then(() => {
+      const n = getNative();
+      for (const [name, t] of Object.entries(feeds)) n.setInput(this.id, name, t.type, [...t.dims], t.data);
+      return n.partMatch(this.id);
+    });
+    this.queue = job.catch(() => {});
+    return job;
+  }
+
+  /** createPart로 연 모델: 지금까지 실제로 [GPU·NPU, CPU]에서 한 계산 수 */
+  placement(): Promise<number[]> { return getNative().partPlacement(this.id); }
 
   /** 한 세션은 한 번에 하나씩만 계산합니다 (입력/출력 버퍼를 같이 쓰므로). */
   run(feeds: Record<string, Tensor>): Promise<Record<string, { data: Float32Array; dims: number[] }>> {

@@ -365,6 +365,12 @@ export async function loadEngine(): Promise<VoiceEngine> {
   return engine;
 }
 
+/** 지금 고른 모델의 무거운 부분을 GPU·NPU로 엽니다 (src/voice/device.ts) */
+export function openPart(stage: 'vec' | 'voice', device: 'gpu' | 'npu') {
+  const file = stage === 'vec' ? new File(modelDir(), 'contentvec.onnx') : new File(voiceDir(), 'voice.onnx');
+  return ort().Session.createPart(toPath(file.uri), stage, device);
+}
+
 /** 녹음 파일로 등록한 녹음을 보관합니다 (업데이트나 음높이 읽기가 바뀌면 자동으로 다시 재려고) */
 export function saveRegistration(samples: Float32Array) {
   const dir = regDir();
