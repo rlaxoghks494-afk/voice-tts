@@ -44,7 +44,10 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
   /** 대상 앱이 마이크를 연 형식과 경로 (통화 기록 mic=에 붙임, 원인 확인용) */
   @Volatile var targetInfo = ""
 
-  fun open(uid: Int, also: Collection<Int> = emptyList(), stereo: Boolean = false) {
+  var recorderFeed: RecorderFeed? = null
+    private set
+
+  fun open(uid: Int, also: Collection<Int> = emptyList(), stereo: Boolean = false, recorder: Boolean = false) {
     channels = if (stereo) 2 else 1
     val root = "android.media.audiopolicy."
     val rule = Class.forName(root + "AudioMixingRule")
@@ -74,6 +77,11 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
     val out = type.getMethod("createAudioTrackSource", mix).invoke(built, channel) as AudioTrack
     track = out
     check(out.state == AudioTrack.STATE_INITIALIZED)
+    if (recorder) {
+      // 실제 트랙의 채널 수에 맞춰 변환된 모노 PCM을 보낸다.
+      channels = out.channelCount.also { check(it in 1..2) }
+      recorderFeed = RecorderFeed(out.sampleRate, channels)
+    }
     out.play()
     warmup()
   }
@@ -101,13 +109,15 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
     return device
   }
 
-  fun capture(samples: (ByteArray) -> Unit, error: () -> Unit) {
+  fun capture(samples: (ByteArray) -> Unit, error: (String) -> Unit) {
     val cellular = phone
     // 인터넷 통화를 스피커로 하면 상대 목소리가 폰 마이크로 다시 들어가 내 목소리로 바뀌어 나갑니다.
     // 스피커일 때만 폰의 메아리 제거가 붙는 통화용 마이크로 받아요(기본 전화 스피커폰과 같은 방식, 12-28 사용자 요청).
     // 수화기·이어폰일 때는 예전처럼 일반 마이크. 통화 중 스피커를 켜고 끄면 마이크를 바로 바꿔 엽니다.
     // 통화용 마이크가 안 열리면 일반 마이크로 (그때는 예전처럼 상대 목소리가 섞일 수 있음)
-    fun speakerOn() = cellular == null && audio.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+    // 일반 녹음에서 선택된 통신 장치가 스피커여도 스피커폰 통화가 아니다.
+    val recorder = recorderFeed
+    fun speakerOn() = recorder == null && cellular == null && audio.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
     fun open(kind: Int): AudioRecord {
       val source = AudioRecord.Builder().setAudioSource(kind)
         .setAudioFormat(AudioFormat.Builder().setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_IN_MONO)
@@ -196,7 +206,12 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
             // 변환을 다시 연결해서 끊겼어요. 내 목소리를 받는 마이크(폰·블루투스)면 그대로 이어 가고, 그 밖의 경로만 멈춥니다
             check(source.routedDevice?.type.let { it == micType || it == AudioDeviceInfo.TYPE_BUILTIN_MIC ||
               it == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it == AudioDeviceInfo.TYPE_BLE_HEADSET })
+            if (recorder != null && silenced == true) {
+              if (!paused) error("안드로이드가 변환용 마이크를 무음 처리 중")
+              return@thread
+            }
             check(if (cellular == null) silenced != true else silenced == false)
+            recorder?.input(input)
             samples(input.copyOf())
             count = 0
           }
@@ -219,15 +234,23 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
             }
           }
           val block = pending ?: silence
-          val wrote = out.write(block, offset, minOf(silence.size,block.size - offset), AudioTrack.WRITE_NON_BLOCKING)
+          val available = minOf(silence.size, block.size - offset)
+          val nowMs = if (recorder == null) 0L else android.os.SystemClock.elapsedRealtime()
+          val size = recorder?.limit(nowMs, available) ?: available
+          if (size == 0) {
+            if (read == 0) Thread.sleep(2)
+            continue
+          }
+          val wrote = out.write(block, offset, size, AudioTrack.WRITE_NON_BLOCKING)
           check(wrote >= 0)
+          recorder?.written(nowMs, pending, offset, wrote)
           if (pending != null) {
             offset += wrote
             if (offset == block.size) { offset = 0; pending = null }
           }
           if (read == 0 && wrote == 0) Thread.sleep(3)
         }
-      } catch (_: Throwable) { if (!paused) error() }
+      } catch (_: Throwable) { if (!paused) error("마이크 오류") }
     }
   }
 

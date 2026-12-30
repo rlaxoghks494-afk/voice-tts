@@ -113,3 +113,10 @@
 - [Android 창 영역](https://developer.android.com/reference/android/view/WindowManager#getMaximumWindowMetrics())과 [입력 포커스 ANR](https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs#no-focused-window)을 참고했다.
 - API 37 기준 통화 모듈 Kotlin 독립 컴파일, KeeperPlacementTest, CallGateTest, 타입 검사 통과. Node 24.24.0 기본 검사 75 통과, 16kHz 비교 2 실패, FCPE 2 생략. 16,000바이트의 데이터 외에 공유 버퍼까지 비교하는 테스트를 확인했다. 버퍼 풀을 8,192바이트로 설정한 추가 검사에서 77 통과, 2 생략. 기존 린트 오류 6개와 경고 61개는 전후 동일하다. 음성 처리와 비교 기준은 변경하지 않았다.
 - 폴드8 실기에서는 커버와 펼친 화면에서 중앙 유지, 통화 중 볼륨 키와 뒤로 가기, 키보드와 마이크 버튼, 통화 종료 후 창 해제 및 ANR 재발 여부를 확인해야 한다. APK는 만들지 않았다.
+
+## 삼성 음성 녹음에서 변환 선택 후 무음
+
+- 내 목소리로는 녹음되고 변환을 선택하면 소리가 들어가지 않는다는 보고다. 실제 기기의 입력 상태와 녹음 파일은 확인하지 못했다.
+- 삼성 음성 녹음(`com.sec.android.app.voicenote`)이 단독 대상이고 연결 시 일반 모드일 때만 적용한다. 통신 장치가 스피커여도 일반 마이크로 열고, 변환된 PCM을 실제 출력 트랙의 채널 수에 맞춘다. [참조 구현](https://github.com/ys05086/rvc-voice-studio-mobile/tree/1fd3bf56a8ec1923184d49d3e5910702ed641a78/android/app/src/main/java/dev/virtualmic)처럼 출력이 실시간보다 20ms 넘게 앞서지 않게 한다. 기기에서 실제로 과속 출력이 발생했는지는 미확인이다.
+- 대기열에 넣은 시점에는 성공을 표시하지 않는다. 기존 기록의 `recIn=1`은 입력에서, `recOut=1`은 출력 트랙이 받은 변환 데이터에서 0이 아닌 바이트가 한 번 이상 확인됐다는 뜻이다. 잡음도 포함될 수 있다. `stalled=1`이면 트랙에서 2초 이상 쓰기가 진행되지 않았다. `sil=1`이면 안드로이드가 녹음 앱의 입력 중 하나 이상을 무음 처리하고 있다. [입력 공유 정책](https://developer.android.com/media/platform/sharing-audio-input)과 [출력 쓰기](https://developer.android.com/reference/android/media/AudioTrack) 참고.
+- API 37 통화 모듈 Kotlin 독립 컴파일, RecorderFeedTest, KeeperPlacementTest, CallGateTest, 타입 검사, callPipe 테스트 7개 통과. 기존 린트 결과와 동일하다. 녹음 앱 파일에 실제로 담겼는지는 별도 재생 검사가 필요하다. 폴드8에서 원음과 변환을 각각 녹음해 재생하고 변환 중 앱 하단 버전을 길게 눌러 얻은 기록에서 같은 시각의 mic, sil, recIn, recOut, stalled를 대조한다.

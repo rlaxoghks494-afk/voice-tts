@@ -95,7 +95,7 @@ class VoiceWorker(private val app: Context) : Binder() {
               received = seq
               mark = SystemClock.elapsedRealtime()
               if (received == 40) retries = 0 // 20초 넘게 잘 이어지면 다시 시작 횟수를 초기화
-              if (received++ == 0) status(if (gate.target == PHONE)
+              if (received++ == 0 && route?.recorderFeed == null) status(if (gate.target == PHONE)
                 "변환 목소리 보내는 중" else "변환 목소리 보내는 중 · 통화 앱 연결 확인됨")
             }
           }
@@ -207,7 +207,8 @@ class VoiceWorker(private val app: Context) : Binder() {
       // 그 앱이 마이크를 연 채널 수(모노/스테레오)에 맞춰 엶: 형식이 다르면 녹음 앱에 빈 소리만 갔을 수 있음 (12-30, 폰 확인 전)
       val idleTarget = audio.mode == AudioManager.MODE_NORMAL
       val stereo = idleTarget && active.any { it.third.clientFormat.channelCount >= 2 }
-      link.open(id, if (idleTarget) emptyList() else recorders, stereo)
+      link.open(id, if (idleTarget) emptyList() else recorders, stereo,
+        recorder = idleTarget && pkg == "com.sec.android.app.voicenote")
       mark = SystemClock.elapsedRealtime()
     } catch (e: Throwable) {
       // 어디서 막혔는지 화면에 보여 줍니다 (원인 찾기용)
@@ -233,11 +234,11 @@ class VoiceWorker(private val app: Context) : Binder() {
           if (gate.accepts(epoch) && !failed) {
             // 조각이 늦어도 앱 쪽에서 건너뛰며 따라잡으므로 5초(10조각) 넘게 밀릴 때만 멈춤
             if (sent - received >= 10) fail("변환 지연")
-            else try { post(INPUT,Bundle().apply { putByteArray("audio",block); putInt("rate",link.rate); putBoolean("phone",link.onPhone); putString("mic",link.micLabel + link.targetInfo) },sent++) }
+            else try { post(INPUT,Bundle().apply { putByteArray("audio",block); putInt("rate",link.rate); putBoolean("phone",link.onPhone); putString("mic",link.micLabel + link.targetInfo + link.recorderFeed?.info().orEmpty()) },sent++) }
             catch (_: Throwable) { shutdown() }
           }
         }
-      }, { handler.post { if (gate.accepts(epoch)) fail("마이크 오류") } })
+      }, { reason -> handler.post { if (gate.accepts(epoch)) fail(reason) } })
       capturing = true
       mark = SystemClock.elapsedRealtime()
       status(if (gate.target == PHONE) "변환 준비 중"
@@ -354,7 +355,8 @@ class VoiceWorker(private val app: Context) : Binder() {
         val linked = own.isNotEmpty() && own.all { link.connected(it.third) }
         // 대상 앱이 마이크를 연 형식·경로·막힘 여부 (바뀔 때만 통화 기록에 남음)
         link.targetInfo = own.firstOrNull()?.third?.let { c ->
-          " to=${c.clientFormat.sampleRate}x${c.clientFormat.channelCount} src=${c.audioSource} dev=${c.audioDevice?.type ?: -1} sil=${if (c.isClientSilenced) 1 else 0} ch=${link.channels}"
+          val silenced = if (link.recorderFeed == null) c.isClientSilenced else own.any { it.third.isClientSilenced }
+          " to=${c.clientFormat.sampleRate}x${c.clientFormat.channelCount} src=${c.audioSource} dev=${c.audioDevice?.type ?: -1} sil=${if (silenced) 1 else 0} ch=${link.channels}"
         } ?: ""
         when {
           audio.isMicrophoneMute -> fail("마이크 음소거")
@@ -362,6 +364,7 @@ class VoiceWorker(private val app: Context) : Binder() {
           !linked -> link.warmup()
           !capturing -> capture(link)
           elapsed > 4000 -> fail("변환 응답 없음")
+          else -> link.recorderFeed?.changedLabel(own.any { it.third.isClientSilenced })?.let { status(it) }
         }
       }
       handler.postDelayed({ poll() },if (probe != null) 40L else if (gate.target == null) 450L else 180L)
