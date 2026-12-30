@@ -21,9 +21,11 @@
               android:taskAffinity="${applicationId}.voicewindow" android:resizeableActivity="true"
               android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
               android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|layoutDirection|locale|touchscreen|colorMode|mcc|mnc">
-      <!-- 코어 지키기용 안 보이는 작은 창: 최소 크기를 적지 않으면 안드로이드가 220dp로 키움. 설정이 바뀌어도 폰이 창을 새로 만들지 않게 configChanges를 넓게 -->
-      <layout android:minWidth="30dp" android:minHeight="30dp"/>
+      <!-- 코어 지키기용 안 보이는 작은 창 (맨 위 가운데, 48x12dp): 최소 크기를 적지 않으면 안드로이드가 220dp로 키움. 설정이 바뀌어도 폰이 창을 새로 만들지 않게 configChanges를 넓게 -->
+      <layout android:minWidth="8dp" android:minHeight="8dp"/>
     </activity>
+    <!-- 통화 팝업만 그리는 서비스: 다른 프로세스라서 작은 창 설정이 팝업에 안 섞임 -->
+    <service android:name=".PopupService" android:exported="false" android:process=":popup"/>
     <service android:name=".CallWatch" android:exported="false" android:stopWithTask="false"
              android:foregroundServiceType="microphone"/>
   </application>

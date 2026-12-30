@@ -79,10 +79,25 @@ class CallWatch : Service(), ServiceConnection {
     }
     override fun onServiceDisconnected(name: ComponentName) { guardBinder = null }
   }
-  private val popup by lazy {
-    VoicePopup(this,{ id,enable ->
-      if (epoch == id) send(SELECT,Bundle().apply { putInt("epoch",id); putBoolean("enable",enable) })
-    }) { pkg -> send(CHOOSE,Bundle().apply { putString("pkg",pkg) }) }
+  // 통화 팝업은 다른 프로세스(PopupService)에서 그림. 코어 지키기용 작은 창(Keeper)은 이 프로세스에. 둘을 완전히 분리 (12-30 하린님)
+  private val popupReply = Messenger(Handler(Looper.getMainLooper()) { msg ->
+    if (!ending) runCatching {
+      when (msg.what) {
+        PopupService.SELECT -> { val id = msg.data.getInt("epoch"); if (epoch == id) send(SELECT,Bundle().apply { putInt("epoch",id); putBoolean("enable",msg.data.getBoolean("enable")) }) }
+        PopupService.CHOOSE -> send(CHOOSE,Bundle().apply { putString("pkg",msg.data.getString("pkg")) })
+      }
+    }
+    true
+  })
+  private fun popupIntent(action: String) = Intent(this,PopupService::class.java).setAction(action).putExtra("reply",popupReply)
+  private val popup = object {
+    fun show(pkg: String, epoch: Int, converting: Boolean, failed: Boolean, label: String, others: List<String>) {
+      startService(popupIntent("show").putExtra("pkg",pkg).putExtra("epoch",epoch).putExtra("converting",converting)
+        .putExtra("failed",failed).putExtra("label",label).putStringArrayListExtra("others",ArrayList(others)))
+      Keeper.start(this@CallWatch)
+    }
+    fun end() { runCatching { startService(popupIntent("end")) }; Keeper.stop() }
+    fun hide() { runCatching { startService(popupIntent("hide")) }; Keeper.stop() }
   }
   private val inbox = Messenger(Handler(Looper.getMainLooper()) { msg ->
     if (msg.sendingUid == 2000 && !ending) runCatching { receive(msg) }.onFailure { finish("전환 오류 · 원음 주의") }
