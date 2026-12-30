@@ -376,3 +376,46 @@ test('음색 맞추기 고정: fix() 뒤에는 조각마다 바뀌지 않음', a
   for (let i = 0; i < a.length; i++) d = Math.max(d, Math.abs(a[i] - b[i]));
   assert.ok(d < 1e-6, `차이 ${d}`);
 });
+
+test('숨소리 막기: 내보낼 구간과 그 앞 0.3초에 음높이가 없으면 무음, 말끝 0.3초 안이면 변환', async () => {
+  const e = await engine();
+  const mk = (voicedMs: number) => {
+    const x = new Float32Array(16000);
+    for (let i = 0; i < voicedMs * 16; i++) x[i] = 0.5 * Math.sin((2 * Math.PI * 220 * i) / 16000);
+    for (let i = voicedMs * 16; i < x.length; i++) x[i] = 0.0004 * Math.sin(i); // 아주 작은 숨소리 (음높이 없음)
+    return x;
+  };
+  const peak = (v: Float32Array) => v.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+  // 1초 창, 뒤 0.44초를 내보냄. 말소리가 0.1초에 끝남 → 내보낼 구간 앞 0.3초(0.26~0.56초)도 조용 → 무음
+  const off = await e.convert(mk(100), { tailFrames: 44, skipUnvoiced: true });
+  assert.equal(off.length, 44 * 400);
+  assert.equal(peak(off), 0);
+  // 말소리가 0.45초에 끝남 → 내보낼 구간(0.56초~) 바로 앞이라 말끝으로 보고 변환 (목소리 모델을 돌림)
+  const v = (e as any).voice; let runs = 0; const run0 = v.run.bind(v); v.run = (...a: any[]) => { runs++; return run0(...a); };
+  await e.convert(mk(450), { tailFrames: 44, skipUnvoiced: true });
+  assert.equal(runs, 1, '말끝은 변환');
+  await e.convert(mk(100), { tailFrames: 44, skipUnvoiced: true });
+  assert.equal(runs, 1, '숨소리만 있으면 목소리 모델을 안 돌림');
+  // 내보낼 구간 안에 말소리가 있으면 당연히 변환
+  const on = await e.convert(mk(800), { tailFrames: 44, skipUnvoiced: true });
+  assert.ok(peak(on) > 0.1, `말소리 ${peak(on)}`);
+  // 옵션이 없으면(TTS) 늘 변환
+  const before = runs;
+  await e.convert(mk(100), { tailFrames: 44 });
+  assert.equal(runs, before + 1, 'TTS는 그대로 변환');
+});
+
+test('마이크 키우기: 말 안 하는 동안엔 더 키우지 않고, 작게 말하면 다시 키움', async () => {
+  const { InputLevel } = await import('../src/voice/dsp');
+  const lv = new InputLevel();
+  const sine = (a: number) => Float32Array.from({ length: 1600 }, (_, i) => a * Math.sin(i / 5));
+  const noise = (a: number) => Float32Array.from({ length: 1600 }, (_, i) => a * Math.sin(i * 1.7) * Math.sin(i * 0.31));
+  const peak = (v: Float32Array) => v.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+  for (let k = 0; k < 10; k++) lv.process(sine(0.3)); // 말소리 peak 0.3 → 3배
+  let g = 0;
+  for (let k = 0; k < 40; k++) { const n = noise(0.012); g = peak(lv.process(n)) / peak(n); } // 4초 조용
+  assert.ok(g < 3.2, `조용한 동안 배수 ${g} (3배에서 안 올라가야 함)`);
+  let y = new Float32Array(0);
+  for (let k = 0; k < 40; k++) y = lv.process(sine(0.1)); // 다시 작게 말함
+  assert.ok(peak(y) > 0.45, `작은 말소리 다시 키움 ${peak(y)}`);
+});

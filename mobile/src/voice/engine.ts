@@ -98,6 +98,8 @@ export type ConvertOptions = {
   tailFrames?: number;
   /** 0~1: 내 녹음에서 찾은 소리 조각을 얼마나 섞을지 (index.onnx가 있을 때) */
   indexRate?: number;
+  /** 음높이가 없는 구간(숨소리 등)은 변환하지 않고 무음 (실시간·통화) */
+  skipUnvoiced?: boolean;
   /** 가볍게: 무거운 index.onnx(1만 묶음) 대신 내 녹음 조각(128묶음)만 찾기 */
   lite?: boolean;
   /** 내 녹음 말소리 조각 섞기를 하지 않음 (통화: 조각마다 0.06초 더 들어서 뺌, 12-29) */
@@ -328,6 +330,13 @@ export class VoiceEngine extends PitchReader {
       f0.set(pitch.subarray(start, start + t));
     }
     const tail = Math.min(t, opts.tailFrames ?? t);
+    // 숨소리·바람 소리 막기 (실시간·통화): 내보낼 구간과 그 앞 0.3초에 음높이가 하나도 없으면(말소리가 아님) 변환하지 않고 무음.
+    // 앞 0.3초를 같이 보는 건 말끝 무성음(ㅅ·ㅎ)을 지키려고. 구간 끝 0.1초는 다음 조각이 다시 만들어서 말 시작 자음도 안 잘림 (12-30 하린님)
+    if (opts.skipUnvoiced) {
+      let voiced = 0;
+      for (let i = Math.max(0, t - tail - 30); i < t; i++) if (f0[i] > 0) voiced++;
+      if (voiced < 3) return new Float32Array(tail * this.outHop);
+    }
     if (opts.pitchTracker) f0.set(smoothF0(f0)); // 실시간: 프레임마다 흔들리는 음높이 다듬기
     f0.set(foldOctaves(f0)); // 몇 프레임만 한 옥타브 튄 것 되돌리기 (떨림 줄이기보다 먼저: 튄 곳이 중간 높이로 섞이지 않게)
     if (opts.steady) f0.set(steadyF0(f0)); // 떨림 줄이기 (켜짐 고정)

@@ -97,7 +97,7 @@ export function useRealtime() {
     queue.connect(ctx.destination);
     queue.start();
 
-    const processor = (speaker: boolean) => new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, expression: params.current.tone.expression, steady: params.current.tone.steady }), engine.outHop, {
+    const processor = (speaker: boolean) => new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, skipUnvoiced: true, expression: params.current.tone.expression, steady: params.current.tone.steady }), engine.outHop, {
       blockFrames: BLOCK_FRAMES, stableJoin: true,
       // 앞쪽 문맥 0.4초 (블록 0.7초 + 문맥 0.4초 = 소리 1초당 1.6초 계산). 1.2초일 때는 0.4초 소리마다 1.6초를 계산해야 해서 폰이 못 따라가 끊겼습니다.
       // 음높이 흔들림은 PitchTracker가 따로 잡아 줍니다.
