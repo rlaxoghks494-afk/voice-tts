@@ -9,15 +9,22 @@ import android.widget.*
 internal class VoicePopup(private val context: Context, val select: (Int,Boolean) -> Unit, val choose: (String) -> Unit) {
   private val window = context.getSystemService(WindowManager::class.java)
   private fun dp(n: Int) = (n * context.resources.displayMetrics.density).toInt()
-  // 보고 만지는 건 예전 팝업 (손잡이 없음, 끌어서 옮기기). 자리는 팝업 왼쪽 위 모서리 하나로 기억 (12-30 하린님)
+  // 보고 만지는 건 예전 팝업 (손잡이 없음, 끌어서 옮기기). 자리는 PopupSpots가 동그라미 왼쪽 위 모서리로 기억 (12-30 하린님)
   private val windowParams = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
     PixelFormat.TRANSLUCENT).apply {
       gravity = Gravity.TOP or Gravity.LEFT
-      x = place.getInt("lx", dp(16)); y = place.getInt("ly", dp(64))
       alpha = 0.7f // 뒤 화면이 비쳐 보이게 (투명도 70%)
     }
   private val place get() = context.getSharedPreferences("voice_popup",0)
+  private val spots = PopupSpots({ if (place.contains(it)) place.getInt(it, 0) else null },
+    { k, v -> place.edit().putInt(k, v).apply() }, dp(16), dp(64))
+  private fun screen() = window.currentWindowMetrics.bounds.let { spots.screen(it.width(), it.height()) }
+  /** 지금 팝업을 그린 화면 (접은 화면/펼친 화면) */
+  private var shownScreen = ""
+  /** 손가락을 대고 있는 동안에는 새로 그리지 않고, 그 사이 바뀐 내용은 뗀 뒤에 한 번 그림 */
+  private var touching = false
+  private var pending = false
   private var view: View? = null
   /** 작은 동그라미(접힘)로 떠 있다가 누르면 펼쳐짐. 다시 보여 줄 때도 상태를 기억 */
   private var expanded = false
@@ -26,26 +33,36 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
   private var shownFor: String? = null
 
   /** 통화가 끝나면 닫고, 다음 통화는 펼친 상태로 시작 */
-  fun end() { hide(); shownFor = null }
+  fun end() { hide(); shownFor = null; spots.closeCard() }
+
+  /** 폴드를 접거나 펴면 그 화면에서 기억한 자리로 */
+  fun screenChanged() { if (view != null && screen() != shownScreen) last?.invoke() }
 
   /** 끌면 옮기고, 거의 안 움직이고 떼면 누른 것으로 봄. 자리는 왼쪽 위 모서리 기준, 화면 밖으로는 안 나감 */
   private fun draggable(v: View, target: () -> View, onTap: () -> Unit) {
     var dx = 0; var dy = 0; var sx = 0f; var sy = 0f; var moved = false
+    val card = expanded
     v.setOnTouchListener { _, e ->
+      val box = target()
+      val lp = box.layoutParams as WindowManager.LayoutParams
       when (e.actionMasked) {
-        MotionEvent.ACTION_DOWN -> { dx = windowParams.x - e.rawX.toInt(); dy = windowParams.y - e.rawY.toInt(); sx = e.rawX; sy = e.rawY; moved = false }
+        MotionEvent.ACTION_DOWN -> { touching = true; dx = lp.x - e.rawX.toInt(); dy = lp.y - e.rawY.toInt(); sx = e.rawX; sy = e.rawY; moved = false }
         MotionEvent.ACTION_MOVE -> {
           if (Math.abs(e.rawX - sx) + Math.abs(e.rawY - sy) > dp(8)) moved = true
-          if (moved) {
-            val box = target()
+          if (moved && touching) {
             val bounds = window.currentWindowMetrics.bounds
-            windowParams.x = (e.rawX.toInt()+dx).coerceIn(0,(bounds.width()-box.width).coerceAtLeast(0))
-            windowParams.y = (e.rawY.toInt()+dy).coerceIn(0,(bounds.height()-box.height).coerceAtLeast(0))
-            val lp = WindowManager.LayoutParams().apply { copyFrom(box.layoutParams as WindowManager.LayoutParams); x = windowParams.x; y = windowParams.y }
+            lp.x = (e.rawX.toInt()+dx).coerceIn(0,(bounds.width()-box.width).coerceAtLeast(0))
+            lp.y = (e.rawY.toInt()+dy).coerceIn(0,(bounds.height()-box.height).coerceAtLeast(0))
             runCatching { window.updateViewLayout(box,lp) }
           }
         }
-        MotionEvent.ACTION_UP -> if (!moved) onTap() else place.edit().putInt("lx",windowParams.x).putInt("ly",windowParams.y).apply()
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (touching) {
+          touching = false
+          val redraw = pending; pending = false
+          // 끄는 동안 화면을 접거나 폈으면 그 자리는 저장하지 않음
+          if (moved && screen() == shownScreen) spots.moved(shownScreen, card, lp.x, lp.y)
+          if (!moved && e.actionMasked == MotionEvent.ACTION_UP) onTap() else if (redraw) last?.invoke()
+        }
       }
       true
     }
@@ -55,7 +72,7 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
     context.packageManager.run { getApplicationLabel(getApplicationInfo(pkg,0)).toString() }
   }.getOrDefault(pkg)
 
-  private fun overlayHide() { view?.let { window.removeViewImmediate(it) }; view = null }
+  private fun overlayHide() { touching = false; pending = false; view?.let { window.removeViewImmediate(it) }; view = null }
   fun hide() { overlayHide() }
 
   private var pkg = ""; private var epoch = 0; private var converting = false; private var failed = false
@@ -63,6 +80,7 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
 
   fun show(pkg: String, epoch: Int, converting: Boolean, failed: Boolean, label: String, others: List<String> = emptyList()) {
     last = { show(pkg, epoch, converting, failed, label, others) }
+    if (touching && view != null) { pending = true; return }
     if (pkg != shownFor) { shownFor = pkg; expanded = true } // 통화 시작: 펼쳐서 바로 고를 수 있게
     this.pkg = pkg; this.epoch = epoch; this.converting = converting; this.failed = failed; this.label = label; this.others = others
     overlayHide()
@@ -71,11 +89,13 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
     val screen = window.currentWindowMetrics.bounds
     v.measure(View.MeasureSpec.makeMeasureSpec(screen.width(), View.MeasureSpec.AT_MOST), View.MeasureSpec.UNSPECIFIED)
     val w = if (expanded) v.measuredWidth else dp(30); val h = if (expanded) v.measuredHeight else dp(30)
+    shownScreen = screen()
+    val spot = spots.at(shownScreen, expanded)
     val lp = WindowManager.LayoutParams().apply {
       copyFrom(windowParams)
       if (!expanded) { width = dp(30); height = dp(30) }
-      x = windowParams.x.coerceIn(0, (screen.width() - w).coerceAtLeast(0))
-      y = windowParams.y.coerceIn(0, (screen.height() - h).coerceAtLeast(0))
+      x = spot.first.coerceIn(0, (screen.width() - w).coerceAtLeast(0))
+      y = spot.second.coerceIn(0, (screen.height() - h).coerceAtLeast(0))
     }
     window.addView(v, lp)
     view = v
