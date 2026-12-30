@@ -51,7 +51,6 @@ export function useRealtime() {
   const btRef = useRef(false);
   const refs = useRef<{ recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean; playback: SpeakerPlayback }; route?: { remove(): void }; restart?: () => Promise<void> }>({});
 
-  const startRef = useRef<((engine: VoiceEngine, semitones: number, indexRate?: number, profile?: VoiceProfile | null, tone?: Tone, btMic?: boolean, ambientGate?: boolean) => Promise<void>) | null>(null);
   const stop = useCallback(async () => {
     const r = refs.current;
     if (r.session) { r.session.stopped = true; r.session.playback.stop(); }
@@ -77,7 +76,7 @@ export function useRealtime() {
 
   const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, tone: Tone = DEFAULT_TONE, btMic = false, ambientGate = false): Promise<void> => {
     params.current = { semitones, indexRate, profile, tone, ambientGate };
-    const speakerMode = !(await earphonesConnected());
+    let speakerMode = !(await earphonesConnected());
     const bright = new Brightness(engine.sr);
     const deEss = new DeEsser(engine.sr);
     const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
@@ -107,7 +106,7 @@ export function useRealtime() {
     const playback = new SpeakerPlayback();
     // 스피커 모드인데 폰에 메아리 제거가 없으면: 변환 목소리가 나오는 동안은 마이크를 쓰지 않아요 (계속 맴도는 것 막기).
     // 메아리 제거가 있으면 이어폰과 똑같이 계속 받습니다
-    const echoGuard = speakerMode && !aecAvailable();
+    const aec = aecAvailable();
     let proc = processor(false);
     let pending: Float32Array[] = [];
     let primed = false;
@@ -141,32 +140,37 @@ export function useRealtime() {
 
     let busy = Promise.resolve();
     // 스피커로 나올 때는 마이크 소리를 최대 5배까지만 키움 (12배면 남은 메아리까지 커져서 다시 변환됨, 12-29 하린님). 이어폰은 12배 그대로
-    const level = speakerMode ? new InputLevel(0.9, 5) : new InputLevel();
+    const makeLevel = (spk: boolean) => (spk ? new InputLevel(0.9, 5) : new InputLevel());
+    let level = makeLevel(speakerMode);
     const gate = new NoiseGate(3, 0.006, 0.05); // 통화와 같은 값
     const session = { stopped: false, playback };
     // 블루투스 이어폰 마이크는 전화 음질(SCO, 8~16kHz + 잡음 제거)이라 발음이 뭉개질 수 있어
     // 기본은 폰 내장 마이크로 받습니다. 옵션을 켜도 블루투스 이어폰(마이크 있는 것)이 연결돼 있을 때만 그 마이크를 쓰고,
     // 없으면 오류 없이 폰 마이크 (12-30 하린님)
     btRef.current = btMic;
-    const bt = btMic ? await btMicDevice() : null;
     let usingBt = false;
-    try {
-      if (bt) { await AudioManager.setInputDevice(bt.id); usingBt = true; }
-      else {
-        const info = await AudioManager.getDevicesInfo();
-        const builtIn = info.availableInputs.find((d) => d.category === 'Built-in Mic');
-        if (builtIn) await AudioManager.setInputDevice(builtIn.id);
+    /** 마이크 고르기: 블루투스 옵션이 켜져 있고 블루투스 이어폰 마이크가 있으면 그것, 아니면 폰 내장 마이크 */
+    const pickMic = async (wantBt: boolean) => {
+      const bt = wantBt ? await btMicDevice() : null;
+      let ok = false;
+      try {
+        if (bt) { await AudioManager.setInputDevice(bt.id); ok = true; }
+        else {
+          const info = await AudioManager.getDevicesInfo();
+          const builtIn = info.availableInputs.find((d) => d.category === 'Built-in Mic');
+          if (builtIn) await AudioManager.setInputDevice(builtIn.id);
+        }
+      } catch {
+        /* 고를 수 없으면 기본 마이크 */
       }
-    } catch {
-      /* 고를 수 없으면 기본 마이크 */
-    }
-    setMic(usingBt ? 'earphone' : 'phone');
-    // 스피커 모드만 메아리 제거가 붙은 마이크 (이어폰은 스피커로 나오는 소리가 없어서 그대로)
-    const recorder = new AudioRecorder(speakerMode ? { androidInputPreset: 'voiceCommunication' } : undefined);
-    refs.current = { recorder, ctx, queue, session };
-    recorder.onAudioReady({ sampleRate: SR_16K, bufferLength: 1600, channelCount: 1 }, ({ buffer }) => {
+      usingBt = ok;
+      setMic(ok ? 'earphone' : 'phone');
+    };
+    await pickMic(btMic);
+    const onAudio = ({ buffer }: { buffer: { getChannelData(c: number): Float32Array; sampleRate: number } }) => {
       if (session.stopped || playback.blocked) return;
-      if (echoGuard && ctx.currentTime < queuedUntil + 0.2) return;
+      // 스피커인데 폰에 메아리 제거가 없으면 변환 목소리가 나오는 동안 마이크를 안 씀
+      if (speakerMode && !aec && ctx.currentTime < queuedUntil + 0.2) return;
       const data = buffer.getChannelData(0);
       const x = buffer.sampleRate === SR_16K ? Float32Array.from(data) : resample(data, buffer.sampleRate, SR_16K);
       const packet = { audio: x };
@@ -188,8 +192,16 @@ export function useRealtime() {
           stop();
         }
       });
-    });
-    const res = await recorder.start();
+    };
+    // 스피커 모드만 메아리 제거가 붙은 마이크 (이어폰은 스피커로 나오는 소리가 없어서 그대로)
+    const openRecorder = async (spk: boolean) => {
+      const rec = new AudioRecorder(spk ? { androidInputPreset: 'voiceCommunication' } : undefined);
+      refs.current.recorder = rec;
+      rec.onAudioReady({ sampleRate: SR_16K, bufferLength: 1600, channelCount: 1 }, onAudio as any);
+      return { rec, res: await rec.start() };
+    };
+    refs.current = { ctx, queue, session };
+    const { res } = await openRecorder(speakerMode);
     if (session.stopped) return;
     if (res.status === 'error') {
       await stop();
@@ -198,28 +210,39 @@ export function useRealtime() {
       return;
     }
     setStatus('live');
-    // 이어폰을 끼거나 빼면: 맞는 방식(스피커=메아리 제거, 이어폰=그대로)으로 다시 시작
+    // 이어폰을 끼거나 빼면, 또는 도중에 블루투스 마이크 옵션을 바꾸면: 변환은 멈추지 않고 마이크만 바꿔 끼움 (12-30 하린님 "항상 유지되게").
+    // 소리 내보내기·변환 상태·재생 대기열은 그대로. 스피커↔이어폰이 바뀌면 메아리 제거 켜고 끄기 때문에 마이크만 새로 엶 (그 사이 잠깐 마이크 소리만 빔)
     try {
       const { AudioManager: AM } = require('react-native-audio-api') as typeof import('react-native-audio-api');
       let switching = false;
       const restart = async () => {
         if (switching || session.stopped) return;
-        const now = !(await earphonesConnected());
-        const wantBt = btRef.current && !!(await btMicDevice());
-        if ((now === speakerMode && wantBt === usingBt) || session.stopped) return;
         switching = true;
-        await stop();
-        const p = params.current;
-        await startRef.current?.(engine, p.semitones, p.indexRate, p.profile, p.tone, btRef.current, p.ambientGate);
+        try {
+          const spk = !(await earphonesConnected());
+          const wantBt = btRef.current && !!(await btMicDevice());
+          if (session.stopped || (spk === speakerMode && wantBt === usingBt)) return;
+          if (spk !== speakerMode) {
+            const old = refs.current.recorder;
+            try { old?.clearOnAudioReady(); await old?.stop(); } catch {}
+            if (session.stopped) return;
+            speakerMode = spk;
+            level = makeLevel(spk);
+            await pickMic(wantBt);
+            const { res: r2 } = await openRecorder(spk);
+            if (r2.status === 'error' && !session.stopped) { await stop(); setError(`녹음을 다시 열지 못했습니다: ${r2.message}`); setStatus('error'); }
+          } else {
+            // 블루투스 마이크만 바뀜: 녹음은 이어진 채로 마이크만 옮김
+            await pickMic(wantBt);
+          }
+        } finally { switching = false; }
       };
-      // 이어폰을 끼거나 빼면, 또는 도중에 블루투스 마이크 옵션을 바꾸면 맞는 마이크·방식으로 바로 다시 이어서 변환
-      refs.current.route = AM.addSystemEventListener('routeChange', restart);
+      refs.current.route = AM.addSystemEventListener('routeChange', () => { void restart(); });
       refs.current.restart = restart;
     } catch { /* 못 들으면 처음 방식 그대로 */ }
   }, [stop]);
-  startRef.current = start;
 
-  /** 블루투스 마이크 옵션은 변환 중에도 바꿀 수 있음: 실제로 쓰는 마이크가 달라질 때만 잠깐 다시 시작 */
+  /** 블루투스 마이크 옵션은 변환 중에도 바꿀 수 있음: 변환은 이어지고 마이크만 바뀜 */
   const setBtMic = useCallback((on: boolean) => { btRef.current = on; void refs.current.restart?.(); }, []);
   return { status, error, lagMs, playing, mic, start, stop, setParams, setBtMic };
 }
