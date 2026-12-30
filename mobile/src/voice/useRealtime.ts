@@ -114,9 +114,10 @@ export function useRealtime() {
     };
     const processor = (speaker: boolean) => new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, pitchCap: params.current.profile?.pitchHz, isEcho, expression: params.current.tone.expression, steady: params.current.tone.steady }), engine.outHop, {
       blockFrames: BLOCK_FRAMES, stableJoin: true,
-      // 앞쪽 문맥 0.4초 (블록 0.7초 + 문맥 0.4초 = 소리 1초당 1.6초 계산). 1.2초일 때는 0.4초 소리마다 1.6초를 계산해야 해서 폰이 못 따라가 끊겼습니다.
+      // 앞쪽 문맥 1초 (블록 0.7초 + 문맥 1초). 0.4초일 때는 이어 말하면 "기능"이 "지능"처럼 뭉개져 늘렸습니다 (12-30 하린님).
+      // 문맥은 말 분석에만 더 쓰이고, 목소리는 내보낼 길이만 만듭니다. 말이 더 늦어지지는 않습니다.
       // 음높이 흔들림은 PitchTracker가 따로 잡아 줍니다.
-      contextFrames: 40,
+      contextFrames: 100,
       silenceRms: 0.005,
     });
     const playback = new SpeakerPlayback();
