@@ -8,6 +8,7 @@ import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
+import android.view.WindowInsets
 import android.view.WindowManager
 
 /**
@@ -66,21 +67,23 @@ internal object Keeper {
       // 화면 맨 위 가운데, 상태 줄 바로 아래에 가늘고 납작하게 고정 (켜져 있기만 하면 됨, 12-30 하린님)
       // 앱 프로세스가 작은 창의 설정을 받아도 전체 표시 영역을 기준으로 계산한다.
       // 실제 오버레이를 추가하지 않고 기본 디스플레이의 측정용 Context만 통화 중 재사용한다.
-      val ui = metricsContext ?: run {
-        val display = checkNotNull(c.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY))
-        c.createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
-          .also { metricsContext = it }
-      }
+      val ui = measure(c)
       val screen = ui.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
       val w = dp(ui, 48)
       val left = placement.left(screen.left, screen.width(), w)
-      req = screen.top + statusBar(ui); landedTop = -1; settledTarget = -1
+      req = topOf(ui)
       val bounds = Rect(left, req, left + w, req + dp(ui, 12))
       val opts = ActivityOptions.makeBasic().setLaunchBounds(bounds)
       c.startActivity(Intent(c, VoiceWindow::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION), opts.toBundle())
     }.onFailure { opening = false; mode = "overlay(launch-fail)" }
     if (opening) main.postDelayed(timeout, 5000)
+  }
+
+  private fun measure(c: Context) = metricsContext ?: run {
+    val display = checkNotNull(c.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY))
+    c.createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+      .also { metricsContext = it }
   }
 
   internal fun attached(win: VoiceWindow) {
@@ -91,22 +94,17 @@ internal object Keeper {
     mode = "keeper req=$req"
   }
 
-  // ── 막대 높이 (12-30 하린님: 내려갔다 올라갔다 하지 않게). 상단바 높이로 한 번만 띄우고, 폰이 놓은 높이를 그대로 씀.
+  // ── 막대 높이 (12-30 하린님: 내려갔다 올라갔다 하지 않게). 상단바 높이로 띄우고, 폰이 통화 중(접고 펼 때 등) 내려놓으면 다시 맨 위로 올림.
   // 105px(상단바보다 위)로 요청하면 폰이 158px로 내려놓아서, 110px로 다시 띄우느라 통화 시작마다 오르내렸음 (1.0.23 기록).
   /** 이번에 요청한 위쪽 위치(px) */
   private var req = -1
-  /** 이번 창이 실제로 놓인 위쪽 위치(px). 2초 자리 확인은 이 높이를 기준으로 봄 */
-  private var landedTop = -1
-  /** landedTop을 읽은 화면의 가운데. 접거나 펴면 폰이 옮긴 높이를 새 기준으로 받아들임 */
-  private var settledTarget = -1
 
   private fun statusBar(c: Context) = c.resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) c.resources.getDimensionPixelSize(it) else dp(c, 24) }
 
-  /** 창이 자리를 잡은 뒤(1.5초) 실제 높이를 받음 */
-  internal fun landed(actual: Rect) {
-    val top = actual.top
-    landedTop = top
-    mode = "keeper req=$req top=$top x=${actual.centerX()}"
+  /** 지금 화면에서 손잡이를 둘 맨 위: 상단바 바로 아래. 이보다 위로 요청하면 폰이 48px쯤 아래로 내려놓음 */
+  private fun topOf(ui: Context): Int {
+    val m = ui.getSystemService(WindowManager::class.java).maximumWindowMetrics
+    return m.bounds.top + maxOf(statusBar(ui), m.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top)
   }
 
   internal fun checkPosition(win: VoiceWindow) {
@@ -115,10 +113,10 @@ internal object Keeper {
     val actual = wm.currentWindowMetrics.bounds
     val target = wm.maximumWindowMetrics.bounds.centerX()
     val tolerance = 24 * win.resources.displayMetrics.density
-    if (settledTarget != target) { settledTarget = target; landedTop = actual.top }
     val x = actual.centerX()
     mode = "keeper req=$req top=${actual.top} x=$x target=$target"
-    if (placement.shouldRecenter(x, target, actual.top, landedTop, tolerance)) {
+    val low = placement.shouldRaise(target, actual.top, topOf(measure(win.applicationContext)))
+    if (low || placement.shouldRecenter(x, target, actual.top, actual.top, tolerance)) {
       closing = win
       win.finish()
     }
