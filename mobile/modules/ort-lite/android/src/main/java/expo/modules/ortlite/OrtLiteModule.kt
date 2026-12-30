@@ -56,12 +56,13 @@ class OrtLiteModule : Module() {
         return opts
       }
       // 빠른 계산이 안 되는 기기·모델이면 조용히 기본 계산으로 엽니다
-      val s = if (fast) {
+      val (s, tids) = PerfHint.opening { if (fast) {
         try { env.createSession(file, options(true)).also { lastFast = true } }
         catch (_: Throwable) { lastFast = false; env.createSession(file, options(false)) }
-      } else { lastFast = false; env.createSession(file, options(false)) }
+      } else { lastFast = false; env.createSession(file, options(false)) } }
       val id = nextId.getAndIncrement()
       sessions[id] = s
+      PerfHint.add(id, tids)
       id
     }
 
@@ -109,6 +110,7 @@ class OrtLiteModule : Module() {
     // shrink: 긴 소리(글 읽기·녹음 등록)를 계산한 뒤 쓰고 남은 메모리를 바로 폰에 돌려줌 (ONNX Runtime 기능, 결과 값은 같음)
     AsyncFunction("run") { id: Int, shrink: Boolean ->
       val s = session(id)
+      PerfHint.running()
       clearOutputs(id)
       val feeds = inputs[id] ?: throw CodedException("ERR_NO_INPUT", "입력이 없습니다", null)
       val result = if (!shrink) s.run(feeds) else try {
@@ -164,7 +166,11 @@ class OrtLiteModule : Module() {
       Unit
     }
 
+    // 조각 길이와 걸린 시간을 폰에 알림 (PerfHint). 돌려주는 상태는 앱 기록에 남김
+    Function("perfHint") { blockMs: Int, actualMs: Int -> PerfHint.report(appContext.reactContext, blockMs, actualMs) }
+
     Function("close") { id: Int ->
+      PerfHint.remove(id)
       clearInputs(id)
       clearOutputs(id)
       sessions.remove(id)?.close()

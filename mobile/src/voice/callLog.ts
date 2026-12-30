@@ -15,6 +15,15 @@ let perfHook: () => string = () => '';
 export function setPerfGetter(fn: () => string) { perfHook = fn; }
 export function perfInfo() { try { return perfHook(); } catch { return '?'; } }
 
+let hintHook: ((blockMs: number, actualMs: number) => string) | null = null;
+/** 안드로이드 성능 힌트 (모델을 열 때 연결) */
+export function setPerfHint(fn: typeof hintHook) { hintHook = fn; }
+/** 변환한 조각의 길이와 걸린 시간을 폰에 알리고, 기록에 남길 상태를 돌려줍니다. 실패해도 변환에는 영향 없음 */
+export function reportWork(blockMs: number, actualMs: number): string {
+  if (!hintHook) return '';
+  try { return ` hint=${hintHook(blockMs, actualMs)}`; } catch { return ' hint=err'; }
+}
+
 export function setCallLogSaver(fn: (text: string) => void) { saveHook = fn; }
 
 export function callLog(line: string) {

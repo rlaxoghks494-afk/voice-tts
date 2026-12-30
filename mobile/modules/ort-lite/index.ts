@@ -15,6 +15,7 @@ type Native = {
   outputDims(id: number, name: string): number[];
   outputData(id: number, name: string): Uint8Array;
   outputType(id: number, name: string): string;
+  perfHint(blockMs: number, actualMs: number): string;
   close(id: number): void;
   fileSize(path: string): number;
   copyFile(from: string, to: string): Promise<number>;
@@ -37,6 +38,9 @@ export const eqNative = {
   eqBands: (x: Float32Array, sr: number, nfft: number, edges: Float64Array, bands: Float64Array) => getNative().eqBands(x, sr, nfft, edges, bands),
   eqFilter: (taps: Float32Array, input: Float32Array, output: Float32Array) => getNative().eqFilter(taps, input, output),
 };
+
+/** 안드로이드 성능 힌트: 조각 길이와 걸린 시간을 폰에 알림 (src/voice/callLog.ts의 reportWork) */
+export const perfHint = (blockMs: number, actualMs: number) => getNative().perfHint(Math.round(blockMs), Math.round(actualMs));
 
 /** 파일을 끝까지 복사하고 바이트 수를 돌려줍니다 (content:// 도 됩니다). */
 export function copyFile(from: string, to: string): Promise<number> {

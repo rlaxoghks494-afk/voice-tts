@@ -118,3 +118,29 @@ test('계산이 느려져도 닮은 정도 설정을 그대로 씀', async () =>
     }
   } finally { Date.now = realNow; }
 });
+
+test('성능 힌트: 실제로 변환한 조각만 알리고, 상태를 기록에 남기며, 실패해도 소리는 그대로 나감', async () => {
+  const { callLogText, setPerfHint } = await import('../src/voice/callLog');
+  const loud = Buffer.from(new Int16Array(8000).fill(8000).buffer).toString('base64');
+  const go = async () => {
+    const { pipe, settings, outputs } = setup(async () => new Float32Array(0));
+    let converts = 0;
+    const engine: any = { sr: 40000, outHop: 400, lastTiming: { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 } };
+    engine.convert = async (_: Float32Array, o: { tailFrames: number }) => { converts++; engine.lastTiming = { vec: 5, index: 0, mine: 0, pitch: 0, voice: 0 }; return new Float32Array(o.tailFrames * 400); };
+    settings.engine = engine; settings.chunk = 75;
+    for (let seq = 0; seq < 9; seq++) await pipe.push({ key: 'A', seq, pcm: loud }, settings);
+    assert.ok(outputs.every((o) => o.length === 48000));
+    return converts;
+  };
+  try {
+    const blocks: number[] = [];
+    setPerfHint((block) => { blocks.push(block); return 'on3'; });
+    const converts = await go();
+    assert.ok(converts > 0 && converts < 9);
+    assert.deepEqual(blocks, new Array(converts).fill(750));
+    assert.match(callLogText(), / hint=on3$/m);
+    setPerfHint(() => { throw new Error('x'); });
+    await go();
+    assert.match(callLogText(), / hint=err$/m);
+  } finally { setPerfHint(null); }
+});
