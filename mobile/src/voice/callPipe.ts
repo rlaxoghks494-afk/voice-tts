@@ -30,9 +30,10 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
     // 통화: 녹음 조각 섞기와 '가벼운 모드'는 빼고 1.0.8처럼 조각마다 0.06초 아낌 (12-29)
     tailFrames, pitchTracker, pitchCap: profile?.pitchHz, indexRate: params.indexRate, noMine: true, semitones: params.semitones,
     target: profile ?? undefined, expression: params.tone.expression, steady: params.tone.steady,
-  }), engine.outHop, { blockFrames: chunk, contextFrames: chunk === 50 ? 50 : 30, stableJoin: true });
+  }), engine.outHop, { blockFrames: chunk, contextFrames: chunk === 50 ? 50 : 150, stableJoin: true });
   const grouped = chunk !== 50;
-  // 앱 통화(0.75초 조각)는 앞 문맥을 0.3초로 줄여 계산을 20%쯤 덜 합니다 (조금 더 빨리 나가고 덜 밀림, 12-28 고정).
+  // 통화(0.75초 조각)는 앞 문맥 1.5초. 0.3초일 때는 이어 말하면 '바보'·'기능'이 뭉개져 늘렸습니다 (12-30 하린님).
+  // 문맥은 말 분석에만 더 쓰이고, 목소리는 내보낼 길이만 만듭니다. 말이 나가는 때는 그대로입니다.
   // 기본 전화(0.5초)는 1.0.5 그대로 0.5초
   // 긴 조각: 통화 쪽은 계속 0.5초씩 주고받고, 변환은 chunk만큼 모일 때마다 한 번에 합니다.
   // 나온 소리는 여기 쌓아 두고 0.5초씩 꺼내 보냅니다 (처음에 0.5초 무음을 깔아 늦게 나가는 대신 끊기지 않게).
@@ -140,7 +141,7 @@ export class CallPipe {
   push({ key, seq, pcm, rate = 48000, phone = false, mic = '' }: Packet, settings: CallSettings) {
     // 쓰는 마이크가 바뀌면 통화 기록에 남김 (블루투스 마이크 옵션·이어폰 연결, 폰에서만 확인 가능)
     if (mic && mic !== this.lastMic) { callLog(`${phone ? 'P' : 'A'} mic=${mic}${this.lastMic ? ` (was ${this.lastMic})` : ''}`); this.lastMic = mic; }
-    // 기본 전화도 앱 통화처럼 0.75초씩 묶어 계산 (앞 문맥 0.3초). 1초당 계산이 줄어 0.5초 안에 끝나게 (12-29 사용자 선택)
+    // 기본 전화도 앱 통화처럼 0.75초씩 묶어 계산 (앞 문맥 1.5초). 1초당 계산이 줄어 0.5초 안에 끝나게 (12-29 사용자 선택)
     const want = settings.chunk ?? 50;
     this.waiting++;
     this.queue = this.queue.then(async () => {
