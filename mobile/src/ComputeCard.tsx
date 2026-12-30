@@ -13,6 +13,7 @@ const CHOICES: Choice[] = [
   { vec: 'npu', voice: 'gpu' },
   { vec: 'cpu', voice: 'gpu' },
   { vec: 'npu', voice: 'cpu' },
+  { vec: 'npu', voice: 'npu' },
 ];
 const label = (c: Choice) => `말 분석 ${c.vec.toUpperCase()} + 목소리 ${c.voice.toUpperCase()}`;
 const key = (c: Choice) => `${c.vec}/${c.voice}`;
