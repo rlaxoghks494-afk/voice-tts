@@ -72,8 +72,14 @@ for (const rate of [48000, 16000]) {
       let maxDiff = 0, energy = 0;
       for (let i = 0; i < now.length; i++) {
         assert.ok(now[i] && ref[i], `조각 ${i} 비어 있음`);
-        const a = new Int16Array(Buffer.from(now[i], 'base64').buffer.slice(0));
-        const b = new Int16Array(Buffer.from(ref[i], 'base64').buffer.slice(0));
+        // Buffer가 공유하는 풀에서 이 패킷에 속한 0.5초만 비교한다.
+        const pcm = (base64: string) => {
+          const buf = Buffer.from(base64, 'base64');
+          assert.equal(buf.byteLength, rate);
+          return new Int16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2);
+        };
+        const a = pcm(now[i]);
+        const b = pcm(ref[i]);
         assert.equal(a.length, b.length);
         for (let k = 0; k < a.length; k++) { maxDiff = Math.max(maxDiff, Math.abs(a[k] - b[k])); energy += Math.abs(b[k]); }
       }
