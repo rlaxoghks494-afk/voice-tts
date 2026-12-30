@@ -33,7 +33,7 @@ class VoiceWindow : Activity() {
     }
     current = this
     Keeper.attached(this)
-    main.postDelayed({ if (current === this && !isFinishing) Keeper.landed(this, windowManager.currentWindowMetrics.bounds) }, 1500)
+    main.postDelayed({ if (current === this && !isFinishing) Keeper.landed(windowManager.currentWindowMetrics.bounds) }, 1500)
     main.postDelayed(check, 3000)
   }
 
