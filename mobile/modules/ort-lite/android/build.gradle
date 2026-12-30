@@ -28,7 +28,7 @@ def copyNpuLibs = tasks.register("copyNpuLibs", Sync) {
   includeEmptyDirs = false
   into npuLibsDir
 }
-android.sourceSets.main.jniLibs.srcDir npuLibsDir
+android.sourceSets.main.jniLibs.srcDir npuLibsDir.get().asFile
 tasks.named("preBuild") { dependsOn copyNpuLibs }
 
 dependencies {
