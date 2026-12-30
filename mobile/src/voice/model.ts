@@ -6,7 +6,7 @@ import { decodeMine, encodeMine, kmeans, MINE_K, type MineFeats } from './mine';
 import { FCPE_HOP, SWIFT_HOP } from './dsp';
 import { PitchReader, VoiceEngine, VoiceMeta } from './engine';
 import { matchModelFile, MODEL_FILES } from './match';
-import type { VoiceProfile } from './timbre';
+import { setEqNative, type VoiceProfile } from './timbre';
 
 export { MODEL_FILES };
 
@@ -319,7 +319,8 @@ export async function loadEngine(): Promise<VoiceEngine> {
   };
   // 네이티브 모듈은 필요할 때 불러옵니다. 불러오다 꺼져도 알 수 있게 먼저 적어 둡니다.
   mark('모델 계산 모듈 준비');
-  const { Session, Tensor, fileSize } = ort();
+  const { Session, Tensor, fileSize, eqNative } = ort();
+  setEqNative(eqNative);
   let meta = DEFAULT_META;
   const json = new File(dir, 'voice.json');
   if (json.exists) {

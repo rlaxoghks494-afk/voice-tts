@@ -3,14 +3,24 @@ package expo.modules.callvoice
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import java.io.File
 
 /** 통화가 느려지는 원인을 가르기 위한 기록용 값. 읽지 못하는 값은 '?'로 남김 (안드로이드가 막을 수 있음) */
 internal object PerfInfo {
   private var last = HashMap<String, Long>()
+  private var readAt = 0L
   private fun read(path: String): String? = runCatching { File(path).readText().trim() }.getOrNull()
 
+  /** 온도·코어 상태는 읽는 데 몇 ms가 들어 5초에 한 번만 읽고, 그 사이 줄에는 창 상태(win)만 남깁니다 (12-30 하린님) */
   fun read(ctx: Context): String {
+    val now = SystemClock.elapsedRealtime()
+    if (readAt != 0L && now - readAt < 5000) return "win=${Keeper.mode}"
+    readAt = now
+    return "${system(ctx)} win=${Keeper.mode}"
+  }
+
+  private fun system(ctx: Context): String {
     val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
     val thermal = runCatching { pm.currentThermalStatus.toString() }.getOrDefault("?")
     val headroom = if (Build.VERSION.SDK_INT >= 30)
@@ -33,6 +43,6 @@ internal object PerfInfo {
     val freq = (0 until Runtime.getRuntime().availableProcessors()).joinToString("/") { c ->
       read("/sys/devices/system/cpu/cpu$c/cpufreq/scaling_cur_freq")?.toLongOrNull()?.let { (it / 1000).toString() } ?: "?"
     }
-    return "th=$thermal hr=$headroom cpus=$allowed run=$running mhz=$freq win=${Keeper.mode}"
+    return "th=$thermal hr=$headroom cpus=$allowed run=$running mhz=$freq"
   }
 }

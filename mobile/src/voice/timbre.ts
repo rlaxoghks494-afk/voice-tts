@@ -68,6 +68,27 @@ export function bandPower(x: Float32Array, sr: number, nfft = 1024): { bands: Fl
   return { bands, frames: n };
 }
 
+/** 음색 맞추기의 무거운 계산을 폰의 네이티브(modules/ort-lite의 VoiceEq.kt)에 맡깁니다. 식은 아래 자바스크립트와 같아서
+ *  소리는 그대로고, 0.75초 조각마다 0.1~0.2초 걸리던 것만 줄어듭니다. 연결 전이거나 실패하면 자바스크립트로 계산 (12-30 하린님) */
+export type EqNative = {
+  /** bandPower와 같은 계산. bands에 결과를 쓰고 프레임 수를 돌려줌 */
+  eqBands(x: Float32Array, sr: number, nfft: number, edges: Float64Array, bands: Float64Array): number;
+  /** input(앞 조각 끝 + 이번 조각)에 필터를 적용해 output에 씀 */
+  eqFilter(taps: Float32Array, input: Float32Array, output: Float32Array): void;
+};
+let eqNative: EqNative | null = null;
+export function setEqNative(n: EqNative | null) { eqNative = n; }
+/** 네이티브로 계산했으면 결과, 못 했으면 null (한 번 실패하면 그 뒤로는 자바스크립트로) */
+function tryNative<T>(f: (n: EqNative) => T): T | null {
+  if (!eqNative) return null;
+  try { return f(eqNative); } catch (e) {
+    console.log(`EQ native off ${(e as Error)?.message ?? e}`);
+    eqNative = null;
+    return null;
+  }
+}
+const EDGES64 = Float64Array.from(BAND_EDGES);
+
 export type VoiceProfile = {
   pitchHz: number;   // 평소 높이
   mu: number;        // log2(음높이) 평균
@@ -132,7 +153,10 @@ export class EqMatcher {
   /** 결과 소리를 보고 결과 쪽 평균 음색을 갱신합니다 (실시간은 조각마다 조금씩) */
   observe(y: Float32Array) {
     if (this.fixed) return;
-    const { bands, frames } = bandPower(y, this.sr);
+    const { bands, frames } = tryNative((n) => {
+      const b = new Float64Array(NB);
+      return { bands: b, frames: n.eqBands(y, this.sr, 1024, EDGES64, b) };
+    }) ?? bandPower(y, this.sr);
     if (!frames) return;
     const w = this.outFrames === 0 ? 1 : Math.min(0.3, frames / (this.outFrames + frames));
     for (let b = 0; b < NB; b++) this.out[b] = (1 - w) * this.out[b] + w * bands[b];
@@ -197,10 +221,12 @@ export class EqMatcher {
     buf.set(this.state, 0);
     buf.set(y, M - 1);
     const out = new Float32Array(y.length);
-    for (let n = 0; n < y.length; n++) {
-      let s = 0;
-      for (let k = 0; k < M; k++) s += h[k] * buf[n + M - 1 - k];
-      out[n] = s;
+    if (!tryNative((n) => { n.eqFilter(h, buf, out); return true; })) {
+      for (let n = 0; n < y.length; n++) {
+        let s = 0;
+        for (let k = 0; k < M; k++) s += h[k] * buf[n + M - 1 - k];
+        out[n] = s;
+      }
     }
     this.state = buf.slice(buf.length - (M - 1));
     return out;

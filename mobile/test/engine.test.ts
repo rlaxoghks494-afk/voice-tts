@@ -445,3 +445,24 @@ test('숨소리 막기는 말 첫머리를 안 지움: 큰 소리로 시작한 �
     assert.equal(runs, before + 1, `${k}ms 전에 시작한 말이 지워짐`);
   }
 });
+
+test('음색 맞추기: 네이티브 계산을 쓰고, 실패하면 자바스크립트로 이어서 같은 소리', async () => {
+  const { bandPower, EqMatcher, setEqNative } = await import('../src/voice/timbre');
+  const sr = 40000;
+  const block = (b: number) => Float32Array.from({ length: 30000 }, (_, i) => 0.3 * Math.sin(i * (0.02 + 0.01 * b)) + 0.05 * Math.sin(i * 1.3));
+  const target = Array.from({ length: 24 }, (_, i) => 1 + (i * 7) % 5);
+  const run = () => { const eq = new EqMatcher(target, sr); return [0, 1, 2, 3].map((b) => { const x = block(b); eq.observe(x); return eq.process(x); }); };
+  const want = run();
+  let calls = 0;
+  try {
+    setEqNative({
+      eqBands: (x, rate, nfft, _edges, bands) => { calls++; const r = bandPower(x, rate, nfft); bands.set(r.bands); return r.frames; },
+      eqFilter: (h, x, out) => {
+        if (++calls > 5) throw new Error('실패');
+        for (let n = 0; n < out.length; n++) { let s = 0; for (let k = 0; k < h.length; k++) s += h[k] * x[n + h.length - 1 - k]; out[n] = s; }
+      },
+    });
+    assert.deepEqual(run(), want);
+    assert.equal(calls, 6); // 세 번째 조각의 필터에서 실패한 뒤로는 부르지 않음
+  } finally { setEqNative(null); }
+});

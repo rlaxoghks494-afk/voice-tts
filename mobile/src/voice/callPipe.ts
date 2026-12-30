@@ -24,13 +24,11 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
   // 문턱: 주변 소리 수준을 천천히 따라가다가 그보다 3배 넘게 큰 소리(내 말)만 통과. 닫히면 5%만 남김
   const gate = new NoiseGate(3, 0.006, 0.05);
   let params: CallSettings;
-  // 통화는 0.5초 조각을 0.5초 안에 끝내야 합니다. 밀리기 시작하면(평균 420ms 초과)
-  // 가장 무거운 닮은 정도(인덱스) 계산을 잠시 끄고, 여유가 생기면(300ms 미만) 다시 켭니다.
-  let avgMs = 0;
-  let fast = false;
+  // 닮은 정도(인덱스)는 계산이 밀려도 끄지 않습니다. 폴드8에서 조각마다 13ms쯤이라 꺼도 빨라지지 않는데,
+  // 한 번 느려지면 설정이 80%여도 계속 0%로 변환되던 것 (12-30 하린님)
   const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, {
-    // 통화: 녹음 조각 섞기와 '가벼운 모드'는 빼고 1.0.8처럼 (밀리면 닮은 정도 계산만 잠시 끔). 조각마다 0.06초 아낌 (12-29)
-    tailFrames, pitchTracker, pitchCap: profile?.pitchHz, indexRate: fast ? 0 : params.indexRate, noMine: true, semitones: params.semitones,
+    // 통화: 녹음 조각 섞기와 '가벼운 모드'는 빼고 1.0.8처럼 조각마다 0.06초 아낌 (12-29)
+    tailFrames, pitchTracker, pitchCap: profile?.pitchHz, indexRate: params.indexRate, noMine: true, semitones: params.semitones,
     target: profile ?? undefined, expression: params.tone.expression, steady: params.tone.steady,
   }), engine.outHop, { blockFrames: chunk, contextFrames: chunk === 50 ? 50 : 30, stableJoin: true });
   const grouped = chunk !== 50;
@@ -65,22 +63,13 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
     params = settings;
     const raw = decode(pcm);
     const input = settings.ambientGate ? gate.process(raw) : raw;
-    const t0 = Date.now();
     if (grouped) {
       for (const out of (await proc.feed(level.process(input))) as Float32Array[]) {
-        const ms = (Date.now() - t0) * 50 / chunk; // 0.5초 기준으로 맞춰 같은 문턱 사용
-        avgMs = avgMs ? 0.6 * avgMs + 0.4 * ms : ms;
-        if (!fast && (avgMs > 420 || ms > 480)) fast = true;
-        else if (fast && avgMs < 300) fast = false;
         emit(out, rate);
       }
       return pop(rate);
     }
     let [out] = await proc.feed(level.process(input));
-    const ms = Date.now() - t0;
-    avgMs = avgMs ? 0.6 * avgMs + 0.4 * ms : ms;
-    if (!fast && (avgMs > 420 || ms > 480)) fast = true;
-    else if (fast && avgMs < 300) fast = false;
     if (eq) { eq.observe(out); out = eq.process(out); }
     const y = resample(bright.process(deEss.process(out), params.tone.brightness), engine.sr, rate);
     // 첫 조각에서 다음 연결을 위해 남긴 길이만큼 앞에 무음을 둔다.
