@@ -6,7 +6,9 @@ import { isLong, toFloat32 } from './convert';
 export { toFloat32 };
 
 type Native = {
-  open(path: string, threads: number, fast: boolean): Promise<number>;
+  open(path: string, threads: number, fast: boolean, keep: boolean): Promise<number>;
+  lastSaved(): string;
+  cleanSaved(): Promise<void>;
   lastFast(): boolean;
   inputNames(id: number): string[];
   setInput(id: number, name: string, type: string, dims: number[], data: Float32Array | BigInt64Array): void;
@@ -31,6 +33,10 @@ let cores = 6;
 export function setComputeCores(n: number) { cores = n; }
 /** 마지막으로 연 파일이 빠른 계산으로 열렸는지 */
 export function lastFast(): boolean { try { return getNative().lastFast(); } catch { return false; } }
+/** 마지막 모델을 연 방법 (앱 기록용): saved=저장해 둔 것, new=이번에 만듦, 그 밖은 예전처럼 연 이유 */
+export function lastSaved(): string { try { return getNative().lastSaved(); } catch { return '?'; } }
+/** 원래 모델이 지워진 저장본 치우기 */
+export async function cleanSaved() { try { await getNative().cleanSaved(); } catch { /* 다음에 다시 */ } }
 const getNative = () => (native ??= requireNativeModule<Native>('OrtLite'));
 
 /** 음색 맞추기의 무거운 계산 (src/voice/timbre.ts의 EqNative) */
@@ -60,9 +66,10 @@ export class Session {
   private queue: Promise<unknown> = Promise.resolve();
   private constructor(private id: number) {}
 
-  /** noFast: 빠른 계산(XNNPACK)을 이 모델만 끔 (.pth에서 만든 모델은 XNNPACK에서 꺼짐) */
-  static async create(path: string, threads = 0, noFast = false): Promise<Session> {
-    return new Session(await getNative().open(path, threads || cores, false));
+  /** keep: 이 폰에 맞게 정리한 모델을 저장해 두고 다음부터 그것으로 엶 (메모리·여는 시간 줄임, 결과는 같음)
+   *  noFast: 빠른 계산(XNNPACK)을 이 모델만 끔 (.pth에서 만든 모델은 XNNPACK에서 꺼짐) */
+  static async create(path: string, threads = 0, noFast = false, keep = false): Promise<Session> {
+    return new Session(await getNative().open(path, threads || cores, false, keep));
   }
 
   /** 한 세션은 한 번에 하나씩만 계산합니다 (입력/출력 버퍼를 같이 쓰므로). */
