@@ -99,7 +99,21 @@ export function useRealtime() {
     queue.connect(ctx.destination);
     queue.start();
 
-    const processor = (speaker: boolean) => new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, skipUnvoiced: true, expression: params.current.tone.expression, steady: params.current.tone.steady }), engine.outHop, {
+    // 메아리 막기 (스피커일 때만, 12-30 하린님): 스피커로 나간 변환 목소리가 마이크로 다시 들어와 또 변환되던 것.
+    // 조각 전체를 안 듣는 게 아니라, 이런 조각만 무음으로: (1) 들어온 높이가 방금 2초 안에 내보낸 변환 목소리 높이와 3반음 안,
+    // (2) 내 말소리 높이와는 5반음 넘게 다름, (3) 마이크 소리가 내 말소리의 절반보다 작음. 변환 목소리 위에 겹쳐 말한 내 말은 내 높이라 그대로 변환.
+    // 내 높이와 변환 목소리 높이가 5반음 안으로 비슷하면 둘을 못 가려서 이 막기는 쉼.
+    const recentOut: { hz: number; at: number }[] = [];
+    let ownLog = 0, speechPeak = 0, blockPeak = 0;
+    const st = (a: number, b: number) => Math.abs(12 * Math.log2(a / b));
+    const isEcho = (inHz: number, _voiced: number) => {
+      if (!speakerMode || !ownLog || !speechPeak) return false;
+      const own = Math.pow(2, ownLog), now = Date.now();
+      while (recentOut.length && now - recentOut[0].at > 2000) recentOut.shift();
+      if (!recentOut.some((o) => st(inHz, o.hz) < 3 && st(o.hz, own) > 5)) return false;
+      return st(inHz, own) > 5 && blockPeak < 0.5 * speechPeak;
+    };
+    const processor = (speaker: boolean) => new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, skipUnvoiced: true, pitchCap: params.current.profile?.pitchHz, isEcho, expression: params.current.tone.expression, steady: params.current.tone.steady }), engine.outHop, {
       blockFrames: BLOCK_FRAMES, stableJoin: true,
       // 앞쪽 문맥 0.4초 (블록 0.7초 + 문맥 0.4초 = 소리 1초당 1.6초 계산). 1.2초일 때는 0.4초 소리마다 1.6초를 계산해야 해서 폰이 못 따라가 끊겼습니다.
       // 음높이 흔들림은 PitchTracker가 따로 잡아 줍니다.
@@ -177,11 +191,13 @@ export function useRealtime() {
       if (speakerMode && !aec && ctx.currentTime < queuedUntil + 0.2) return;
       const data = buffer.getChannelData(0);
       const x = buffer.sampleRate === SR_16K ? Float32Array.from(data) : resample(data, buffer.sampleRate, SR_16K);
+      let pk = 0; for (let i = 0; i < x.length; i++) pk = Math.max(pk, Math.abs(x[i]));
       const packet = { audio: x };
       busy = busy.then(async () => {
         if (session.stopped) return;
         const t0 = Date.now();
         try {
+          blockPeak = Math.max(blockPeak, pk);
           // 주변 소리 막기: 통화와 같은 문턱 (내 말보다 작은 소리는 5%로 줄임, 말 시작은 20ms 미리 보고 열고 말끝은 0.25초 붙잡음)
           const n0 = engine.converts;
           const out = await proc.feed(level.process(params.current.ambientGate ? gate.process(packet.audio) : packet.audio));
@@ -190,7 +206,14 @@ export function useRealtime() {
             setLagMs(Date.now() - t0);
             // 실시간 기록 (숫자만, 소리는 저장 안 함, 12-30 하린님). 버전 글씨 길게 눌러 통화 기록과 같이 보냄
             const tm = engine.lastTiming, p = engine.lastPitch, conv = engine.converts > n0;
-            callLog(`R #${++logSeq} ms=${Date.now() - t0}${conv ? (p.skipped ? ' skip' : '') : ' quiet'} in=${conv ? p.inHz : 0} out=${conv ? p.outHz : 0} v=${conv ? p.voiced : 0} gain=${level.lastGain.toFixed(1)} peak=${level.lastPeak.toFixed(3)} mic=${usingBt ? 'bt' : 'phone'} ${speakerMode ? 'speaker' : 'earphone'} gate=${params.current.ambientGate ? 1 : 0} st=${params.current.semitones} idx=${params.current.indexRate ?? '-'} | vec=${conv ? tm.vec : 0} f0=${conv ? tm.pitch : 0} voice=${conv ? tm.voice : 0} app=${appState()} ${perfInfo()}`);
+            // 메아리 막기용: 내 말소리 높이·크기(유성음이 많고 메아리가 아닌 조각만), 내보낸 높이
+            if (conv && !p.skipped && p.outHz > 0) recentOut.push({ hz: p.outHz, at: Date.now() });
+            if (conv && !p.skipped && p.voiced >= 30 && p.inHz > 0) {
+              ownLog = ownLog ? 0.8 * ownLog + 0.2 * Math.log2(p.inHz) : Math.log2(p.inHz);
+              speechPeak = speechPeak ? Math.max(0.9 * speechPeak, blockPeak) : blockPeak;
+            }
+            const bp = blockPeak; blockPeak = 0;
+            callLog(`R #${++logSeq} ms=${Date.now() - t0}${conv ? (p.echo ? ' echo' : p.skipped ? ' skip' : '') : ' quiet'} bp=${bp.toFixed(3)} in=${conv ? p.inHz : 0} out=${conv ? p.outHz : 0} v=${conv ? p.voiced : 0} gain=${level.lastGain.toFixed(1)} peak=${level.lastPeak.toFixed(3)} mic=${usingBt ? 'bt' : 'phone'} ${speakerMode ? 'speaker' : 'earphone'} gate=${params.current.ambientGate ? 1 : 0} st=${params.current.semitones} idx=${params.current.indexRate ?? '-'} | vec=${conv ? tm.vec : 0} f0=${conv ? tm.pitch : 0} voice=${conv ? tm.voice : 0} app=${appState()} ${perfInfo()}`);
           }
           pending.push(...out);
           if (pending.some(b => b.length)) play(pending, false);
@@ -220,7 +243,7 @@ export function useRealtime() {
       return;
     }
     setStatus('live');
-    callLog(`R start ${speakerMode ? 'speaker' : 'earphone'} mic=${usingBt ? 'bt' : 'phone'} block=${BLOCK_FRAMES}`);
+    callLog(`R start ${speakerMode ? 'speaker' : 'earphone'} mic=${usingBt ? 'bt' : 'phone'} block=${BLOCK_FRAMES} eq=${eq ? (eq.lastDb.join('/') || 'wait') : 'none'}${profile?.outBands?.length ? ' fixed' : ''} pitch=${profile?.pitchHz ?? 0}`);
     // 이어폰을 끼거나 빼면, 또는 도중에 블루투스 마이크 옵션을 바꾸면: 변환은 멈추지 않고 마이크만 바꿔 끼움 (12-30 하린님 "항상 유지되게").
     // 소리 내보내기·변환 상태·재생 대기열은 그대로. 스피커↔이어폰이 바뀌면 메아리 제거 켜고 끄기 때문에 마이크만 새로 엶 (그 사이 잠깐 마이크 소리만 빔)
     try {

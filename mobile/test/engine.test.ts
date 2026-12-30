@@ -419,3 +419,44 @@ test('마이크 키우기: 말 안 하는 동안엔 더 키우지 않고, 작게
   for (let k = 0; k < 40; k++) y = lv.process(sine(0.1)); // 다시 작게 말함
   assert.ok(peak(y) > 0.45, `작은 말소리 다시 키움 ${peak(y)}`);
 });
+
+test('높이 폭 제한: 위아래 8반음 안은 그대로, 넘는 튐만 한 옥타브 접거나 끝에 맞춤', async () => {
+  const { capPitch } = await import('../src/voice/engine');
+  const f = Float32Array.from([0, 213, 300, 338, 480, 900, 120, 60]);
+  const y = capPitch(f, 213);
+  assert.equal(y[0], 0);
+  assert.equal(y[1], 213); assert.equal(y[2], 300); assert.equal(y[3], 338); // 폭 안(물음표 높이 포함)은 그대로
+  assert.equal(y[4], 240);                                // 480 → 한 옥타브 내림
+  assert.ok(Math.abs(y[5] - 213 * Math.pow(2, 8 / 12)) < 0.5); // 900 → 접어도 넘어서 위 끝
+  assert.equal(y[6], 240);                                // 120 → 한 옥타브 올림
+  assert.ok(Math.abs(y[7] - 213 / Math.pow(2, 8 / 12)) < 0.5); // 60 → 아래 끝
+});
+
+test('메아리 막기: isEcho가 true면 목소리 모델을 안 돌리고 무음, false면 변환', async () => {
+  const e = await engine();
+  const x = new Float32Array(16000);
+  for (let i = 0; i < x.length; i++) x[i] = 0.5 * Math.sin((2 * Math.PI * 220 * i) / 16000);
+  const v = (e as any).voice; let runs = 0; const run0 = v.run.bind(v); v.run = (...a: any[]) => { runs++; return run0(...a); };
+  let seen = 0;
+  const y = await e.convert(x, { tailFrames: 44, isEcho: (hz) => { seen = hz; return true; } });
+  assert.equal(runs, 0); assert.ok(seen > 0, '들어온 높이를 넘겨줌');
+  assert.equal(y.length, 44 * 400); assert.equal(y.reduce((m, s) => Math.max(m, Math.abs(s)), 0), 0);
+  assert.ok(e.lastPitch.echo);
+  await e.convert(x, { tailFrames: 44, isEcho: () => false });
+  assert.equal(runs, 1);
+});
+
+test('숨소리 막기는 말 첫머리를 안 지움: 큰 소리로 시작한 말이 조각 끝 어디에 걸려도 변환', async () => {
+  const e = await engine();
+  const v = (e as any).voice; let runs = 0; const run0 = v.run.bind(v); v.run = (...a: any[]) => { runs++; return run0(...a); };
+  // 1초 창, 뒤 0.44초 내보냄. 'ㄱ'(20ms 잡음 터짐) + 모음이 창 끝에서 k ms 전에 시작
+  for (let k = 10; k <= 300; k += 10) {
+    const x = new Float32Array(16000);
+    const s = 16000 - k * 16;
+    for (let i = s; i < Math.min(16000, s + 320); i++) x[i] = 0.4 * (Math.random() * 2 - 1);
+    for (let i = s + 320; i < 16000; i++) x[i] = 0.5 * Math.sin((2 * Math.PI * 220 * i) / 16000);
+    const before = runs;
+    await e.convert(x, { tailFrames: 44, skipUnvoiced: true });
+    assert.equal(runs, before + 1, `${k}ms 전에 시작한 말이 지워짐`);
+  }
+});

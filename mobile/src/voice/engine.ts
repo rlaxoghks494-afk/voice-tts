@@ -26,6 +26,20 @@ const HIST = 1000; // 10초 분량의 유성음 프레임
 /** RVC 기본값과 같은 자음 보호 세기 */
 export const DEFAULT_PROTECT = 0.33;
 
+/** 높이 폭 제한: center(Hz)에서 위아래 st반음을 넘는 프레임만 고침. 넘으면 한 옥타브 접고(폭 안에 들어오면), 아니면 끝에 맞춤.
+ *  폭 안의 프레임은 건드리지 않음 (12-30 하린님) */
+export function capPitch(f0: Float32Array, center: number, st = 8): Float32Array {
+  const out = Float32Array.from(f0);
+  const hi = center * Math.pow(2, st / 12), lo = center / Math.pow(2, st / 12);
+  for (let i = 0; i < out.length; i++) {
+    const f = out[i];
+    if (f <= 0) continue;
+    if (f > hi) { const h = f / 2; out[i] = h >= lo && h <= hi ? h : hi; }
+    else if (f < lo) { const d = f * 2; out[i] = d >= lo && d <= hi ? d : lo; }
+  }
+  return out;
+}
+
 export class PitchTracker {
   private ref = 0; // 최근 유성음 음높이 (로그2, 지수 평균)
 
@@ -104,6 +118,11 @@ export type ConvertOptions = {
   lite?: boolean;
   /** 내 녹음 말소리 조각 섞기를 하지 않음 (통화: 조각마다 0.06초 더 들어서 뺌, 12-29) */
   noMine?: boolean;
+  /** 변환 목소리 높이 폭 제한 (실시간·통화): 등록 목소리 평소 높이에서 위아래 8반음을 넘는 튐만 고침. 먼저 한 옥타브 접고, 그래도 넘으면 끝에 맞춤.
+   *  폭 안의 높이(물음표·감탄 포함)는 그대로 (12-30 하린님) */
+  pitchCap?: number; // 등록 목소리 평소 높이(Hz)
+  /** 메아리 막기 (실시간 스피커): 들어온 음높이(Hz 중앙값)·유성음 수를 보고 true면 변환하지 않고 무음 */
+  isEcho?: (inHz: number, voiced: number) => boolean;
   /** 실시간: 조각 사이 음높이 이어 주기 */
   pitchTracker?: PitchTracker;
   /** 내 목소리의 높이·억양 폭. 누가 말하든 여기에 맞춥니다 */
@@ -270,7 +289,7 @@ export class VoiceEngine extends PitchReader {
   /** 마지막 변환의 단계별 시간(ms): 말 분석, 닮은 정도(인덱스), 내 녹음 조각, 음높이, 목소리 만들기. 통화 기록용 */
   lastTiming = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
   /** 마지막 변환의 음높이 (실시간 기록용): 들어온 높이·내보낸 높이(Hz, 내보낼 구간 중앙값), 유성음 프레임 수, 숨소리라 건너뜀 */
-  lastPitch = { inHz: 0, outHz: 0, voiced: 0, skipped: false };
+  lastPitch = { inHz: 0, outHz: 0, voiced: 0, skipped: false, echo: false };
   /** 변환한 횟수 (무음 조각은 안 셈) */
   converts = 0;
 
@@ -337,13 +356,21 @@ export class VoiceEngine extends PitchReader {
     this.converts++;
     const med = (from: number) => { const v: number[] = []; for (let i = from; i < t; i++) if (f0[i] > 0) v.push(f0[i]); v.sort((a, b) => a - b); return { hz: v.length ? Math.round(v[v.length >> 1]) : 0, n: v.length }; };
     const inP = med(t - tail);
-    this.lastPitch = { inHz: inP.hz, outHz: 0, voiced: inP.n, skipped: false };
+    this.lastPitch = { inHz: inP.hz, outHz: 0, voiced: inP.n, skipped: false, echo: false };
     // 숨소리·바람 소리 막기 (실시간·통화): 내보낼 구간과 그 앞 0.3초에 음높이가 하나도 없으면(말소리가 아님) 변환하지 않고 무음.
     // 앞 0.3초를 같이 보는 건 말끝 무성음(ㅅ·ㅎ)을 지키려고. 구간 끝 0.1초는 다음 조각이 다시 만들어서 말 시작 자음도 안 잘림 (12-30 하린님)
+    if (opts.isEcho && inP.hz > 0 && opts.isEcho(inP.hz, inP.n)) { this.lastPitch.skipped = true; this.lastPitch.echo = true; return new Float32Array(tail * this.outHop); }
     if (opts.skipUnvoiced) {
       let voiced = 0;
       for (let i = Math.max(0, t - tail - 30); i < t; i++) if (f0[i] > 0) voiced++;
-      if (voiced < 3) { this.lastPitch.skipped = true; return new Float32Array(tail * this.outHop); }
+      // 소리가 큰 조각은 건너뛰지 않음: 말 시작(ㄱ 같은 자음 + 모음 첫머리)이 조각 끝에 걸리면 음높이가 아직 거의 안 잡혀서
+      // 말 첫머리가 통째로 지워졌습니다 ('기'→'지', 12-30 하린님). 숨소리는 키운 뒤에도 20ms 평균 0.1보다 훨씬 작음
+      let loud = 0;
+      for (let s = Math.max(0, wav16k.length - (tail + 30) * 160); s + 320 <= wav16k.length; s += 320) {
+        let e = 0; for (let i = s; i < s + 320; i++) e += wav16k[i] * wav16k[i];
+        loud = Math.max(loud, Math.sqrt(e / 320));
+      }
+      if (voiced < 3 && loud < 0.1) { this.lastPitch.skipped = true; return new Float32Array(tail * this.outHop); }
     }
     if (opts.pitchTracker) f0.set(smoothF0(f0)); // 실시간: 프레임마다 흔들리는 음높이 다듬기
     f0.set(foldOctaves(f0)); // 몇 프레임만 한 옥타브 튄 것 되돌리기 (떨림 줄이기보다 먼저: 튄 곳이 중간 높이로 섞이지 않게)
@@ -354,6 +381,7 @@ export class VoiceEngine extends PitchReader {
       const k = Math.pow(2, opts.semitones / 12);
       for (let i = 0; i < f0.length; i++) f0[i] *= k;
     }
+    if (opts.pitchCap) f0.set(capPitch(f0, opts.pitchCap * Math.pow(2, (opts.semitones ?? 0) / 12)));
     this.lastPitch.outHz = med(t - tail).hz;
     // 자음 보호 (Applio/RVC의 protect): 인덱스로 섞은 소리 조각은 ㅅ·ㅊ·ㅎ 같은 무성 자음을
     // 뭉개뜨립니다. 음높이가 없는(무성) 프레임은 원래 말 분석 결과를 더 많이 씁니다.

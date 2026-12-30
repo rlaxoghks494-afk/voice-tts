@@ -118,6 +118,8 @@ export class EqMatcher {
   }
 
   private fixed = false;
+  /** 기록용: 띠마다 올리고 내리는 양(dB) */
+  lastDb: number[] = [];
 
   /** 결과 음색을 미리 잰 값으로 고정: 이후 observe()는 무시 (조각마다 보정이 출렁이지 않게) */
   fix(outBands: ArrayLike<number>) {
@@ -154,6 +156,7 @@ export class EqMatcher {
       for (let k = Math.max(0, b - 1); k <= Math.min(NB - 1, b + 1); k++) { s += db[k] - mean; n++; }
       sm[b] = Math.max(-6, Math.min(6, s / n));
     }
+    this.lastDb = Array.from(sm, (v) => Math.round(v * 10) / 10);
     // 3.5kHz 위(ㅅ·ㅊ·파열음 소리)는 키우지 않고 줄이기만: 키우면 치찰음이 쏘게 됩니다
     for (let b = 0; b < NB; b++) if (Math.sqrt(BAND_EDGES[b] * BAND_EDGES[b + 1]) > 3500) sm[b] = Math.min(0, sm[b]);
     const N = 512;
