@@ -33,18 +33,25 @@ class VoiceWindow : Activity() {
     }
     current = this
     Keeper.attached(this)
-    main.postDelayed({ if (current === this && !isFinishing) Keeper.landed(windowManager.currentWindowMetrics.bounds) }, 1500)
-    main.postDelayed(check, 3000)
+    main.postDelayed(check, 1500)
   }
 
   private val main = android.os.Handler(android.os.Looper.getMainLooper())
-  /** 2초마다 자리 확인: 맨 위 가운데에서 24dp 넘게 벗어나면 다시 그 자리로 */
+  /** 2초마다 자리 확인: 가운데에서 24dp 넘게 벗어나거나 맨 위보다 내려오면 다시 그 자리로 */
   private val check = object : Runnable {
     override fun run() {
       if (current !== this@VoiceWindow || isFinishing) return
       Keeper.checkPosition(this@VoiceWindow)
       if (!isFinishing) main.postDelayed(this, 2000)
     }
+  }
+
+  /** 접거나 펴면 다음 2초 확인을 기다리지 않고 바로 자리 확인 */
+  override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+    super.onConfigurationChanged(newConfig)
+    if (current !== this || isFinishing || intent.getBooleanExtra("selftest", false)) return
+    main.removeCallbacks(check)
+    main.postDelayed(check, 700)
   }
 
   /** 작은 창이 전체 화면으로 바뀌면(사용자가 키움 등) 다른 앱을 가리지 않게 닫음 */

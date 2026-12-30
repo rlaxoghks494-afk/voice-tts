@@ -20,6 +20,15 @@ fun main() {
   check(!move(486, top = 158))
   check(!move(486))
   check(move(44))
+  // 맨 위(110)보다 내려오면 다시 올리고, 계속 내려오면 화면마다 두 번에서 멈춘다.
+  check(!p.shouldRaise(1224, 110, 110))
+  check(!p.shouldRaise(1224, 105, 110))
+  check(p.shouldRaise(1224, 160, 110))
+  check(p.shouldRaise(1224, 160, 110))
+  repeat(30) { check(!p.shouldRaise(1224, 160, 110)) }
+  check(p.shouldRaise(624, 171, 110))
+  check(!p.shouldRaise(624, 110, 110))
+  check(p.shouldRaise(624, 171, 110))
   for (origin in listOf(0, 64)) for (width in 320..2400) for (w in listOf(88, 89, 96, 120, 144)) {
     val x = p.left(origin, width, w)
     check(kotlin.math.abs((2 * x + w) - (2 * origin + width)) <= 1)
