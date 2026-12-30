@@ -4,8 +4,10 @@ import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
+import android.view.Display
 import android.view.WindowManager
 
 /**
@@ -18,7 +20,17 @@ internal object Keeper {
   @Volatile var mode = "overlay"
   private val main = Handler(Looper.getMainLooper())
   private var context: Context? = null
+  private var metricsContext: Context? = null
+  private var placement = KeeperPlacement()
   private var inCall = false
+  private val retry = Runnable { ensure() }
+  private val timeout = Runnable {
+    if (opening) {
+      opening = false
+      mode = "overlay(slow)"
+      main.postDelayed(retry, 2000)
+    }
+  }
   /** 폰이 작은 창을 전체 화면으로만 띄우면 false (이번 실행 동안은 팝업만) */
   private var windowOk = true
   private var opening = false
@@ -36,6 +48,9 @@ internal object Keeper {
 
   fun stop() {
     inCall = false; gaveUp = false; losses.clear(); fellBack = false
+    main.removeCallbacks(retry)
+    metricsContext = null
+    placement = KeeperPlacement()
     VoiceWindow.current?.let { closing = it; it.finish() }
   }
 
@@ -44,20 +59,33 @@ internal object Keeper {
   private fun ensure() {
     val c = context ?: return
     if (!windowOk || gaveUp || opening || !inCall) return
-    val cur = VoiceWindow.current
-    if (cur != null && closing !== cur) return
+    // 통화 상태 갱신으로 start()가 다시 와도 창이 닫히는 동안과 재시도 대기 중에는 열지 않는다.
+    if (VoiceWindow.current != null || closing != null || main.hasCallbacks(retry)) return
     opening = true
     runCatching {
       // 화면 맨 위 가운데, 상태 줄 바로 아래에 가늘고 납작하게 고정 (켜져 있기만 하면 됨, 12-30 하린님)
-      req = pickTop(c); landedTop = -1
-      val opts = ActivityOptions.makeBasic().setLaunchBounds(spot(c))
+      // 앱 프로세스가 작은 창의 설정을 받아도 전체 표시 영역을 기준으로 계산한다.
+      // 실제 오버레이를 추가하지 않고 기본 디스플레이의 측정용 Context만 통화 중 재사용한다.
+      val ui = metricsContext ?: run {
+        val display = checkNotNull(c.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY))
+        c.createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+          .also { metricsContext = it }
+      }
+      val screen = ui.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+      val w = dp(ui, 48)
+      val left = placement.left(screen.left, screen.width(), w)
+      req = screen.top + pickTop(ui); landedTop = -1
+      val bounds = Rect(left, req, left + w, req + dp(ui, 12))
+      val opts = ActivityOptions.makeBasic().setLaunchBounds(bounds)
       c.startActivity(Intent(c, VoiceWindow::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION), opts.toBundle())
     }.onFailure { opening = false; mode = "overlay(launch-fail)" }
-    main.postDelayed({ if (opening) { opening = false; mode = "overlay(slow)"; main.postDelayed({ ensure() }, 2000) } }, 5000)
+    if (opening) main.postDelayed(timeout, 5000)
   }
 
   internal fun attached(win: VoiceWindow) {
+    main.removeCallbacks(timeout)
+    main.removeCallbacks(retry)
     opening = false
     if (!inCall) { closing = win; win.finish(); return }
     mode = "keeper req=$req"
@@ -68,9 +96,9 @@ internal object Keeper {
   // 창이 자리를 잡은 뒤(1.5초) 다시 읽어 폰이 옮겼으면 그 통화에서 한 번만 상단바 높이(1.0.18·1.0.20의 110px)로 다시 띄움.
   // 1.0.21은 새 창을 앞 창이 닫히기 전에 띄워서 폰이 겹치지 않게 아래(158px)로 밀어 놓은 것으로 보임 → 다시 띄울 땐 0.8초 기다림.
   /** 이번에 요청한 위쪽 위치(px) */
-  @Volatile var req = -1
+  private var req = -1
   /** 이번 창이 실제로 놓인 위쪽 위치(px). 2초 자리 확인은 이 높이를 기준으로 봄 */
-  @Volatile var landedTop = -1
+  private var landedTop = -1
   private var fellBack = false
 
   private fun statusBar(c: Context) = c.resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) c.resources.getDimensionPixelSize(it) else dp(c, 24) }
@@ -78,43 +106,50 @@ internal object Keeper {
   private fun pickTop(c: Context): Int { val sb = statusBar(c); return if (fellBack) sb else sb * 105 / 110 }
 
   /** 창이 자리를 잡은 뒤(1.5초) 실제 높이를 받음 */
-  internal fun landed(win: VoiceWindow, top: Int) {
+  internal fun landed(win: VoiceWindow, actual: Rect) {
+    val top = actual.top
     landedTop = top
-    mode = "keeper req=$req top=$top"
+    mode = "keeper req=$req top=$top x=${actual.centerX()}"
     if (Math.abs(top - req) > 2 && inCall && !fellBack) {
       fellBack = true
       mode = "keeper req=$req top=$top back"
-      closing = win; win.finish(); main.postDelayed({ ensure() }, 800)
+      closing = win; win.finish()
     }
   }
 
-  /** 맨 위 가운데에서 벗어났으면(사용자가 끌었거나 폴드를 접고 폄) 그 자리로 다시 띄움 */
-  internal fun recenter(win: VoiceWindow) {
-    if (!inCall || opening) return
-    closing = win; win.finish()
-    main.postDelayed({ ensure() }, 800)
+  internal fun checkPosition(win: VoiceWindow) {
+    if (!inCall || opening || closing != null || VoiceWindow.current !== win) return
+    val wm = win.windowManager
+    val actual = wm.currentWindowMetrics.bounds
+    val target = wm.maximumWindowMetrics.bounds.centerX()
+    val tolerance = 24 * win.resources.displayMetrics.density
+    val top = if (landedTop >= 0) landedTop else req
+    val x = actual.centerX()
+    mode = "keeper req=$req top=${actual.top} x=$x target=$target"
+    if (placement.shouldRecenter(x, target, actual.top, top, tolerance)) {
+      closing = win
+      win.finish()
+    }
   }
 
-  /** 막대 창이 있어야 할 자리 */
-  internal fun spot(c: Context): Rect {
-    val screen = c.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
-    val w = dp(c, 48); val h = dp(c, 12)
-    val top = if (req >= 0) req else statusBar(c)
-    val left = (screen.width() - w) / 2
-    return Rect(left, top, left + w, top + h)
+  internal fun refused() {
+    main.removeCallbacks(timeout)
+    windowOk = false; opening = false; mode = "overlay(refused)"
   }
-
-  internal fun refused() { windowOk = false; opening = false; mode = "overlay(refused)" }
 
   /** 창이 닫힘. 앱이 닫은 게 아니면(폰이 닫음) 잠깐 뒤 다시 띄움. 이유는 통화 기록에 */
   internal fun closed(win: VoiceWindow, why: String) {
-    if (closing === win) { closing = null; if (!inCall) mode = "overlay"; return }
+    if (closing === win) {
+      closing = null
+      if (inCall) main.postDelayed(retry, 800) else mode = "overlay"
+      return
+    }
     if (!inCall) return
     val now = System.currentTimeMillis()
     losses.addLast(now)
     while (losses.isNotEmpty() && now - losses.first() > 10_000) losses.removeFirst()
     if (losses.size >= 3) { gaveUp = true; mode = "overlay(lost:$why)"; return }
     mode = "overlay(reopen:$why)"
-    main.postDelayed({ ensure() }, 700)
+    main.postDelayed(retry, 700)
   }
 }

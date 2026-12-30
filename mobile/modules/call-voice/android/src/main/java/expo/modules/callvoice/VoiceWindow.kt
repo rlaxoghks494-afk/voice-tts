@@ -9,7 +9,7 @@ import android.view.WindowManager
 /**
  * 코어 지키기 전용 안 보이는 작은 앱 창 (12-30 하린님).
  * 안드로이드는 화면 뒤 앱에서 빠른 코어 2개를 빼지만, 앱 창이 작은 창으로 떠 있으면 빠른 코어를 그대로 줘요.
- * 보고 만지는 건 예전 팝업(다른 프로세스)이고, 이 창은 구석에 완전히 투명하게, 손가락이 통과하게 떠 있기만 해요.
+ * 보고 만지는 건 예전 팝업(다른 프로세스)이고, 이 창은 상단 중앙에 완전히 투명하게, 손가락이 통과하게 떠 있기만 해요.
  * 폰이 작은 창으로 띄우지 않으면(전체 화면으로 뜨면) 바로 닫아요.
  */
 class VoiceWindow : Activity() {
@@ -17,7 +17,9 @@ class VoiceWindow : Activity() {
     super.onCreate(savedInstanceState)
     window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
     window.attributes = window.attributes.apply { alpha = 0f }
-    window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+    // Activity가 입력 대상일 때 키 포커스를 차단하면 no-focused-window ANR이 발생할 수 있다.
+    // 터치는 계속 통과시키고, 별도 프로세스의 마이크 오버레이 설정은 바꾸지 않는다.
+    window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
     if (android.os.Build.VERSION.SDK_INT >= 35) runCatching {
       window.insetsController?.setSystemBarsAppearance(
         android.view.WindowInsetsController.APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND,
@@ -31,7 +33,7 @@ class VoiceWindow : Activity() {
     }
     current = this
     Keeper.attached(this)
-    main.postDelayed({ if (current === this && !isFinishing) Keeper.landed(this, windowManager.currentWindowMetrics.bounds.top) }, 1500)
+    main.postDelayed({ if (current === this && !isFinishing) Keeper.landed(this, windowManager.currentWindowMetrics.bounds) }, 1500)
     main.postDelayed(check, 3000)
   }
 
@@ -40,13 +42,8 @@ class VoiceWindow : Activity() {
   private val check = object : Runnable {
     override fun run() {
       if (current !== this@VoiceWindow || isFinishing) return
-      val b = windowManager.currentWindowMetrics.bounds
-      val want = Keeper.spot(this@VoiceWindow)
-      val tol = 24 * resources.displayMetrics.density
-      // 위아래는 폰이 실제로 놓은 높이를 기준으로 봄 (요청보다 아래에 놓아도 다시 띄우기를 반복하지 않게). 끌어서 옮긴 것만 되돌림
-      val top0 = if (Keeper.landedTop >= 0) Keeper.landedTop else want.top
-      if (Math.abs(b.centerX() - want.centerX()) > tol || Math.abs(b.top - top0) > tol) { Keeper.recenter(this@VoiceWindow); return }
-      main.postDelayed(this, 2000)
+      Keeper.checkPosition(this@VoiceWindow)
+      if (!isFinishing) main.postDelayed(this, 2000)
     }
   }
 
