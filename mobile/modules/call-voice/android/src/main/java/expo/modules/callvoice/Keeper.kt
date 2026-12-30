@@ -47,7 +47,7 @@ internal object Keeper {
   }
 
   fun stop() {
-    inCall = false; gaveUp = false; losses.clear(); fellBack = false
+    inCall = false; gaveUp = false; losses.clear()
     main.removeCallbacks(retry)
     metricsContext = null
     placement = KeeperPlacement()
@@ -74,7 +74,7 @@ internal object Keeper {
       val screen = ui.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
       val w = dp(ui, 48)
       val left = placement.left(screen.left, screen.width(), w)
-      req = screen.top + pickTop(ui); landedTop = -1
+      req = screen.top + statusBar(ui); landedTop = -1; settledTarget = -1
       val bounds = Rect(left, req, left + w, req + dp(ui, 12))
       val opts = ActivityOptions.makeBasic().setLaunchBounds(bounds)
       c.startActivity(Intent(c, VoiceWindow::class.java)
@@ -91,30 +91,22 @@ internal object Keeper {
     mode = "keeper req=$req"
   }
 
-  // ── 막대 높이 (12-30 하린님: "105로 고정해"). 1.0.20에서 폰이 받아 준 105px(상단바 110px보다 5px 위)에 고정, 찾기 없음.
-  // 접었을 때·폈을 때 상단바 높이가 다르면 같은 비율(상단바 × 105/110)로 상단바 바로 밑 같은 자리.
-  // 창이 자리를 잡은 뒤(1.5초) 다시 읽어 폰이 옮겼으면 그 통화에서 한 번만 상단바 높이(1.0.18·1.0.20의 110px)로 다시 띄움.
-  // 1.0.21은 새 창을 앞 창이 닫히기 전에 띄워서 폰이 겹치지 않게 아래(158px)로 밀어 놓은 것으로 보임 → 다시 띄울 땐 0.8초 기다림.
+  // ── 막대 높이 (12-30 하린님: 내려갔다 올라갔다 하지 않게). 상단바 높이로 한 번만 띄우고, 폰이 놓은 높이를 그대로 씀.
+  // 105px(상단바보다 위)로 요청하면 폰이 158px로 내려놓아서, 110px로 다시 띄우느라 통화 시작마다 오르내렸음 (1.0.23 기록).
   /** 이번에 요청한 위쪽 위치(px) */
   private var req = -1
   /** 이번 창이 실제로 놓인 위쪽 위치(px). 2초 자리 확인은 이 높이를 기준으로 봄 */
   private var landedTop = -1
-  private var fellBack = false
+  /** landedTop을 읽은 화면의 가운데. 접거나 펴면 폰이 옮긴 높이를 새 기준으로 받아들임 */
+  private var settledTarget = -1
 
   private fun statusBar(c: Context) = c.resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) c.resources.getDimensionPixelSize(it) else dp(c, 24) }
 
-  private fun pickTop(c: Context): Int { val sb = statusBar(c); return if (fellBack) sb else sb * 105 / 110 }
-
   /** 창이 자리를 잡은 뒤(1.5초) 실제 높이를 받음 */
-  internal fun landed(win: VoiceWindow, actual: Rect) {
+  internal fun landed(actual: Rect) {
     val top = actual.top
     landedTop = top
     mode = "keeper req=$req top=$top x=${actual.centerX()}"
-    if (Math.abs(top - req) > 2 && inCall && !fellBack) {
-      fellBack = true
-      mode = "keeper req=$req top=$top back"
-      closing = win; win.finish()
-    }
   }
 
   internal fun checkPosition(win: VoiceWindow) {
@@ -123,10 +115,10 @@ internal object Keeper {
     val actual = wm.currentWindowMetrics.bounds
     val target = wm.maximumWindowMetrics.bounds.centerX()
     val tolerance = 24 * win.resources.displayMetrics.density
-    val top = if (landedTop >= 0) landedTop else req
+    if (settledTarget != target) { settledTarget = target; landedTop = actual.top }
     val x = actual.centerX()
     mode = "keeper req=$req top=${actual.top} x=$x target=$target"
-    if (placement.shouldRecenter(x, target, actual.top, top, tolerance)) {
+    if (placement.shouldRecenter(x, target, actual.top, landedTop, tolerance)) {
       closing = win
       win.finish()
     }
