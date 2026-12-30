@@ -1,4 +1,4 @@
-import { appState, callLog, perfInfo } from './callLog';
+import { appState, callLog, perfInfo, reportWork } from './callLog';
 import { fromByteArray, toByteArray } from 'base64-js';
 import { concat, InputLevel, resample, NoiseGate } from './dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
@@ -46,7 +46,7 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
     const m = Math.min(n, fifo.length);
     for (let i = 0; i < m; i++) audio[i] = Math.round(Math.max(-1, Math.min(1, fifo[i])) * 32767);
     fifo = fifo.slice(m);
-    return fromByteArray(new Uint8Array(audio.buffer));
+    return new Uint8Array(audio.buffer);
   };
   const decode = (pcm: string) => {
     const bytes = toByteArray(pcm);
@@ -78,11 +78,11 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
     if (y.length + offset !== rate / 2 || !y.every(Number.isFinite)) throw new Error('출력 오류');
     const audio = new Int16Array(rate / 2);
     for (let i = 0; i < y.length; i++) audio[offset + i] = Math.round(Math.max(-1, Math.min(1, y[i])) * 32767);
-    return fromByteArray(new Uint8Array(audio.buffer));
+    return new Uint8Array(audio.buffer);
   };
   /** 밀린 조각: 변환은 건너뛰고 앞 문맥으로만 씁니다. 음높이·음색 맞춤 상태는 그대로 이어 가서,
    *  다음 조각부터 같은 목소리로 계속됩니다. (변환하는 조각의 소리 처리는 바뀌지 않음) */
-  const skip = async (pcm: string, rate: number, keep = false): Promise<string | null> => {
+  const skip = async (pcm: string, rate: number, keep = false): Promise<Uint8Array | null> => {
     const raw = decode(pcm);
     const x = level.process(params?.ambientGate ? gate.process(raw) : raw);
     // 긴 조각: 조용한 조각을 건너뛸 때, 모으던 직전 말소리(최대 0.25초)는 버리지 않고 마저 변환해서 내보냅니다.
@@ -124,7 +124,7 @@ export class CallPipe {
   private next = 0;
   private chunk = 50;
 
-  constructor(private deliver: (key: string, seq: number, pcm: string) => void) {}
+  constructor(private deliver: (key: string, seq: number, pcm: Uint8Array) => void) {}
 
   reset(key: string) {
     this.lastMic = ''; // 새 연결이면 마이크도 다시 기록
@@ -157,7 +157,7 @@ export class CallPipe {
         // 1.0.5 방식: 0.75초 묶음에서도 밀리면 조용한 조각을 건너뜀 (1.0.6에서 모으는 중엔 안 건너뛰게 했더니 못 따라잡고 쌓였음, 12-28 되돌림)
         if (this.convert && (this.waiting >= 5 || (this.waiting >= 1 && quiet(pcm)))) {
           callLog(`${phone ? 'P' : 'A'} #${seq} wait=${this.waiting} skip=${this.waiting >= 5 ? 'speech' : 'quiet'}`);
-          this.deliver(key, seq, (await this.convert.skip(pcm, rate, this.waiting < 5)) ?? fromByteArray(new Uint8Array(rate)));
+          this.deliver(key, seq, (await this.convert.skip(pcm, rate, this.waiting < 5)) ?? new Uint8Array(rate));
           return;
         }
         this.chunk = want;
@@ -166,15 +166,17 @@ export class CallPipe {
         const t0 = Date.now();
         const result = await this.convert(pcm, settings, seq, rate);
         const tm = (settings.engine as { lastTiming?: VoiceEngine['lastTiming'] }).lastTiming ?? { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
+        const ms = Date.now() - t0;
+        const hint = tm.vec ? reportWork(this.chunk * 10, ms) : ''; // 모으기만 한 조각은 빼고 실제로 변환한 조각만
         // 단계별 시간(말 분석/인덱스/내 조각/음높이/목소리)과 앱이 앞에 있는지(active)·뒤에 있는지(background)
-        callLog(`${phone ? 'P' : 'A'} #${seq} wait=${this.waiting} ms=${Date.now() - t0}${quiet(pcm) ? ' q' : ''} | vec=${tm.vec} idx=${tm.index} mine=${tm.mine} f0=${tm.pitch} voice=${tm.voice} app=${appState()} ${perfInfo()}`);
+        callLog(`${phone ? 'P' : 'A'} #${seq} wait=${this.waiting} ms=${ms}${quiet(pcm) ? ' q' : ''} | vec=${tm.vec} idx=${tm.index} mine=${tm.mine} f0=${tm.pitch} voice=${tm.voice} app=${appState()} ${perfInfo()}${hint}`);
         if ('lastTiming' in settings.engine) settings.engine.lastTiming = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
         if (key === this.key) this.deliver(key, seq, result);
       } catch (e) {
         callLog(`${phone ? 'P' : 'A'} #${seq} error ${(e as Error)?.message ?? e}`);
         if (key === this.key) {
           this.reset('');
-          this.deliver(key, seq, '');
+          this.deliver(key, seq, new Uint8Array(0));
         }
       }
     });

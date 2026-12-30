@@ -2,7 +2,7 @@
 // VoiceEngine이 쓰는 모양(SessionLike, Tensor)에 맞춰 감쌉니다.
 import { requireNativeModule } from 'expo-modules-core';
 
-import { toFloat32 } from './convert';
+import { isLong, toFloat32 } from './convert';
 export { toFloat32 };
 
 type Native = {
@@ -10,11 +10,12 @@ type Native = {
   lastFast(): boolean;
   inputNames(id: number): string[];
   setInput(id: number, name: string, type: string, dims: number[], data: Float32Array | BigInt64Array): void;
-  run(id: number): Promise<string[]>;
+  run(id: number, shrink: boolean): Promise<string[]>;
   outputDims(id: number): number[];
   outputDims(id: number, name: string): number[];
   outputData(id: number, name: string): Uint8Array;
   outputType(id: number, name: string): string;
+  perfHint(blockMs: number, actualMs: number): string;
   close(id: number): void;
   fileSize(path: string): number;
   copyFile(from: string, to: string): Promise<number>;
@@ -37,6 +38,9 @@ export const eqNative = {
   eqBands: (x: Float32Array, sr: number, nfft: number, edges: Float64Array, bands: Float64Array) => getNative().eqBands(x, sr, nfft, edges, bands),
   eqFilter: (taps: Float32Array, input: Float32Array, output: Float32Array) => getNative().eqFilter(taps, input, output),
 };
+
+/** 안드로이드 성능 힌트: 조각 길이와 걸린 시간을 폰에 알림 (src/voice/callLog.ts의 reportWork) */
+export const perfHint = (blockMs: number, actualMs: number) => getNative().perfHint(Math.round(blockMs), Math.round(actualMs));
 
 /** 파일을 끝까지 복사하고 바이트 수를 돌려줍니다 (content:// 도 됩니다). */
 export function copyFile(from: string, to: string): Promise<number> {
@@ -71,7 +75,7 @@ export class Session {
   private async runNow(feeds: Record<string, Tensor>) {
     const n = getNative();
     for (const [name, t] of Object.entries(feeds)) n.setInput(this.id, name, t.type, [...t.dims], t.data);
-    const names = await n.run(this.id);
+    const names = await n.run(this.id, isLong(feeds));
     const out: Record<string, { data: Float32Array; dims: number[] }> = {};
     for (const name of names) {
       out[name] = { data: toFloat32(n.outputData(this.id, name), n.outputType(this.id, name)), dims: n.outputDims(this.id, name) };

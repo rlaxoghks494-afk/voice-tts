@@ -318,7 +318,7 @@ export class VoiceEngine extends PitchReader {
         rate: new T('float32', new Float32Array([indexRate]), [1]),
       });
       tm.index = Date.now() - t0;
-      const out = from ? Float32Array.from(feats50) : new Float32Array(t50 * c);
+      const out = from ? feats50.slice() : new Float32Array(t50 * c);
       out.set(mixed.mixed.data as Float32Array, from * c);
       // 등록한 내 녹음의 말소리 조각도 반반 섞기: 모델이 찾은 조각(idx)과 내 녹음에서 찾은 조각(mine)을 같은 비율로
       if (this.mine && this.mine.c === c && !this.mine.same && !opts.noMine) {

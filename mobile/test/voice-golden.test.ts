@@ -47,7 +47,7 @@ async function run(Pipe: typeof CallPipe, Engine: typeof VoiceEngine, settings: 
   const engine = new Engine(Tensor as any, await open(path.join(fx, 'contentvec.onnx')), await open(swift),
     await open(path.join(fx, 'voice.onnx')), { name: 't', sr: 40000 }, await open(path.join(fx, 'index.onnx')));
   const outputs: string[] = [];
-  const pipe = new Pipe((_k: string, _s: number, pcm: string) => outputs.push(pcm));
+  const pipe = new Pipe((_k: string, _s: number, pcm: string | Uint8Array) => outputs.push(typeof pcm === 'string' ? pcm : Buffer.from(pcm).toString('base64')));
   pipe.reset('A');
   // 실제 통화처럼 한 조각씩 끝난 뒤 다음 조각 (밀림 없음)
   for (let seq = 0; seq < input.length; seq++) await pipe.push({ key: 'A', seq, pcm: input[seq], rate }, { ...settings, engine } as CallSettings);
