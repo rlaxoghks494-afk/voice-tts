@@ -49,6 +49,7 @@ internal object Keeper {
     opening = true
     runCatching {
       // 화면 맨 위 가운데, 상태 줄 바로 아래에 가늘고 납작하게 고정 (켜져 있기만 하면 됨, 12-30 하린님)
+      req = pickTop(c); landedTop = -1
       val opts = ActivityOptions.makeBasic().setLaunchBounds(spot(c))
       c.startActivity(Intent(c, VoiceWindow::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION), opts.toBundle())
@@ -59,7 +60,51 @@ internal object Keeper {
   internal fun attached(win: VoiceWindow) {
     opening = false
     if (!inCall) { closing = win; win.finish(); return }
-    mode = "keeper"
+    mode = "keeper req=$req"
+  }
+
+  // ── 막대 높이 찾기 (12-30 하린님: 더 올려). 통화마다 한 번, 지금까지 가장 높은 자리보다 더 위를 요청해 보고
+  // 폰이 실제로 놓은 높이를 읽음. 더 높게 놓이면 그 자리를 기억, 아니면(1.0.19처럼 더 내려가면) 그 통화 시작에 곧바로
+  // 기억한 자리(처음엔 1.0.18 자리 = 상단바 바로 아래)로 다시 띄우고 더 위는 다시 시도하지 않음. 요청·실제 높이는 통화 기록 win=에.
+  private const val PREF = "keeper_pos"
+  /** 이번에 요청한 위쪽 위치(px) */
+  @Volatile var req = -1
+  /** 이번 창이 실제로 놓인 위쪽 위치(px). 2초 자리 확인은 이 높이를 기준으로 봄 */
+  @Volatile var landedTop = -1
+  private var probing = false
+
+  private fun statusBar(c: Context) = c.resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) c.resources.getDimensionPixelSize(it) else dp(c, 24) }
+  private fun prefs(c: Context) = c.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+
+  /** 이번 통화에서 요청할 위쪽 위치를 정함 */
+  private fun pickTop(c: Context): Int {
+    val sb = statusBar(c)
+    val p = prefs(c)
+    val bestReq = p.getInt("bestReq", sb)
+    if (p.getBoolean("done", false)) { probing = false; return bestReq }
+    // 상단바 높이의 3/4, 1/2, 1/4, 0 순서로 한 칸씩 위를 시도
+    val next = listOf(sb * 3 / 4, sb / 2, sb / 4, 0).firstOrNull { it < bestReq }
+    if (next == null) { p.edit().putBoolean("done", true).apply(); probing = false; return bestReq }
+    probing = true
+    return next
+  }
+
+  /** 창이 자리를 잡은 뒤(0.3초) 실제 높이를 받음 */
+  internal fun landed(win: VoiceWindow, top: Int) {
+    val c = context ?: return
+    landedTop = top
+    val p = prefs(c)
+    val bestTop = p.getInt("bestTop", statusBar(c))
+    mode = "keeper req=$req top=$top"
+    if (!probing) return
+    probing = false
+    if (top < bestTop - 2) {
+      p.edit().putInt("bestReq", req).putInt("bestTop", top).apply()
+    } else {
+      // 더 높아지지 않음 → 더 위는 그만 시도하고, 기억한 자리로 바로 다시 띄움 (통화 시작에 한 번만)
+      p.edit().putBoolean("done", true).apply()
+      if (top > bestTop + 2 && inCall) { mode = "keeper req=$req top=$top back"; closing = win; win.finish(); main.postDelayed({ ensure() }, 300) }
+    }
   }
 
   /** 맨 위 가운데에서 벗어났으면(사용자가 끌었거나 폴드를 접고 폄) 그 자리로 다시 띄움 */
@@ -73,9 +118,9 @@ internal object Keeper {
   internal fun spot(c: Context): Rect {
     val screen = c.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
     val w = dp(c, 48); val h = dp(c, 12)
-    val statusBar = c.resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) c.resources.getDimensionPixelSize(it) else dp(c, 24) }
+    val top = if (req >= 0) req else statusBar(c)
     val left = (screen.width() - w) / 2
-    return Rect(left, statusBar, left + w, statusBar + h)
+    return Rect(left, top, left + w, top + h)
   }
 
   internal fun refused() { windowOk = false; opening = false; mode = "overlay(refused)" }

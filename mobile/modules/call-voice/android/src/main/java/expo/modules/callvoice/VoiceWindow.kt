@@ -31,6 +31,7 @@ class VoiceWindow : Activity() {
     }
     current = this
     Keeper.attached(this)
+    main.postDelayed({ if (current === this && !isFinishing) Keeper.landed(this, windowManager.currentWindowMetrics.bounds.top) }, 300)
     main.postDelayed(check, 2000)
   }
 
@@ -42,7 +43,9 @@ class VoiceWindow : Activity() {
       val b = windowManager.currentWindowMetrics.bounds
       val want = Keeper.spot(this@VoiceWindow)
       val tol = 24 * resources.displayMetrics.density
-      if (Math.abs(b.centerX() - want.centerX()) > tol || Math.abs(b.top - want.top) > tol) { Keeper.recenter(this@VoiceWindow); return }
+      // 위아래는 폰이 실제로 놓은 높이를 기준으로 봄 (요청보다 아래에 놓아도 다시 띄우기를 반복하지 않게). 끌어서 옮긴 것만 되돌림
+      val top0 = if (Keeper.landedTop >= 0) Keeper.landedTop else want.top
+      if (Math.abs(b.centerX() - want.centerX()) > tol || Math.abs(b.top - top0) > tol) { Keeper.recenter(this@VoiceWindow); return }
       main.postDelayed(this, 2000)
     }
   }
