@@ -358,3 +358,21 @@ test('옥타브 튐 되돌리기: 몇 프레임만 튄 건 되돌리고, 억양�
   const ys = foldOctaves(sing);
   for (let i = 0; i < 150; i++) assert.equal(ys[i], sing[i], `노래 프레임 ${i}`);
 });
+
+test('음색 맞추기 고정: fix() 뒤에는 조각마다 바뀌지 않음', async () => {
+  const { EqMatcher, bandPower } = await import('../src/voice/timbre');
+  const sr = 40000;
+  const tone = (f: number) => Float32Array.from({ length: sr / 2 }, (_, i) => 0.3 * Math.sin((2 * Math.PI * f * i) / sr) + 0.05 * Math.sin((2 * Math.PI * 3 * f * i) / sr));
+  const target = Array.from(bandPower(tone(220), sr).bands);
+  const eq = new EqMatcher(target, sr);
+  eq.fix(Array.from(bandPower(tone(330), sr).bands));
+  const x = tone(500);
+  eq.observe(tone(1200)); // 고정이라 무시돼야 함
+  const a = eq.process(x.slice());
+  const eq2 = new EqMatcher(target, sr);
+  eq2.fix(Array.from(bandPower(tone(330), sr).bands));
+  const b = eq2.process(x.slice());
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d = Math.max(d, Math.abs(a[i] - b[i]));
+  assert.ok(d < 1e-6, `차이 ${d}`);
+});

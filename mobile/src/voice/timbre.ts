@@ -77,6 +77,8 @@ export type VoiceProfile = {
   by?: string;
   /** 새로 등록했는데 모델이 안 열려 있어 말소리 조각을 아직 못 만듦: 다음에 모델을 열 때 보관한 녹음으로 만듦 */
   mineLater?: boolean;
+  /** 등록 녹음을 이 모델로 한 번 변환해서 잰 결과 음색 (실시간·통화 음색 맞추기를 이 값으로 고정, 12-30 하린님) */
+  outBands?: number[];
 };
 
 export function pitchStats(f0: ArrayLike<number>): { mu: number; sd: number; n: number } {
@@ -115,8 +117,19 @@ export class EqMatcher {
     this.state = new Float32Array(nTaps - 1);
   }
 
+  private fixed = false;
+
+  /** 결과 음색을 미리 잰 값으로 고정: 이후 observe()는 무시 (조각마다 보정이 출렁이지 않게) */
+  fix(outBands: ArrayLike<number>) {
+    for (let b = 0; b < NB; b++) this.out[b] = outBands[b] ?? 0;
+    this.outFrames = 1;
+    this.taps = this.design();
+    this.fixed = true;
+  }
+
   /** 결과 소리를 보고 결과 쪽 평균 음색을 갱신합니다 (실시간은 조각마다 조금씩) */
   observe(y: Float32Array) {
+    if (this.fixed) return;
     const { bands, frames } = bandPower(y, this.sr);
     if (!frames) return;
     const w = this.outFrames === 0 ? 1 : Math.min(0.3, frames / (this.outFrames + frames));

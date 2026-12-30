@@ -18,6 +18,7 @@ export type CallSettings = {
 function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50) {
   const pitchTracker = new PitchTracker();
   const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
+  if (eq && profile?.outBands?.length) eq.fix(profile.outBands); // 모델마다 한 번 잰 값으로 고정
   const bright = new Brightness(engine.sr);
   const deEss = new DeEsser(engine.sr);
   const level = new InputLevel();

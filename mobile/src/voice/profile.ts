@@ -1,5 +1,5 @@
 import { FRAME_HOP, SR_16K } from './dsp';
-import type { PitchReader } from './engine';
+import type { PitchReader, VoiceEngine } from './engine';
 import { bandPower, pitchStats, type VoiceProfile } from './timbre';
 
 /** 학습 도구처럼 입력 크기를 맞춥니다 (아주 큰 0.1%를 빼고 가장 큰 값이 0.95가 되게) */
@@ -57,4 +57,15 @@ export async function profileFromFile(reader: Pick<PitchReader, 'pitch'>, sample
     mu, sd: found.reduce((a, p) => a + p.sd, 0) / k, pitchHz: Math.round(Math.pow(2, mu)),
     bands: found[0].bands.map((_, i) => Math.pow(10, found.reduce((a, p) => a + Math.log10(p.bands[i] + 1e-12), 0) / k)),
   };
+}
+
+/** 등록 녹음(앞 8초)을 이 모델로 한 번에 변환해서 결과 음색을 잽니다.
+ *  실시간·통화는 이 값으로 음색 맞추기를 고정합니다 (조각마다 다시 맞추면 앞에 한 말 때문에 다음 말 음색이 바뀜, 12-30) */
+export async function measureOutBands(engine: Pick<VoiceEngine, 'convert' | 'sr'>, samples: Float32Array, profile: VoiceProfile): Promise<number[] | null> {
+  const x = normalizeInput(samples.subarray(0, Math.min(samples.length, 8 * SR_16K)));
+  if (x.length < SR_16K) return null;
+  const y = await engine.convert(x, { target: profile });
+  const { bands, frames } = bandPower(y, engine.sr);
+  if (!frames || !bands.some((v) => v > 0)) return null;
+  return Array.from(bands);
 }

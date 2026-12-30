@@ -22,7 +22,7 @@ import { DEFAULT_INDEX_RATE, type VoiceEngine } from './src/voice/engine';
 import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
 import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, saveRegistration, registrationUri, clearRegistration, clearMine, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel, setModelName, setModelPhoto } from './src/voice/model';
 import { convertToFile } from './src/voice/pipeline';
-import { profileFromFile } from './src/voice/profile';
+import { measureOutBands, profileFromFile } from './src/voice/profile';
 import { useRealtime } from './src/voice/useRealtime';
 import { renderReading, type Ending } from './src/voice/reading';
 import { load16k } from './src/voice/load';
@@ -149,6 +149,14 @@ export default function App() {
           delete cur.mineLater; saveProfile(cur); setProfile(cur);
         } catch { /* 다음에 열 때 다시 */ }
       }
+      // 음색 맞추기 고정값이 없으면 등록 녹음으로 한 번 잼 (실시간·통화에서 그대로 씀)
+      const withOut = loadProfile();
+      if (reg && withOut && !withOut.outBands?.length) {
+        try {
+          const ob = await measureOutBands(e, await load16k(reg), withOut);
+          if (ob) { withOut.outBands = ob; saveProfile(withOut); setProfile(withOut); }
+        } catch { /* 못 재면 예전처럼 조각마다 맞춤 */ }
+      }
       setEngine(e);
       setModelState('ready');
       if (SELFTEST) { console.log('SELFTEST loaded'); await runSelftest(e, refreshModels, setDarkMode); }
@@ -214,6 +222,8 @@ export default function App() {
     // (업데이트하거나 음높이 읽기가 바뀌면 모델을 열 때 자동으로 다시 재서, 다시 등록하지 않아도 되게)
     saveRegistration(samples);
     if (ready && engine) next.by = engine.measureTag;
+    // 음색 맞추기 고정값: 모델이 열려 있으면 지금 재고, 아니면 다음에 모델을 열 때 잼
+    if (ready && engine) { try { const ob = await measureOutBands(engine, samples, next); if (ob) next.outBands = ob; } catch {} }
     saveProfile(next);
     setProfile(next);
     // 모델이 열려 있으면 녹음의 말소리 조각도 저장해서 변환 때 학습 조각과 같이 섞습니다
