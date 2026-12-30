@@ -305,7 +305,7 @@ export class NoiseGate {
   /** closed: 닫혔을 때 남길 소리 비율. 0이면 숨소리까지 지움, 0.3이면 작게 남김 */
   constructor(private ratio = 3, private minOpen = 0.006, private closed = 0.2) {}
 
-  process(x: Float32Array): Float32Array {
+  process(x: Float32Array, next?: Float32Array): Float32Array {
     const y = new Float32Array(x.length);
     const W = 320;
     // 20ms 앞을 미리 봅니다: 'ㅉ·ㄱ' 같은 짧은 자음 시작이 문턱이 열리기 전에 깎이면 '쪼금'이 '또뜸'처럼 들립니다.
@@ -313,7 +313,7 @@ export class NoiseGate {
     for (let i = 0; i < x.length; i += W) levels.push(rms(x.subarray(i, Math.min(x.length, i + W))));
     for (let i = 0, w = 0; i < x.length; i += W, w++) {
       const seg = x.subarray(i, Math.min(x.length, i + W));
-      const level = Math.max(levels[w], levels[w + 1] ?? 0);
+      const level = Math.max(levels[w], levels[w + 1] ?? (next?.length ? rms(next.subarray(0, W)) : 0));
       // 잡음 수준: 내려갈 땐 빨리, 올라갈 땐 아주 천천히 (말소리를 잡음으로 착각하지 않게)
       this.floor = level < this.floor ? 0.7 * this.floor + 0.3 * level : Math.min(0.02, this.floor * 1.002);
       const open = level > Math.max(this.minOpen, this.floor * this.ratio);
