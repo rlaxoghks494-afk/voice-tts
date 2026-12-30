@@ -68,6 +68,11 @@ export function bandPower(x: Float32Array, sr: number, nfft = 1024): { bands: Fl
   return { bands, frames: n };
 }
 
+function exactlySilent(x: Float32Array): boolean {
+  for (let i = 0; i < x.length; i++) if (x[i] !== 0) return false;
+  return true;
+}
+
 /** 음색 맞추기의 무거운 계산을 폰의 네이티브(modules/ort-lite의 VoiceEq.kt)에 맡깁니다. 식은 아래 자바스크립트와 같아서
  *  소리는 그대로고, 0.75초 조각마다 0.1~0.2초 걸리던 것만 줄어듭니다. 연결 전이거나 실패하면 자바스크립트로 계산 (12-30 하린님) */
 export type EqNative = {
@@ -153,7 +158,10 @@ export class EqMatcher {
   /** 결과 소리를 보고 결과 쪽 평균 음색을 갱신합니다 (실시간은 조각마다 조금씩) */
   observe(y: Float32Array) {
     if (this.fixed) return;
-    const { bands, frames } = tryNative((n) => {
+    // 완전 무음도 원래 bandPower처럼 프레임 수를 누적해 이후 음색 가중치를 유지한다.
+    const { bands, frames } = exactlySilent(y)
+      ? { bands: new Float64Array(NB), frames: Math.max(0, Math.floor((y.length - 1024) / 512) + 1) }
+      : tryNative((n) => {
       const b = new Float64Array(NB);
       return { bands: b, frames: n.eqBands(y, this.sr, 1024, EDGES64, b) };
     }) ?? bandPower(y, this.sr);
@@ -216,6 +224,8 @@ export class EqMatcher {
   process(y: Float32Array): Float32Array {
     const h = this.taps;
     if (!h) return y;
+    // 이전 필터의 꼬리까지 완전히 0일 때만 생략한다.
+    if (exactlySilent(y) && exactlySilent(this.state)) return new Float32Array(y.length);
     const M = h.length;
     const buf = new Float32Array(M - 1 + y.length);
     buf.set(this.state, 0);
