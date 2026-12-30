@@ -18,6 +18,8 @@ type Native = {
   close(id: number): void;
   fileSize(path: string): number;
   copyFile(from: string, to: string): Promise<number>;
+  eqBands(x: Float32Array, sr: number, nfft: number, edges: Float64Array, bands: Float64Array): number;
+  eqFilter(taps: Float32Array, input: Float32Array, output: Float32Array): void;
 };
 
 let native: Native | null = null;
@@ -29,6 +31,12 @@ export function setComputeCores(n: number) { cores = n; }
 /** 마지막으로 연 파일이 빠른 계산으로 열렸는지 */
 export function lastFast(): boolean { try { return getNative().lastFast(); } catch { return false; } }
 const getNative = () => (native ??= requireNativeModule<Native>('OrtLite'));
+
+/** 음색 맞추기의 무거운 계산 (src/voice/timbre.ts의 EqNative) */
+export const eqNative = {
+  eqBands: (x: Float32Array, sr: number, nfft: number, edges: Float64Array, bands: Float64Array) => getNative().eqBands(x, sr, nfft, edges, bands),
+  eqFilter: (taps: Float32Array, input: Float32Array, output: Float32Array) => getNative().eqFilter(taps, input, output),
+};
 
 /** 파일을 끝까지 복사하고 바이트 수를 돌려줍니다 (content:// 도 됩니다). */
 export function copyFile(from: string, to: string): Promise<number> {

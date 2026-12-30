@@ -37,6 +37,9 @@ class OrtLiteModule : Module() {
     outputs.remove(id)?.close()
   }
 
+  private fun TypedArray.direct() = toDirectBuffer().order(ByteOrder.nativeOrder())
+  private fun floats(a: TypedArray) = FloatArray(a.length).also { a.direct().asFloatBuffer().get(it) }
+
   override fun definition() = ModuleDefinition {
     Name("OrtLite")
 
@@ -140,6 +143,19 @@ class OrtLiteModule : Module() {
         ai.onnxruntime.OnnxJavaType.INT32 -> "int32"
         else -> t.info.type.toString()
       }
+    }
+
+    // 음색 맞추기 계산 (VoiceEq). 결과는 JS가 넘긴 배열(bands, output)에 바로 씁니다
+    Function("eqBands") { x: TypedArray, sr: Int, nfft: Int, edges: TypedArray, bands: TypedArray ->
+      val out = DoubleArray(bands.length)
+      val n = VoiceEq.bands(floats(x), sr, nfft, DoubleArray(edges.length).also { edges.direct().asDoubleBuffer().get(it) }, out)
+      bands.direct().asDoubleBuffer().put(out)
+      n
+    }
+
+    Function("eqFilter") { taps: TypedArray, input: TypedArray, output: TypedArray ->
+      output.direct().asFloatBuffer().put(VoiceEq.filter(floats(taps), floats(input)))
+      Unit
     }
 
     Function("close") { id: Int ->
