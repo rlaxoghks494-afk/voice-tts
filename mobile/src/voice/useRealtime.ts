@@ -4,7 +4,8 @@ import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 're
 
 import { resample, SR_16K, InputLevel, FRAME_HOP } from './dsp';
 import { RealtimeInput } from './realtimeInput';
-import { PitchTracker, type VoiceEngine } from './engine';
+import { overlapLog } from './callPipe';
+import { PitchTracker, type ConvertOptions, type VoiceEngine } from './engine';
 import { Brightness, DEFAULT_TONE, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
 import { SpeakerPlayback } from './speaker';
 import { requireOptionalNativeModule } from 'expo-modules-core';
@@ -51,13 +52,14 @@ export function useRealtime() {
   /** 지금 실제로 쓰는 마이크 (실시간 변환 중일 때) */
   const [mic, setMic] = useState<'phone' | 'earphone' | null>(null);
   const btRef = useRef(false);
-  const refs = useRef<{ recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean; playback: SpeakerPlayback }; route?: { remove(): void }; restart?: () => Promise<void> }>({});
+  const refs = useRef<{ recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean; playback: SpeakerPlayback }; route?: { remove(): void }; restart?: () => Promise<void>; engine?: VoiceEngine }>({});
 
   const stop = useCallback(async () => {
     const r = refs.current;
     if (r.session) { r.session.stopped = true; r.session.playback.stop(); }
     refs.current = {};
     if (r.session) callLog('R stop');
+    r.engine?.hold(false);
     try { r.route?.remove(); } catch {}
     try { r.recorder?.clearOnAudioReady(); await r.recorder?.stop(); } catch {}
     setPlaying(false);
@@ -104,7 +106,7 @@ export function useRealtime() {
     // (2) 내 말소리 높이와는 5반음 넘게 다름, (3) 마이크 소리가 내 말소리의 절반보다 작음. 변환 목소리 위에 겹쳐 말한 내 말은 내 높이라 그대로 변환.
     // 내 높이와 변환 목소리 높이가 5반음 안으로 비슷하면 둘을 못 가려서 이 막기는 쉼.
     const recentOut: { hz: number; at: number }[] = [];
-    let ownLog = 0, speechPeak = 0, blockPeak = 0;
+    let ownLog = 0, speechPeak = 0, blockPeak = 0, inPeak = 0;
     const st = (a: number, b: number) => Math.abs(12 * Math.log2(a / b));
     const isEcho = (inHz: number, _voiced: number) => {
       if (!speakerMode || !ownLog || !speechPeak) return false;
@@ -113,7 +115,8 @@ export function useRealtime() {
       if (!recentOut.some((o) => st(inHz, o.hz) < 3 && st(o.hz, own) > 5)) return false;
       return st(inHz, own) > 5 && blockPeak < 0.5 * speechPeak;
     };
-    const processor = (speaker: boolean) => new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, pitchCap: params.current.profile?.pitchHz, isEcho, expression: params.current.tone.expression, steady: params.current.tone.steady }), engine.outHop, {
+    const options = (t: number): ConvertOptions => ({ semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, pitchCap: params.current.profile?.pitchHz, isEcho, expression: params.current.tone.expression, steady: params.current.tone.steady, whileVoice: ahead });
+    const processor = (speaker: boolean) => new StreamProcessor((w, t) => engine.convert(w, options(t)), engine.outHop, {
       blockFrames: BLOCK_FRAMES, stableJoin: true,
       // 앞쪽 문맥 1초 (블록 0.7초 + 문맥 1초). 0.4초일 때는 이어 말하면 "기능"이 "지능"처럼 뭉개져 늘렸습니다 (12-30 하린님).
       // 문맥은 말 분석에만 더 쓰이고, 목소리는 내보낼 길이만 만듭니다. 말이 더 늦어지지는 않습니다.
@@ -156,6 +159,14 @@ export function useRealtime() {
       return { last, duration: Math.max(0, queuedUntil - ctx.currentTime) };
     };
 
+    // 다듬기까지 끝나 변환을 기다리는 블록들
+    const line: { audio: Float32Array; peak: number; gain: number; lastPeak: number }[] = [];
+    /** 목소리를 GPU·NPU가 만드는 동안 다음 블록이 이미 와 있으면 그 말 분석을 미리 시작 */
+    function ahead() {
+      if (!line.length || !engine.canPrepare) return;
+      const next = proc.peek([line[0].audio]);
+      if (next) engine.prepareNext(next.window, options(next.tailFrames));
+    }
     let busy = Promise.resolve();
     let logSeq = 0;
     const makeLevel = (_spk: boolean) => new InputLevel(); // 이어폰·스피커 모두 최대 5배 (12-30 하린님)
@@ -192,17 +203,22 @@ export function useRealtime() {
       const data = buffer.getChannelData(0);
       const x = buffer.sampleRate === SR_16K ? Float32Array.from(data) : resample(data, buffer.sampleRate, SR_16K);
       let pk = 0; for (let i = 0; i < x.length; i++) pk = Math.max(pk, Math.abs(x[i]));
-      const packet = { audio: x };
+      inPeak = Math.max(inPeak, pk);
+      // 마이크 소리 다듬기는 들어온 순서대로 바로 하고, 변환할 블록이 차면 줄을 세움
+      const ready = input.push(x, params.current.ambientGate, level);
+      if (!ready) return;
+      line.push({ audio: ready, peak: inPeak, gain: level.lastGain, lastPeak: level.lastPeak });
+      inPeak = 0;
+      ahead();
       busy = busy.then(async () => {
+        const block = line.shift()!;
         if (session.stopped) return;
         const t0 = Date.now();
         try {
-          blockPeak = Math.max(blockPeak, pk);
+          blockPeak = block.peak;
           // 주변 소리 막기: 통화와 같은 문턱 (내 말보다 작은 소리는 5%로 줄임, 말 시작은 20ms 미리 보고 열고 말끝은 0.25초 붙잡음)
           const n0 = engine.converts;
-          const ready = input.push(packet.audio, params.current.ambientGate, level);
-          if (!ready) return;
-          const out = await proc.feed(ready);
+          const out = await proc.feed(block.audio);
           if (session.stopped) return;
           if (out.length) {
             setLagMs(Date.now() - t0);
@@ -214,8 +230,8 @@ export function useRealtime() {
               ownLog = ownLog ? 0.8 * ownLog + 0.2 * Math.log2(p.inHz) : Math.log2(p.inHz);
               speechPeak = speechPeak ? Math.max(0.9 * speechPeak, blockPeak) : blockPeak;
             }
-            const bp = blockPeak; blockPeak = 0;
-            callLog(`R #${++logSeq} ms=${Date.now() - t0}${conv ? (p.echo ? ' echo' : p.skipped ? ' skip' : '') : ' quiet'} bp=${bp.toFixed(3)} in=${conv ? p.inHz : 0} out=${conv ? p.outHz : 0} v=${conv ? p.voiced : 0} gain=${level.lastGain.toFixed(1)} peak=${level.lastPeak.toFixed(3)} mic=${usingBt ? 'bt' : 'phone'} ${speakerMode ? 'speaker' : 'earphone'} gate=${params.current.ambientGate ? 1 : 0} st=${params.current.semitones} idx=${params.current.indexRate ?? '-'} | vec=${conv ? tm.vec : 0} f0=${conv ? tm.pitch : 0} voice=${conv ? tm.voice : 0}${conv && tm.on ? ` on=${tm.on}` : ''} app=${appState()} ${perfInfo()}${conv ? reportWork(BLOCK_FRAMES * 10, Date.now() - t0) : ''}`);
+            const bp = blockPeak;
+            callLog(`R #${++logSeq} ms=${Date.now() - t0}${conv ? (p.echo ? ' echo' : p.skipped ? ' skip' : '') : ' quiet'} bp=${bp.toFixed(3)} in=${conv ? p.inHz : 0} out=${conv ? p.outHz : 0} v=${conv ? p.voiced : 0} gain=${block.gain.toFixed(1)} peak=${block.lastPeak.toFixed(3)} mic=${usingBt ? 'bt' : 'phone'} ${speakerMode ? 'speaker' : 'earphone'} gate=${params.current.ambientGate ? 1 : 0} st=${params.current.semitones} idx=${params.current.indexRate ?? '-'} | vec=${conv ? tm.vec : 0} f0=${conv ? tm.pitch : 0} voice=${conv ? tm.voice : 0}${conv && tm.on ? ` on=${tm.on}` : ''}${conv ? overlapLog(tm) : ''} app=${appState()} ${perfInfo()}${conv ? reportWork(BLOCK_FRAMES * 10, Date.now() - t0) : ''}`);
           }
           pending.push(...out);
           if (pending.some(b => b.length)) play(pending, false);
@@ -235,7 +251,8 @@ export function useRealtime() {
       rec.onAudioReady({ sampleRate: SR_16K, bufferLength: 1600, channelCount: 1 }, onAudio as any);
       return { rec, res: await rec.start() };
     };
-    refs.current = { ctx, queue, session };
+    refs.current = { ctx, queue, session, engine };
+    engine.hold(true); // GPU·NPU를 골랐으면 CPU용 모델도 열어 둬서, 오류가 나도 끊기지 않게
     const { res } = await openRecorder(speakerMode);
     if (session.stopped) return;
     if (res.status === 'error') {

@@ -1,11 +1,13 @@
 package expo.modules.ortlite
 
+import ai.onnxruntime.OnnxJavaType
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OnnxTensorLike
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import java.io.File
-import kotlin.math.sqrt
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * 모델의 무거운 뒷부분을 GPU나 NPU에서 계산하는 세션 (계산 방식 시험용, 기본은 쓰지 않음).
@@ -20,6 +22,9 @@ internal class PartSession(
   /** 크기별 뒷부분. GPU는 크기가 바뀌어도 하나로 됨 */
   private val tails = HashMap<String, OrtSession>()
   private var profiling = true
+  private var written = false
+  /** 비교할 때만 여는, 같은 뒷부분의 CPU 계산 */
+  private var cpuTail: OrtSession? = null
 
   init {
     head = try { options().use { env.createSession(parts.head.path, it) } } catch (e: Throwable) { deleteFiles(); throw e }
@@ -33,6 +38,8 @@ internal class PartSession(
   private fun cutsOf(r: OrtSession.Result): Map<String, OnnxTensor> = parts.cuts.associateWith { r.get(it).get() as OnnxTensor }
 
   private fun tail(cuts: Map<String, OnnxTensor>): OrtSession {
+    // 처음 한 번: 앞부분이 실제로 내놓은 값에서 자료형과 축의 개수를 읽어 뒷부분을 만듦
+    if (!written) { parts.writeTail(parts.cuts.map { c -> cuts.getValue(c).info.let { SplitModel.Cut(onnxNumber(it.type), it.shape.size) } }); written = true }
     val fixed = device == "npu"
     val key = if (fixed) cuts.values.joinToString { it.info.shape.joinToString("x") } else ""
     return tails.getOrPut(key) {
@@ -52,19 +59,23 @@ internal class PartSession(
   @Synchronized fun run(feeds: Map<String, OnnxTensorLike>): OrtSession.Result =
     head.run(feeds).use { h -> cutsOf(h).let { tail(it).run(it) } }
 
-  /** 같은 입력을 뒷부분만 CPU로도 계산해 얼마나 같은지 (1이면 똑같음). 목소리 모델의 무작위 소리는 앞부분에 있어 비교에 섞이지 않음 */
-  @Synchronized fun match(feeds: Map<String, OnnxTensorLike>): Double = head.run(feeds).use { h ->
+  /** 같은 입력을 뒷부분만 CPU로도 계산해 [고른 곳, CPU]의 결과를 함께 돌려줍니다 (비교용).
+   *  목소리 모델의 무작위 소리는 앞부분에 있어 비교에 섞이지 않음 */
+  @Synchronized fun compare(feeds: Map<String, OnnxTensorLike>): List<ByteBuffer> = head.run(feeds).use { h ->
     val cuts = cutsOf(h)
-    val a = tail(cuts).run(cuts).use { (it.get(0) as OnnxTensor).floatBuffer }
-    val b = options().use { env.createSession(parts.tail.path, it) }.use { cpu -> cpu.run(cuts).use { (it.get(0) as OnnxTensor).floatBuffer } }
-    var ab = 0.0; var aa = 0.0; var bb = 0.0
-    if (a.remaining() != b.remaining()) return 0.0
-    while (a.hasRemaining()) { val x = a.get().toDouble(); val y = b.get().toDouble(); ab += x * y; aa += x * x; bb += y * y }
-    (ab / sqrt(aa * bb + 1e-30)).takeIf { it.isFinite() } ?: 0.0
+    val there = tail(cuts).run(cuts).use { floats(it) }
+    val cpu = cpuTail ?: options().use { env.createSession(parts.tail.path, it) }.also { cpuTail = it }
+    listOf(there, cpu.run(cuts).use { floats(it) })
+  }
+
+  private fun floats(r: OrtSession.Result): ByteBuffer {
+    val f = (r.get(0) as OnnxTensor).floatBuffer
+    return ByteBuffer.allocate(f.remaining() * 4).order(ByteOrder.LITTLE_ENDIAN).also { it.asFloatBuffer().put(f) }
   }
 
   /** 뒷부분을 실제로 어디서 계산했는지 센 뒤 재기를 끝냅니다: [GPU·NPU에서 한 계산 묶음, CPU로 넘어간 계산] */
   @Synchronized fun placement(): List<Int> {
+    cpuTail?.close(); cpuTail = null
     if (!profiling) return emptyList()
     profiling = false
     var there = 0; var cpu = 0
@@ -74,6 +85,13 @@ internal class PartSession(
       f.delete()
     }
     return listOf(there, cpu)
+  }
+
+  /** ONNX 파일에 적는 자료형 번호 (onnx.proto TensorProto.DataType). 자바 API의 번호와는 다름 */
+  private fun onnxNumber(t: OnnxJavaType) = when (t) {
+    OnnxJavaType.FLOAT -> 1; OnnxJavaType.UINT8 -> 2; OnnxJavaType.INT8 -> 3; OnnxJavaType.INT16 -> 5; OnnxJavaType.INT32 -> 6
+    OnnxJavaType.INT64 -> 7; OnnxJavaType.BOOL -> 9; OnnxJavaType.FLOAT16 -> 10; OnnxJavaType.DOUBLE -> 11; OnnxJavaType.BFLOAT16 -> 16
+    else -> error("나눈 자리의 자료형을 쓸 수 없어요: $t")
   }
 
   private fun deleteFiles() { parts.head.delete(); parts.tail.delete() }

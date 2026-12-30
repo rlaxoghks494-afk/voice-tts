@@ -1,6 +1,8 @@
 // 계산 방식 고르기 (시험용): 말 분석과 목소리 만들기의 무거운 부분을 GPU나 NPU에서 계산합니다.
 // 기본(CPU)이면 이 파일의 어느 것도 쓰이지 않고 예전과 똑같이 계산합니다. 음높이·닮은 정도·음색 맞추기는 늘 CPU입니다.
+import { resample, SR_16K } from './dsp';
 import type { SessionLike, VoiceEngine } from './engine';
+import { Standby } from './standby';
 
 export type Device = 'cpu' | 'gpu' | 'npu';
 export type Stage = 'vec' | 'voice';
@@ -10,7 +12,8 @@ export const CPU_ONLY: Choice = { vec: 'cpu', voice: 'cpu' };
 type Out = Awaited<ReturnType<SessionLike['run']>>;
 /** modules/ort-lite의 Session.createPart로 연 것 */
 export interface PartLike extends SessionLike {
-  match(feeds: Record<string, any>): Promise<number>;
+  /** 같은 입력을 고른 곳과 CPU에서 계산한 결과 */
+  compare(feeds: Record<string, any>): Promise<{ there: Float32Array; cpu: Float32Array }>;
   placement(): Promise<number[]>;
 }
 
@@ -25,6 +28,7 @@ const sizeOf = (feeds: Record<string, any>) =>
 export class DeviceSession implements SessionLike {
   /** 마지막 계산을 실제로 한 곳. cpu! 는 오류가 나서 CPU로 바꾼 것 */
   on = 'cpu';
+  span?: readonly number[];
   /** 준비 중: 새 길이를 받아들이고, 오류를 숨기지 않고 그대로 냄 */
   preparing = true;
   private sizes = new Set<string>();
@@ -37,10 +41,11 @@ export class DeviceSession implements SessionLike {
     const size = sizeOf(feeds);
     if (this.broken || (this.device === 'npu' && !this.preparing && !this.sizes.has(size))) {
       this.on = this.broken ? 'cpu!' : 'cpu';
-      return this.cpu.run(feeds);
+      return this.onCpu(feeds);
     }
     try {
       const out = await this.part.run(feeds);
+      this.span = this.part.span;
       if (this.preparing) { this.sizes.add(size); this.last = feeds; }
       this.on = this.device;
       return out;
@@ -49,12 +54,19 @@ export class DeviceSession implements SessionLike {
       this.broken = true;
       this.on = 'cpu!';
       this.onBroken((e as Error)?.message ?? String(e));
-      return this.cpu.run(feeds);
+      this.close(); // 다시 쓰지 않으므로 메모리를 돌려줌
+      return this.onCpu(feeds);
     }
   }
 
-  /** CPU로 계산한 것과 얼마나 같은지 (준비할 때 마지막으로 넣은 소리로). 1이면 똑같음 */
-  match() { return this.part.match(this.last!); }
+  private async onCpu(feeds: Record<string, any>): Promise<Out> {
+    const out = await this.cpu.run(feeds);
+    this.span = this.cpu.span;
+    return out;
+  }
+
+  /** 준비할 때 마지막으로 넣은 소리로 고른 곳과 CPU를 비교 */
+  compare() { return this.part.compare(this.last!); }
   placement() { return this.part.placement(); }
   private closed = false;
   close() { if (!this.closed) { this.closed = true; this.part.close?.(); } }
@@ -64,8 +76,11 @@ export type Measured = {
   choice: Choice;
   /** 통화 조각 하나의 시간(ms, 3번 평균): 말 분석, 목소리 만들기, 전체 (음색 맞추기 제외) */
   vec: number; voice: number; total: number;
-  /** 고른 곳마다: CPU 결과와 같은 정도(0~1), 실제로 [고른 곳, CPU]에서 한 계산 수 */
-  parts: Partial<Record<Stage, { match: number; there: number; cpu: number }>>;
+  /** 비교에 쓴 소리: mine=폰에 등록한 내 녹음, test=시험음 (등록한 녹음이 없을 때) */
+  source: 'mine' | 'test';
+  /** 고른 곳마다: CPU 결과와 소리가 같은 정도(0~1), 발음이 같은 정도(0~1), 실제로 [고른 곳, CPU]에서 한 계산 수.
+   *  여러 곳을 비교해 가장 나쁜 값을 씁니다 */
+  parts: Partial<Record<Stage, { match: number; speech: number; there: number; cpu: number }>>;
 };
 
 /** 재는 데 쓰는 말소리 비슷한 소리 (높이 150Hz, 음절처럼 오르내림) */
@@ -82,28 +97,77 @@ export function testSound(frames: number): Float32Array {
   return x;
 }
 
+/** 녹음에서 말소리가 가장 많은 곳을 겹치지 않게 최대 count곳 고릅니다 (통화 한 조각 길이씩) */
+export function speechWindows(wav: Float32Array, frames: number, count = 4): Float32Array[] {
+  const n = frames * 160;
+  const level = (a: number) => { let e = 0; for (let i = a; i < a + 320; i++) e += wav[i] * wav[i]; return Math.sqrt(e / 320); };
+  let peak = 0;
+  for (let i = 0; i + 320 <= wav.length; i += 320) peak = Math.max(peak, level(i));
+  if (peak < 0.005) return [];
+  const spots: { at: number; talk: number }[] = [];
+  for (let at = 0; at + n <= wav.length; at += n) {
+    let talk = 0;
+    for (let i = at; i + 320 <= at + n; i += 320) if (level(i) > peak * 0.1) talk++;
+    if (talk * 320 > n / 3) spots.push({ at, talk });
+  }
+  return spots.sort((a, b) => b.talk - a.talk).slice(0, count).map((s) => wav.slice(s.at, s.at + n));
+}
+
+/** 두 결과가 같은 정도: width개씩 묶음(프레임)마다 비교해 평균. 1이면 똑같음 */
+export function likeness(a: Float32Array, b: Float32Array, width = a.length): number {
+  if (!a.length || a.length !== b.length) return 0;
+  let sum = 0, n = 0;
+  for (let s = 0; s + width <= a.length; s += width) {
+    let ab = 0, aa = 0, bb = 0;
+    for (let i = s; i < s + width; i++) { ab += a[i] * b[i]; aa += a[i] * a[i]; bb += b[i] * b[i]; }
+    const v = ab / Math.sqrt(aa * bb + 1e-30);
+    sum += Number.isFinite(v) ? v : 0; n++;
+  }
+  return sum / n;
+}
+
 /** 고른 방식을 엔진에 켭니다. 켜고 → 실제로 돌려 보고 → 어디서 계산했는지와 시간을 재서 돌려줍니다.
+ *  speech: 비교에 쓸 실제 말소리(16kHz, 폰에 등록한 녹음). 폰 안에서만 쓰고 어디에도 저장하거나 보내지 않음.
  *  하나라도 켜지지 않으면 전부 CPU로 되돌리고 오류를 냅니다. */
 export async function applyDevices(
   engine: VoiceEngine, choice: Choice,
   open: (stage: Stage, device: 'gpu' | 'npu') => Promise<PartLike>,
   onBroken: (stage: Stage, why: string) => void = () => {},
+  speech: Float32Array | null = null,
 ): Promise<Measured> {
+  // 고른 곳이 대신 계산하는 단계는 CPU용 모델을 닫아 두고, CPU로 계산하는 단계는 열어 둠
+  const rest = async (c: Choice) => { for (const s of ['vec', 'voice'] as const) { const m = engine.cpu[s]; if (m instanceof Standby) await m.rest(c[s] !== 'cpu'); } };
   engine.setDevices({}); // 먼저 CPU로: 두 방식이 메모리를 같이 차지하지 않게
   const on: Partial<Record<Stage, DeviceSession>> = {};
   const run = (s: { window: number; tail: number }) => engine.convert(testSound(s.window), { tailFrames: s.tail });
   try {
+    await rest(choice);
     for (const stage of ['vec', 'voice'] as const) {
       const device = choice[stage];
       if (device !== 'cpu') on[stage] = new DeviceSession(await open(stage, device), engine.cpu[stage], device, (why) => onBroken(stage, why));
     }
     engine.setDevices(on);
     const parts: Measured['parts'] = {};
-    await run(SHAPES[0]);
+    const { window, tail } = SHAPES[0];
+    const mine = speech ? speechWindows(speech, window) : [];
+    const source = mine.length ? 'mine' : 'test';
+    const heard = async (audio: Float32Array) => (await engine.speechFeatures(resample(audio, engine.sr, SR_16K), true));
+    for (const wav of Object.keys(on).length ? (mine.length ? mine : [testSound(window)]) : []) {
+      await engine.convert(wav, { tailFrames: tail });
+      for (const [stage, s] of Object.entries(on) as [Stage, DeviceSession][]) {
+        const { there, cpu } = await s.compare();
+        const p = (parts[stage] ??= { match: 1, speech: 1, there: 0, cpu: 0 });
+        p.match = Math.min(p.match, likeness(there, cpu));
+        // 발음: 말 분석은 결과 자체가 발음 특징이라 프레임마다 비교. 목소리는 만들어진 두 소리를 다시 말 분석에 넣어 비교
+        const [a, b, c] = stage === 'vec' ? [there, cpu, engine.featWidth] : await (async () => { const x = await heard(there), y = await heard(cpu); return [x.data, y.data, x.c] as const; })();
+        p.speech = Math.min(p.speech, likeness(a, b, c || undefined));
+      }
+    }
+    if (!Object.keys(on).length) await run(SHAPES[0]);
     for (const [stage, s] of Object.entries(on) as [Stage, DeviceSession][]) {
       const [there = 0, cpu = 0] = await s.placement();
       if (!there) throw new Error(`${s.device.toUpperCase()}에서 계산되지 않고 CPU에서 계산됐어요`);
-      parts[stage] = { match: await s.match(), there, cpu };
+      Object.assign(parts[stage]!, { there, cpu });
     }
     for (const s of SHAPES.slice(1)) await run(s);
     for (const s of Object.values(on)) { s.preparing = false; s.last = null; }
@@ -113,10 +177,12 @@ export async function applyDevices(
       await run(SHAPES[0]);
       total += (Date.now() - t0) / 3; vec += engine.lastTiming.vec / 3; voice += engine.lastTiming.voice / 3;
     }
-    return { choice, vec: Math.round(vec), voice: Math.round(voice), total: Math.round(total), parts };
+    engine.hold(false); // 비교하느라 연 CPU용 모델은 다시 닫음
+    return { choice, vec: Math.round(vec), voice: Math.round(voice), total: Math.round(total), source, parts };
   } catch (e) {
     engine.setDevices({});
     for (const s of Object.values(on)) s.close();
+    await rest(CPU_ONLY);
     throw e;
   }
 }

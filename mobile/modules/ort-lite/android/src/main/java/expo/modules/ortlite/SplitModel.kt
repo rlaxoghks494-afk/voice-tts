@@ -14,7 +14,13 @@ import java.nio.channels.FileChannel
  *  - 목소리 만들기: 음높이로 파형의 뼈대를 만드는 곳(dec/m_source)은 32비트가 필요해 CPU에, 나머지 dec만 뒷부분에
  */
 internal object SplitModel {
-  class Parts(val head: File, val tail: File, val cuts: List<String>)
+  /** 나눈 자리의 값 하나: ONNX 자료형 번호와 축의 개수 */
+  class Cut(val type: Int, val rank: Int)
+
+  /** 뒷부분은 앞부분을 실제로 계산해 이어지는 값의 자료형과 축의 개수를 확인한 뒤 writeTail로 만듭니다 (추정하지 않음) */
+  class Parts(val head: File, val tail: File, val cuts: List<String>, private var write: ((List<Cut>) -> Unit)?) {
+    fun writeTail(real: List<Cut>) { write?.invoke(real); write = null }
+  }
 
   /** 뒷부분 입력의 크기에 붙이는 이름. 세션을 열 때 실제 크기로 고정합니다 (NPU는 크기가 정해져야 함) */
   fun dim(input: Int, axis: Int) = "cut${input}_$axis"
@@ -25,8 +31,7 @@ internal object SplitModel {
     else -> false
   }
 
-  /** ranks: 뒷부분 입력마다 축의 개수 (두 모델 모두 3) */
-  fun split(src: File, stage: String, rank: Int = 3): Parts {
+  fun split(src: File, stage: String): Parts {
     val head = File(src.parentFile, "${src.nameWithoutExtension}.head.onnx")
     val tail = File(src.parentFile, "${src.nameWithoutExtension}.tail.onnx")
     RandomAccessFile(src, "r").use { f ->
@@ -57,12 +62,6 @@ internal object SplitModel {
       val headMade = headNodes.flatMapTo(HashSet()) { it.outputs }
       check(cuts.isNotEmpty() && cuts.all { it in headMade }) { "나눌 수 없는 모양의 모델이에요" }
 
-      // 이어지는 값의 자료형: 뒷부분 숫자들과 같음 (말 분석은 16비트, 목소리는 32비트로 저장돼 있음)
-      val tailUses = tailNodes.flatMapTo(HashSet()) { it.inputs }
-      val type = inits.filterKeys { it in tailUses }.values
-        .map { i -> fields(buf, i.body, i.end).first { it.no == 2 }.value.toInt() }
-        .filter { it == FLOAT || it == FLOAT16 }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: FLOAT
-
       fun write(out: File, part: List<Node>, inputs: List<ByteArray>, outputs: List<ByteArray>) {
         val uses = part.flatMapTo(HashSet()) { it.inputs }
         val gg = ByteArrayOutputStream()
@@ -79,14 +78,14 @@ internal object SplitModel {
         }
       }
       fun raw(no: Int) = g.filter { it.no == no }.map { span(buf, it.body, it.end) }
-      write(head, headNodes, raw(11), cuts.map { value(it, type, emptyList()) })
-      write(tail, tailNodes, cuts.mapIndexed { i, c -> value(c, type, List(rank) { a -> dim(i, a) }) }, raw(12))
-      return Parts(head, tail, cuts)
+      // 앞부분 출력은 이름만 적음: 자료형은 ONNX Runtime이 계산 식에서 알아냄
+      write(head, headNodes, raw(11), cuts.map { c -> message { bytes(it, 1, c.toByteArray()) } })
+      return Parts(head, tail, cuts) { real ->
+        check(real.size == cuts.size) { "나눈 자리의 개수가 맞지 않아요" }
+        write(tail, tailNodes, cuts.mapIndexed { i, c -> value(c, real[i].type, List(real[i].rank) { a -> dim(i, a) }) }, raw(12))
+      }
     }
   }
-
-  private const val FLOAT = 1
-  private const val FLOAT16 = 10
 
   // ---- protobuf: 필요한 만큼만 읽고 씁니다 (번호는 onnx.proto) ----
 
@@ -152,13 +151,13 @@ internal object SplitModel {
     }
   }
 
-  /** ValueInfo: 이름, 자료형, (있으면) 크기 이름 */
+  /** ValueInfo: 이름, 자료형, 크기 이름 (축이 없는 값이면 빈 크기) */
   private fun value(name: String, type: Int, dims: List<String>) = message { v ->
     bytes(v, 1, name.toByteArray())
     bytes(v, 2, message { t ->
       bytes(t, 1, message { x ->
         number(x, 1, type.toLong())
-        if (dims.isNotEmpty()) bytes(x, 2, message { s -> dims.forEach { d -> bytes(s, 1, message { bytes(it, 2, d.toByteArray()) }) } })
+        bytes(x, 2, message { s -> dims.forEach { d -> bytes(s, 1, message { bytes(it, 2, d.toByteArray()) }) } })
       })
     })
   }

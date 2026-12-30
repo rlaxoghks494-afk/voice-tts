@@ -51,6 +51,18 @@ export class StreamProcessor {
   /** 다음 블록을 채우려고 모아 둔 소리가 없는지 (건너뛰어도 말이 사라지지 않는 때) */
   get idle() { return this.pending.length === 0; }
 
+  /** 이 입력들이 이어서 들어오면 다음에 변환할 창 (상태는 바꾸지 않음). 아직 모자라거나 조용해서 변환하지 않을 블록이면 null */
+  peek(chunks: Float32Array[]): { window: Float32Array; tailFrames: number } | null {
+    const block = concat([this.pending, ...chunks]).slice(0, this.block);
+    if (block.length < this.block || peakRms(block) < this.silence) return null;
+    const window = concat([this.history, block]);
+    return { window, tailFrames: this.tailOf(window, block) };
+  }
+
+  private tailOf(window: Float32Array, block: Float32Array) {
+    return (block.length + (window.length - block.length >= this.fadeIn ? this.fadeIn : 0)) / FRAME_HOP;
+  }
+
   skip(chunk: Float32Array) {
     const window = concat([this.history, this.pending, chunk]);
     this.pending = new Float32Array(0);
@@ -84,7 +96,6 @@ export class StreamProcessor {
     const window = concat([this.history, block]);
     this.history = window.slice(Math.max(0, window.length - this.context));
     const blockOut = (block.length / FRAME_HOP) * this.outHop;
-    const fadeFrames = this.fadeIn / FRAME_HOP;
     let converted: Float32Array;
     // 블록 전체 평균이 아니라 20ms 단위의 가장 큰 소리로 판단합니다. 평균으로 보면 말끝의 작은
     // 음절('~습니다')이 뒤의 무음에 묻혀 통째로 지워졌습니다.
@@ -93,7 +104,7 @@ export class StreamProcessor {
       if (this.tail) converted.set(this.tail); // 이전 소리 끝은 그대로 이어 줌
     } else {
       const haveFade = window.length - block.length >= this.fadeIn;
-      const tailFrames = block.length / FRAME_HOP + (haveFade ? fadeFrames : 0);
+      const tailFrames = this.tailOf(window, block);
       converted = await this.convert(window, tailFrames);
       converted = fit(converted, tailFrames * this.outHop);
       if (!haveFade) converted = concat([new Float32Array(this.fadeOut), converted]);

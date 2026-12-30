@@ -13,7 +13,7 @@ import java.io.File
  */
 internal object PerfHint {
   private val workers = HashMap<Int, Set<Int>>() // 모델 번호 -> 그 모델의 계산 스레드
-  private var runner = 0                          // 모델 계산을 부르는 스레드 (계산도 같이 함)
+  private val runners = HashSet<Int>()            // 모델 계산을 부르는 스레드들 (계산도 같이 함)
   private var session: PerformanceHintManager.Session? = null
   private var used: Set<Int> = emptySet()
   private var target = 0L
@@ -35,7 +35,7 @@ internal object PerfHint {
 
   @Synchronized fun add(id: Int, tids: Set<Int>) { workers[id] = tids }
   @Synchronized fun remove(id: Int) { workers.remove(id) }
-  @Synchronized fun running() { runner = Process.myTid() }
+  @Synchronized fun running() { runners += Process.myTid() }
 
   /** 조각 하나가 끝날 때마다 부름. 돌려주는 값은 앱 기록용: on=스레드 수, none=지원 안 함, err=오류 */
   @Synchronized fun report(ctx: Context?, blockMs: Int, actualMs: Int): String {
@@ -43,7 +43,7 @@ internal object PerfHint {
     try {
       // 조각 길이의 2/3 안에 끝내는 것을 목표로 (밀리지 않게 여유를 둠)
       val goal = blockMs * 1_000_000L * 2 / 3
-      val want = workers.values.flatten().toSet() + setOf(runner, Process.myTid()).filter { it > 0 }
+      val want = workers.values.flatten().toSet() + runners + Process.myTid()
       if (want != used) {
         session?.close(); session = null
         used = want; target = goal

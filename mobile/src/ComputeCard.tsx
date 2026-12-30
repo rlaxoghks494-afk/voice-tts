@@ -3,7 +3,8 @@ import { Alert, Pressable, Text, View } from 'react-native';
 import { callLog } from './voice/callLog';
 import { CPU_ONLY, applyDevices, type Choice, type Measured, type Stage } from './voice/device';
 import type { VoiceEngine } from './voice/engine';
-import { openPart } from './voice/model';
+import { load16k } from './voice/load';
+import { openPart, registrationUri } from './voice/model';
 import { Card, colors, styles } from './ui';
 
 const STAGES: [Stage, string][] = [['vec', '말 분석'], ['voice', '목소리 만들기']];
@@ -31,8 +32,8 @@ export function ComputeCard({ engine, disabled, run }: {
   useEffect(() => { setChoice(CPU_ONLY); setResults([]); setBroken(null); }, [engine]);
 
   const add = (m: Measured) => {
-    const p = Object.entries(m.parts).map(([s, v]) => ` ${s}:match=${v!.match.toFixed(5)},there=${v!.there},cpu=${v!.cpu}`).join('');
-    callLog(`C ${key(m.choice)} ms=${m.total} vec=${m.vec} voice=${m.voice}${p}`);
+    const p = Object.entries(m.parts).map(([s, v]) => ` ${s}:match=${v!.match.toFixed(5)},speech=${v!.speech.toFixed(5)},there=${v!.there},cpu=${v!.cpu}`).join('');
+    callLog(`C ${key(m.choice)} ms=${m.total} vec=${m.vec} voice=${m.voice}${p}${p ? ` src=${m.source}` : ''}`);
     setResults((r) => [...r.filter((x) => key(x.choice) !== key(m.choice)), m]);
   };
   const pick = (next: Choice) => run(async () => {
@@ -43,9 +44,12 @@ export function ComputeCard({ engine, disabled, run }: {
       return applyDevices(engine, c, openPart, (s, why) => {
         callLog(`C ${key(c)} ${s} broken ${why}`);
         setBroken(`${s === 'vec' ? '말 분석' : '목소리 만들기'}이 도중에 멈춰서 CPU로 계산하고 있어요: ${why}`);
-      });
+      }, speech);
     };
     setBroken(null);
+    // 비교는 이 폰에 등록한 내 녹음의 말소리로 (폰 밖으로 나가지 않음). 없거나 못 읽으면 시험음
+    const uri = registrationUri();
+    const speech = uri ? await load16k(uri).catch(() => null) : null;
     try {
       if (!results.length && key(next) !== key(CPU_ONLY)) add(await measure(CPU_ONLY)); // 비교할 기준
       add(await measure(next));
@@ -77,13 +81,14 @@ export function ComputeCard({ engine, disabled, run }: {
           <Text style={[styles.small, { color: colors.text, fontWeight: key(m.choice) === key(choice) ? '700' : '400' }]}>
             {label(m.choice)}: {m.total}ms (말 분석 {m.vec}, 목소리 {m.voice})
           </Text>
+          {Object.keys(m.parts).length ? <Text style={styles.small}>{'  '}{m.source === 'mine' ? '등록한 내 녹음의 말소리로 비교 (가장 나쁜 곳)' : '등록한 녹음이 없어서 시험음으로 비교'}</Text> : null}
           {STAGES.map(([stage, name]) => {
             const p = m.parts[stage];
             if (!p) return null;
             const d = m.choice[stage].toUpperCase();
             return (
               <Text key={stage} style={styles.small}>
-                {'  '}{name}: {p.cpu ? `${d}에서 ${p.there}개, CPU로 넘어간 계산 ${p.cpu}개` : `무거운 부분 전부 ${d}에서 계산`} · CPU 결과와 {(p.match * 100).toFixed(2)}% 일치
+                {'  '}{name}: {p.cpu ? `${d}에서 ${p.there}개, CPU로 넘어간 계산 ${p.cpu}개` : `무거운 부분 전부 ${d}에서 계산`} · CPU 결과와 소리 {(p.match * 100).toFixed(2)}%, 발음 {(p.speech * 100).toFixed(2)}% 일치
               </Text>
             );
           })}

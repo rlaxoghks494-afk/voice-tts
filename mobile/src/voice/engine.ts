@@ -10,7 +10,13 @@ type TensorLike = { data: unknown; dims: readonly number[] };
 export interface SessionLike {
   run(feeds: Record<string, any>): Promise<Record<string, TensorLike>>;
   close?(): void;
+  /** 마지막 계산의 [시작, 끝] 시각(ms). 정말 겹쳐서 돌았는지 기록하는 데 씀 */
+  span?: readonly number[];
 }
+
+/** 두 계산이 실제로 겹친 시간(ms) */
+const overlap = (a?: readonly number[], b?: readonly number[]) =>
+  a?.length === 2 && b?.length === 2 ? Math.max(0, Math.round(Math.min(a[1], b[1]) - Math.max(a[0], b[0]))) : 0;
 
 /** 긴 소리는 이 길이(20초)씩 나눠서 음높이를 읽습니다. 한 번에 몇 분짜리를 넣으면
  *  계산 메모리가 크게 늘고, 그 메모리를 앱이 계속 쥐고 있어 통화 중에 '메모리 부족'으로 꺼졌습니다. */
@@ -135,6 +141,17 @@ export type ConvertOptions = {
   steady?: boolean;
   /** 자음 보호 (0~0.5, 낮을수록 무성 자음을 원래대로). 0.5 = 끔 */
   protect?: number;
+  /** 목소리 만들기를 시작하자마자 부름: 다음 조각의 말 분석을 미리 시작할 때 (prepareNext) */
+  whileVoice?: () => void;
+};
+
+/** 말 분석 단계(말 분석, 닮은 정도, 음높이 읽기)의 결과. 소리와 설정만으로 정해지고 앞 조각의 영향을 받지 않음 */
+type Analysis = {
+  feats50: Float32Array; orig50: Float32Array; t50: number; c: number;
+  raw: ReturnType<PitchReader['readRaw']> | null;
+  tm: { vec: number; index: number; mine: number; pitch: number; par: number };
+  /** 말 분석을 실제로 계산한 곳과 시각 */
+  on: string; span?: readonly number[];
 };
 
 export function stylePitch(f0: Float32Array, opts: ConvertOptions) {
@@ -157,7 +174,7 @@ export class PitchReader {
   /** 등록값을 잰 방식 표시 (음높이 읽기 종류 + 앱 버전) */
   get measureTag() { return `${this.f0Hop === SWIFT_HOP ? 'swift' : 'fcpe'}:${process.env.EXPO_PUBLIC_BUILD ?? 'dev'}`; }
 
-  private async readRaw(wav: Float32Array) {
+  protected async readRaw(wav: Float32Array) {
     const T = this.Tensor;
     const res = await this.f0.run({
       audio: new T('float32', wav, [1, wav.length]),
@@ -167,11 +184,12 @@ export class PitchReader {
     return { pitch: res.pitch.data as Float32Array, conf: res.confidence.data as Float32Array };
   }
 
-  async pitch(wav16k: Float32Array, nFrames: number, semitones = 0): Promise<Float32Array> {
+  /** early: 말 분석과 동시에 미리 읽기 시작한 음높이 (20초 이하일 때) */
+  async pitch(wav16k: Float32Array, nFrames: number, semitones = 0, early?: ReturnType<PitchReader['readRaw']> | null): Promise<Float32Array> {
     let pitch: Float32Array, conf: Float32Array;
     if (wav16k.length <= PITCH_PIECE) {
       // 실시간·통화 조각은 예전과 똑같이 한 번에 (목소리 그대로)
-      const r = await this.readRaw(wav16k);
+      const r = await (early ?? this.readRaw(wav16k));
       pitch = r.pitch; conf = Float32Array.from(r.conf);
     } else {
       // 조각마다 정확히 (조각 길이 ÷ 간격) 프레임씩 이어 붙여 시간이 어긋나지 않게 합니다
@@ -235,6 +253,8 @@ export class VoiceEngine extends PitchReader {
   /** 모델을 연 그대로의 CPU 계산. 계산 방식을 고르지 않으면 늘 이것만 씀 */
   readonly cpu: { vec: SessionLike; voice: SessionLike };
   private devices: { vec?: SessionLike & { on: string }; voice?: SessionLike & { on: string } } = {};
+  /** 통화·실시간 동안 true: 오류가 나도 끊기지 않게 CPU용 모델을 열어 둠 (GPU·NPU를 골랐을 때만 뜻이 있음, src/voice/standby.ts) */
+  hold(on: boolean) { for (const s of [this.cpu.vec, this.cpu.voice]) (s as { hold?(on: boolean): void }).hold?.(on); }
   /** 계산 방식 고르기 (src/voice/device.ts). 빈 값이면 전부 CPU로 돌아가고, 켜 두었던 것은 닫음 */
   setDevices(d: VoiceEngine['devices']) {
     for (const s of [this.devices.vec, this.devices.voice]) { try { s?.close?.(); } catch { /* 이미 닫힘 */ } }
@@ -264,8 +284,11 @@ export class VoiceEngine extends PitchReader {
     return sum / m.k;
   }
 
-  /** 녹음에서 말소리가 있는 프레임의 말 분석 특징만 모읍니다 (10초씩, 최대 3분) */
-  async speechFeatures(wav16k: Float32Array): Promise<{ data: Float32Array; n: number; c: number }> {
+  /** 말 분석 특징의 폭 (마지막 변환 기준) */
+  featWidth = 0;
+
+  /** 녹음에서 말소리가 있는 프레임의 말 분석 특징만 모읍니다 (10초씩, 최대 3분). all이면 조용한 프레임도 모두 */
+  async speechFeatures(wav16k: Float32Array, all = false): Promise<{ data: Float32Array; n: number; c: number }> {
     const T = this.Tensor;
     const step = 10 * 16000;
     const parts: Float32Array[] = [];
@@ -288,7 +311,7 @@ export class VoiceEngine extends PitchReader {
         let e = 0;
         const a = f * FRAME_HOP * 2;
         for (let k = 0; k < FRAME_HOP * 2 && a + k < x.length; k++) e += x[a + k] * x[a + k];
-        if (Math.sqrt(e / (FRAME_HOP * 2)) < peak * 0.1) continue;
+        if (!all && Math.sqrt(e / (FRAME_HOP * 2)) < peak * 0.1) continue;
         parts.push(d.slice(f * c, f * c + c));
         n++;
       }
@@ -300,21 +323,54 @@ export class VoiceEngine extends PitchReader {
 
     /** 16kHz 모노 → 내 목소리 (this.sr). tailFrames를 주면 뒤쪽 그만큼만 돌려줍니다. */
   /** 마지막 변환의 단계별 시간(ms): 말 분석, 닮은 정도(인덱스), 내 녹음 조각, 음높이, 목소리 만들기. 통화 기록용 */
-  lastTiming: { vec: number; index: number; mine: number; pitch: number; voice: number; on?: string } = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
+  /** par: 말 분석과 음높이가 실제로 겹친 시간, ahead: 이 조각의 말 분석이 앞 조각의 목소리 만들기와 겹친 시간 */
+  lastTiming: { vec: number; index: number; mine: number; pitch: number; voice: number; on?: string; par?: number; ahead?: number } = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
   /** 마지막 변환의 음높이 (실시간 기록용): 들어온 높이·내보낸 높이(Hz, 내보낼 구간 중앙값), 유성음 프레임 수, 숨소리라 건너뜀 */
   lastPitch = { inHz: 0, outHz: 0, voiced: 0, skipped: false, echo: false };
   /** 변환한 횟수 (무음 조각은 안 셈) */
   converts = 0;
 
-  async convert(wav16k: Float32Array, opts: ConvertOptions = {}): Promise<Float32Array> {
+  /** 미리 시작해 둔 다음 조각의 말 분석 */
+  private next: { wav: Float32Array; key: string; mine: MineFeats | null; job: Promise<Analysis> } | null = null;
+  private voicing = false;
+  private voiceSpan?: readonly number[];
+  private analysisKey = (o: ConvertOptions) => [o.tailFrames, o.indexRate, !!o.lite, !!o.noMine].join();
+
+  /** 목소리를 GPU·NPU가 만들고 있는 동안만 다음 조각의 말 분석을 미리 할 수 있음.
+   *  CPU가 목소리를 만들 때 겹치면 같은 코어를 다퉈 지금 조각이 늦어짐 (2026-12-24에 폰에서 확인) */
+  get canPrepare() { return this.voicing && !this.next && !!this.devices.voice && !this.devices.voice.on.startsWith('cpu'); }
+
+  /** 다음에 변환할 소리를 알면 말 분석을 미리 시작합니다. 실제로 다른 소리가 오면 버리고 새로 계산하므로 결과는 늘 같음 */
+  prepareNext(wav16k: Float32Array, opts: ConvertOptions) {
+    if (!this.canPrepare || opts.reading || wav16k.length < FRAME_HOP * 4) return;
+    const job = this.analyze(wav16k, opts);
+    job.catch(() => {}); // 쓰지 않게 되면 오류도 무시, 쓰게 되면 convert에서 그대로 드러남
+    this.next = { wav: wav16k, key: this.analysisKey(opts), mine: this.mine, job };
+  }
+
+  private takeNext(wav: Float32Array, opts: ConvertOptions): Promise<Analysis> | null {
+    const n = this.next;
+    this.next = null;
+    if (!n || opts.reading || n.key !== this.analysisKey(opts) || n.mine !== this.mine || n.wav.length !== wav.length) return null;
+    for (let i = 0; i < wav.length; i++) if (n.wav[i] !== wav[i]) return null;
+    return n.job;
+  }
+
+  /** 말 분석과 음높이 읽기를 동시에 하고, 닮은 정도까지 계산합니다 */
+  private async analyze(wav16k: Float32Array, opts: ConvertOptions): Promise<Analysis> {
     const T = this.Tensor;
-    if (wav16k.length < FRAME_HOP * 4) return new Float32Array(0);
-    const tm: VoiceEngine['lastTiming'] = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
-    this.lastTiming = tm;
-    let t0 = Date.now();
-    const vecOut = (await this.vec.run({ audio: new T('float32', wav16k, [1, wav16k.length]) })).feats;
-    tm.vec = Date.now() - t0;
+    const tm = { vec: 0, index: 0, mine: 0, pitch: 0, par: 0 };
+    const start = Date.now();
+    const vecJob = this.vec.run({ audio: new T('float32', wav16k, [1, wav16k.length]) });
+    let f0Span: readonly number[] | undefined;
+    const raw = opts.reading || wav16k.length > PITCH_PIECE ? null : this.readRaw(wav16k).then((r) => { tm.pitch = Date.now() - start; f0Span = this.f0.span; return r; });
+    raw?.catch(() => {}); // 오류는 convert에서 음높이를 쓸 때 드러남
+    const vecOut = (await vecJob).feats;
+    const on = this.devices.vec?.on ?? 'cpu', span = this.vec.span;
+    tm.vec = Date.now() - start;
+    let t0 = start;
     const [, t50, c] = vecOut.dims;
+    this.featWidth = c;
     let feats50 = vecOut.data as Float32Array;
     const orig50 = feats50;
     const indexRate = opts.indexRate ?? DEFAULT_INDEX_RATE;
@@ -356,11 +412,22 @@ export class VoiceEngine extends PitchReader {
       for (let i = 0; i < mine.length; i++) out[from * c + i] = (1 - indexRate) * orig50[from * c + i] + indexRate * mine[i];
       feats50 = out;
     }
+    if (raw) { await raw.catch(() => {}); tm.par = overlap(span, f0Span); }
+    return { feats50, orig50, t50, c, raw, tm, on, span };
+  }
+
+  async convert(wav16k: Float32Array, opts: ConvertOptions = {}): Promise<Float32Array> {
+    const T = this.Tensor;
+    if (wav16k.length < FRAME_HOP * 4) return new Float32Array(0);
+    const tm: VoiceEngine['lastTiming'] = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
+    this.lastTiming = tm;
+    const early = this.takeNext(wav16k, opts);
+    const { feats50, orig50, t50, c, raw, on, span, tm: at } = await (early ?? this.analyze(wav16k, opts));
+    Object.assign(tm, at);
+    if (early) tm.ahead = overlap(span, this.voiceSpan);
     const feats = repeatFrames(feats50, t50, c);
     const t = t50 * 2;
-    t0 = Date.now();
-    const f0 = opts.reading ? new Float32Array(t) : await this.pitch(wav16k, t, 0);
-    tm.pitch = Date.now() - t0;
+    const f0 = opts.reading ? new Float32Array(t) : await this.pitch(wav16k, t, 0, raw);
     if (opts.reading) {
       const { pitch, start } = opts.reading;
       f0.set(pitch.subarray(start, start + t));
@@ -408,8 +475,9 @@ export class VoiceEngine extends PitchReader {
     }
     // voice.onnx는 뒤쪽 rate 비율만 만듭니다: head = floor(t * (1 - rate))
     const rate = Math.min(1, (tail + 0.5) / t);
-    t0 = Date.now();
-    const out = await this.voice.run({
+    const t0 = Date.now();
+    this.voicing = true;
+    const job = this.voice.run({
       phone: new T('float32', feats, [1, t, c]),
       phone_lengths: new T('int64', BigInt64Array.from([BigInt(t)]), [1]),
       sid: new T('int64', BigInt64Array.from([0n]), [1]),
@@ -417,9 +485,12 @@ export class VoiceEngine extends PitchReader {
       pitch: new T('int64', f0ToCoarse(f0), [1, t]),
       nsff0: new T('float32', f0, [1, t]),
     });
+    opts.whileVoice?.();
+    const out = await job.finally(() => { this.voicing = false; });
+    this.voiceSpan = this.voice.span;
     tm.voice = Date.now() - t0;
     // 계산 방식을 바꿨을 때만: 이 조각의 말 분석/목소리를 실제로 계산한 곳 (앱 기록용)
-    if (this.devices.vec || this.devices.voice) tm.on = `${this.devices.vec?.on ?? 'cpu'}/${this.devices.voice?.on ?? 'cpu'}`;
+    if (this.devices.vec || this.devices.voice) tm.on = `${on}/${this.devices.voice?.on ?? 'cpu'}`;
     const audio = out.audio.data as Float32Array;
     const want = tail * this.outHop;
     return audio.length > want ? audio.slice(audio.length - want) : Float32Array.from(audio);

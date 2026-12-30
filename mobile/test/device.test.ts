@@ -16,7 +16,7 @@ async function setup() {
   const e = new VoiceEngine(Tensor as any, count(await open('contentvec.onnx'), 'cpu') as any, await open('swift.onnx') as any, count(await open('voice.onnx'), 'cpu') as any, { name: 't', sr: 40000 });
   const part = (there: number) => async (stage: 'vec' | 'voice'): Promise<PartLike> => ({
     ...count(await open(stage === 'vec' ? 'contentvec.onnx' : 'voice.onnx'), 'part') as any,
-    match: async () => 0.999, placement: async () => [there, 3], close: () => { n.closed++; },
+    compare: async () => ({ there: new Float32Array(16).fill(0.5), cpu: new Float32Array(16).fill(0.5) }), placement: async () => [there, 3], close: () => { n.closed++; },
   });
   return { e, n, part };
 }
@@ -27,7 +27,8 @@ test('둘 다 켜면 통화·실시간 길이는 고른 곳에서만 계산하�
   const before = await call(e);
   assert.equal(e.lastTiming.on, undefined); // CPU만이면 기록도 예전 그대로
   const m = await applyDevices(e, { vec: 'npu', voice: 'gpu' }, part(5));
-  assert.deepEqual(m.parts.vec, { match: 0.999, there: 5, cpu: 3 });
+  assert.deepEqual([m.parts.vec!.there, m.parts.vec!.cpu, m.source], [5, 3, 'test']);
+  assert.ok(m.parts.vec!.match > 0.9999);
   n.cpu = n.part = 0;
   for (const s of SHAPES) { await call(e, s); assert.equal(e.lastTiming.on, 'npu/gpu'); }
   assert.deepEqual([n.cpu, n.part], [0, 4]);
