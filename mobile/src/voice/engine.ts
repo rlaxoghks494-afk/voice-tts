@@ -221,13 +221,26 @@ export class VoiceEngine extends PitchReader {
   ) {
     super(Tensor, f0, f0Hop);
     this.outHop = meta.sr / 100;
+    this.cpu = { vec, voice };
   }
 
   get sr() { return this.meta.sr; }
 
   /** 모델을 바꾸거나 다시 열 때 예전 모델의 메모리를 돌려줍니다 */
   close() {
+    this.setDevices({});
     for (const s of [this.vec, this.f0, this.voice, this.index]) { try { s?.close?.(); } catch { /* 이미 닫힘 */ } }
+  }
+
+  /** 모델을 연 그대로의 CPU 계산. 계산 방식을 고르지 않으면 늘 이것만 씀 */
+  readonly cpu: { vec: SessionLike; voice: SessionLike };
+  private devices: { vec?: SessionLike & { on: string }; voice?: SessionLike & { on: string } } = {};
+  /** 계산 방식 고르기 (src/voice/device.ts). 빈 값이면 전부 CPU로 돌아가고, 켜 두었던 것은 닫음 */
+  setDevices(d: VoiceEngine['devices']) {
+    for (const s of [this.devices.vec, this.devices.voice]) { try { s?.close?.(); } catch { /* 이미 닫힘 */ } }
+    this.devices = d;
+    this.vec = d.vec ?? this.cpu.vec;
+    this.voice = d.voice ?? this.cpu.voice;
   }
 
   get hasIndex() { return !!this.index; }
@@ -266,7 +279,7 @@ export class VoiceEngine extends PitchReader {
     for (let s = 0; s < Math.min(wav16k.length, 180 * 16000); s += step) {
       const x = wav16k.subarray(s, Math.min(wav16k.length, s + step));
       if (x.length < FRAME_HOP * 8) break;
-      const out = (await this.vec.run({ audio: new T('float32', Float32Array.from(x), [1, x.length]) })).feats;
+      const out = (await this.cpu.vec.run({ audio: new T('float32', Float32Array.from(x), [1, x.length]) })).feats;
       const [, t50, cc] = out.dims;
       c = cc;
       const d = out.data as Float32Array;
@@ -287,7 +300,7 @@ export class VoiceEngine extends PitchReader {
 
     /** 16kHz 모노 → 내 목소리 (this.sr). tailFrames를 주면 뒤쪽 그만큼만 돌려줍니다. */
   /** 마지막 변환의 단계별 시간(ms): 말 분석, 닮은 정도(인덱스), 내 녹음 조각, 음높이, 목소리 만들기. 통화 기록용 */
-  lastTiming = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
+  lastTiming: { vec: number; index: number; mine: number; pitch: number; voice: number; on?: string } = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
   /** 마지막 변환의 음높이 (실시간 기록용): 들어온 높이·내보낸 높이(Hz, 내보낼 구간 중앙값), 유성음 프레임 수, 숨소리라 건너뜀 */
   lastPitch = { inHz: 0, outHz: 0, voiced: 0, skipped: false, echo: false };
   /** 변환한 횟수 (무음 조각은 안 셈) */
@@ -296,7 +309,7 @@ export class VoiceEngine extends PitchReader {
   async convert(wav16k: Float32Array, opts: ConvertOptions = {}): Promise<Float32Array> {
     const T = this.Tensor;
     if (wav16k.length < FRAME_HOP * 4) return new Float32Array(0);
-    const tm = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
+    const tm: VoiceEngine['lastTiming'] = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
     this.lastTiming = tm;
     let t0 = Date.now();
     const vecOut = (await this.vec.run({ audio: new T('float32', wav16k, [1, wav16k.length]) })).feats;
@@ -405,6 +418,8 @@ export class VoiceEngine extends PitchReader {
       nsff0: new T('float32', f0, [1, t]),
     });
     tm.voice = Date.now() - t0;
+    // 계산 방식을 바꿨을 때만: 이 조각의 말 분석/목소리를 실제로 계산한 곳 (앱 기록용)
+    if (this.devices.vec || this.devices.voice) tm.on = `${this.devices.vec?.on ?? 'cpu'}/${this.devices.voice?.on ?? 'cpu'}`;
     const audio = out.audio.data as Float32Array;
     const want = tail * this.outHop;
     return audio.length > want ? audio.slice(audio.length - want) : Float32Array.from(audio);

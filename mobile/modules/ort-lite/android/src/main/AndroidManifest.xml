@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- 계산 방식 고르기: 스냅드래곤 NPU를 쓰려면 폰에 있는 이 라이브러리를 쓴다고 적어야 함. 없는 폰에서도 앱은 설치됨 -->
+    <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+  </application>
+</manifest>

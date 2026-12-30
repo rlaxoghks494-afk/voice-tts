@@ -28,11 +28,16 @@ class OrtLiteModule : Module() {
     SavedModel(java.io.File(ctx.noBackupFilesDir, "models-saved"), "${android.os.Build.MODEL} ${android.os.Build.HARDWARE}")
   }
   private val sessions = ConcurrentHashMap<Int, OrtSession>()
+  // 계산 방식 시험: 무거운 뒷부분만 GPU·NPU에서 계산하는 모델 (PartSession). 고르지 않으면 비어 있음
+  private val parts = ConcurrentHashMap<Int, PartSession>()
+  private val npu by lazy { NpuDevice(env, appContext.reactContext ?: throw CodedException("ERR_NO_CONTEXT", "앱을 찾지 못했습니다", null)) }
   private val inputs = ConcurrentHashMap<Int, MutableMap<String, OnnxTensor>>()
   private val outputs = ConcurrentHashMap<Int, OrtSession.Result>()
   private val nextId = AtomicInteger(1)
 
   private fun session(id: Int) = sessions[id] ?: throw CodedException("ERR_NO_SESSION", "모델이 열려 있지 않습니다 ($id)", null)
+
+  private fun part(id: Int) = parts[id] ?: throw CodedException("ERR_NO_SESSION", "모델이 열려 있지 않습니다 ($id)", null)
 
   private fun clearInputs(id: Int) {
     inputs.remove(id)?.values?.forEach { it.close() }
@@ -73,6 +78,22 @@ class OrtLiteModule : Module() {
       PerfHint.add(id, tids)
       id
     }
+
+    // 모델을 나눠 무거운 뒷부분을 device("gpu"·"npu")에서 계산하게 엶. 안 되면 CPU로 몰래 바꾸지 않고 오류를 냄
+    AsyncFunction("openPart") { path: String, threads: Int, stage: String, device: String ->
+      val ctx = appContext.reactContext ?: throw CodedException("ERR_NO_CONTEXT", "앱을 찾지 못했습니다", null)
+      val id = nextId.getAndIncrement()
+      parts[id] = PartSession(env, path.removePrefix("file://"), stage, device, threads, ctx.cacheDir) { o ->
+        if (device == "npu") npu.addTo(o) else o.addWebGPU(emptyMap())
+      }
+      id
+    }
+
+    // setInput으로 넣은 입력으로 CPU와 얼마나 같은지 잼 (1이면 똑같음). 입력은 다음 run에서 또 씀
+    AsyncFunction("partMatch") { id: Int -> part(id).match(inputs[id] ?: emptyMap()) }
+
+    // 실제로 [GPU·NPU, CPU]에서 한 계산 수. 부른 뒤에는 세지 않음
+    AsyncFunction("partPlacement") { id: Int -> part(id).placement() }
 
     Function("lastFast") { lastFast }
 
@@ -121,11 +142,12 @@ class OrtLiteModule : Module() {
     // 폰에서 오히려 느려져 통화가 밀리고 톤이 나빠졌습니다, 2026-12-24)
     // shrink: 긴 소리(글 읽기·녹음 등록)를 계산한 뒤 쓰고 남은 메모리를 바로 폰에 돌려줌 (ONNX Runtime 기능, 결과 값은 같음)
     AsyncFunction("run") { id: Int, shrink: Boolean ->
-      val s = session(id)
+      val p = parts[id]
+      val s = if (p == null) session(id) else null
       PerfHint.running()
       clearOutputs(id)
       val feeds = inputs[id] ?: throw CodedException("ERR_NO_INPUT", "입력이 없습니다", null)
-      val result = if (!shrink) s.run(feeds) else try {
+      val result = if (s == null) p!!.run(feeds) else if (!shrink) s.run(feeds) else try {
         OrtSession.RunOptions().use { o ->
           o.addRunConfigEntry("memory.enable_memory_arena_shrinkage", "cpu:0")
           s.run(feeds, o)
@@ -186,6 +208,7 @@ class OrtLiteModule : Module() {
       clearInputs(id)
       clearOutputs(id)
       sessions.remove(id)?.close()
+      parts.remove(id)?.close()
     }
   }
 }

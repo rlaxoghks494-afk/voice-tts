@@ -9,6 +9,7 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 import { callLog, callLogText, loadCallLog, setAppStateGetter, setCallLogSaver, setPerfGetter } from './src/voice/callLog';
 
 import { CallCard } from './src/CallCard';
+import { ComputeCard } from './src/ComputeCard';
 import { checkLastExit, loadPrefs, recordJsErrors, savePrefs } from './src/prefs';
 import { autoSave, cleanupOldTtsOnce, pickSaveDir, saveDirLabel } from './src/ttsSave';
 
@@ -195,6 +196,7 @@ export default function App() {
 
   const ready = modelState === 'ready' && !!engine;
   const registering = busy === 'register';
+  const locked = registering || busy === 'compute'; // 계산 방식을 바꾸는 동안에도 변환·모델 바꾸기를 막음
   const registerFile = () => run('register', async () => {
     const file = await pickAudio();
     if (!file) return;
@@ -262,20 +264,20 @@ export default function App() {
           </View>
           {models.length ? (
             <ModelRow models={models} activeId={activeId}
-              disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
+              disabled={locked || callWatch || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
               onSelect={(id) => { if (id === activeId && ready) return; setActiveModel(id); refreshModels(); applyModelSettings(id); setProfile(loadProfile()); openModel(); }}
               onPickPhoto={pickModelPhoto}
               onRename={(id, name) => { setModelName(id, name); refreshModels(); }} />
           ) : null}
           {/* 모델이 하나뿐이어도(처음 넣은 기본 모델 포함) 지울 수 있게 */}
           {models.length ? (
-              <Button title="지금 모델 지우기" kind="danger" disabled={registering || callWatch || modelState === 'loading' || realtime.status === 'live'}
+              <Button title="지금 모델 지우기" kind="danger" disabled={locked || callWatch || modelState === 'loading' || realtime.status === 'live'}
                 onPress={() => Alert.alert('모델 지우기', `"${models.find((m) => m.id === activeId)?.name}" 모델을 지울까요? 이 모델에 등록한 녹음도 같이 지워져요.`, [
                   { text: '취소', style: 'cancel' },
                   { text: '지우기', style: 'destructive', onPress: () => { setEngine((old) => { old?.close(); return null; }); deleteModel(activeId); { const p = loadPrefs(); const per = { ...(p.perModel ?? {}) }; delete per[activeId]; savePrefs({ perModel: per }); } refreshModels(); applyModelSettings(activeModelId()); setProfile(loadProfile()); setModelState(hasModel() ? 'loaded-not-open' : 'none'); } },
                 ])} />
           ) : null}
-          <Button title={models.length ? '모델 추가하기' : '모델 파일 불러오기'} kind={ready ? 'secondary' : 'primary'} disabled={registering || callWatch} busy={modelState === 'loading'}
+          <Button title={models.length ? '모델 추가하기' : '모델 파일 불러오기'} kind={ready ? 'secondary' : 'primary'} disabled={locked || callWatch} busy={modelState === 'loading'}
             onPress={async () => {
               const res = await DocumentPicker.getDocumentAsync({ type: '*/*', multiple: true, copyToCacheDirectory: false });
               if (res.canceled) return;
@@ -310,7 +312,7 @@ export default function App() {
               await openModel();
             }} />
           {(modelState === 'loaded-not-open' || modelState === 'error') && hasModel() && (
-            <Button title="모델 열기" disabled={registering} onPress={openModel} />
+            <Button title="모델 열기" disabled={locked} onPress={openModel} />
           )}
           <Button title="녹음 파일로 내 목소리 등록" sub={profile ? '등록됨' : ''} kind="secondary" busy={registering}
             disabled={callWatch || !!busy || modelState === 'loading' || realtime.status === 'live' || realtime.status === 'starting'}
@@ -366,7 +368,7 @@ export default function App() {
             <StepButton title="−" onPress={() => setTtsRate((r) => Math.max(0.5, Math.round((r - 0.1) * 10) / 10))} />
             <StepButton title="+" onPress={() => setTtsRate((r) => Math.min(2, Math.round((r + 0.1) * 10) / 10))} />
           </View>
-          <Button title="내 목소리로 읽기" disabled={callWatch || registering || !ready || !text.trim() || Platform.OS !== 'android'} busy={busy === 'tts'}
+          <Button title="내 목소리로 읽기" disabled={callWatch || locked || !ready || !text.trim() || Platform.OS !== 'android'} busy={busy === 'tts'}
             onPress={() => run('tts', async () => {
               const { synthesizeToFile } = require('./modules/phone-tts') as typeof import('./modules/phone-tts');
               const { wav, endings } = await renderReading(text.trim(), ttsRate, async part => {
@@ -407,12 +409,16 @@ export default function App() {
           </Text>
           {realtime.status === 'live' || realtime.status === 'starting'
             ? <Button title="실시간 변환 멈추기" kind="danger" onPress={realtime.stop} />
-            : <Button title="실시간 변환 시작" disabled={callWatch || registering || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, tone, btMic, ambientGate)} />}
+            : <Button title="실시간 변환 시작" disabled={callWatch || locked || !ready} onPress={() => realtime.start(engine!, semitones, indexRate, profile, tone, btMic, ambientGate)} />}
           {/* 언제든 켜고 끌 수 있음. 켜도 블루투스 이어폰이 연결돼 있을 때만 그 마이크를 씀 (12-30 하린님) */}
           <Toggle label="블루투스 이어폰 마이크 쓰기"
             sub={realtime.mic ? `지금: ${realtime.mic === 'earphone' ? '이어폰 마이크' : '폰 마이크'}` : undefined} value={btMic}
             onChange={(on) => { setBtMic(on); realtime.setBtMic(on); }} />
         </Card>
+        {ready && Platform.OS === 'android' ? (
+          <ComputeCard engine={engine} disabled={!!busy || callWatch || realtime.status === 'live' || realtime.status === 'starting'}
+            run={(fn) => run('compute', fn)} />
+        ) : null}
         {/* 버전 글씨: 맨 아래 가운데, 마지막 카드와 띄움. 길게 누르면 통화 기록(계산 시간·건너뛴 조각, 소리 없음)을 보낼 수 있어요 */}
         <Text style={[styles.small, { textAlign: 'center', marginTop: 10 }]} onLongPress={() => { void Share.share({ message: callLogText().split('\n').slice(-600).join('\n') || '통화 기록 없음' }); }}>버전 {process.env.EXPO_PUBLIC_BUILD ?? '개발용'}</Text>
       </ScrollView>

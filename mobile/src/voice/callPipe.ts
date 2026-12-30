@@ -169,7 +169,7 @@ export class CallPipe {
         const ms = Date.now() - t0;
         const hint = tm.vec ? reportWork(this.chunk * 10, ms) : ''; // 모으기만 한 조각은 빼고 실제로 변환한 조각만
         // 단계별 시간(말 분석/인덱스/내 조각/음높이/목소리)과 앱이 앞에 있는지(active)·뒤에 있는지(background)
-        callLog(`${phone ? 'P' : 'A'} #${seq} wait=${this.waiting} ms=${ms}${quiet(pcm) ? ' q' : ''} | vec=${tm.vec} idx=${tm.index} mine=${tm.mine} f0=${tm.pitch} voice=${tm.voice} app=${appState()} ${perfInfo()}${hint}`);
+        callLog(`${phone ? 'P' : 'A'} #${seq} wait=${this.waiting} ms=${ms}${quiet(pcm) ? ' q' : ''} | vec=${tm.vec} idx=${tm.index} mine=${tm.mine} f0=${tm.pitch} voice=${tm.voice}${tm.on ? ` on=${tm.on}` : ''} app=${appState()} ${perfInfo()}${hint}`);
         if ('lastTiming' in settings.engine) settings.engine.lastTiming = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
         if (key === this.key) this.deliver(key, seq, result);
       } catch (e) {

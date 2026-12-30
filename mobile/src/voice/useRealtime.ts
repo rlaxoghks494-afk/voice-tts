@@ -215,7 +215,7 @@ export function useRealtime() {
               speechPeak = speechPeak ? Math.max(0.9 * speechPeak, blockPeak) : blockPeak;
             }
             const bp = blockPeak; blockPeak = 0;
-            callLog(`R #${++logSeq} ms=${Date.now() - t0}${conv ? (p.echo ? ' echo' : p.skipped ? ' skip' : '') : ' quiet'} bp=${bp.toFixed(3)} in=${conv ? p.inHz : 0} out=${conv ? p.outHz : 0} v=${conv ? p.voiced : 0} gain=${level.lastGain.toFixed(1)} peak=${level.lastPeak.toFixed(3)} mic=${usingBt ? 'bt' : 'phone'} ${speakerMode ? 'speaker' : 'earphone'} gate=${params.current.ambientGate ? 1 : 0} st=${params.current.semitones} idx=${params.current.indexRate ?? '-'} | vec=${conv ? tm.vec : 0} f0=${conv ? tm.pitch : 0} voice=${conv ? tm.voice : 0} app=${appState()} ${perfInfo()}${conv ? reportWork(BLOCK_FRAMES * 10, Date.now() - t0) : ''}`);
+            callLog(`R #${++logSeq} ms=${Date.now() - t0}${conv ? (p.echo ? ' echo' : p.skipped ? ' skip' : '') : ' quiet'} bp=${bp.toFixed(3)} in=${conv ? p.inHz : 0} out=${conv ? p.outHz : 0} v=${conv ? p.voiced : 0} gain=${level.lastGain.toFixed(1)} peak=${level.lastPeak.toFixed(3)} mic=${usingBt ? 'bt' : 'phone'} ${speakerMode ? 'speaker' : 'earphone'} gate=${params.current.ambientGate ? 1 : 0} st=${params.current.semitones} idx=${params.current.indexRate ?? '-'} | vec=${conv ? tm.vec : 0} f0=${conv ? tm.pitch : 0} voice=${conv ? tm.voice : 0}${conv && tm.on ? ` on=${tm.on}` : ''} app=${appState()} ${perfInfo()}${conv ? reportWork(BLOCK_FRAMES * 10, Date.now() - t0) : ''}`);
           }
           pending.push(...out);
           if (pending.some(b => b.length)) play(pending, false);
