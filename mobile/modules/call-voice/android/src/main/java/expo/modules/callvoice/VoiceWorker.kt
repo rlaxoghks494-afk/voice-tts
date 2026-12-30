@@ -283,7 +283,8 @@ class VoiceWorker(private val app: Context) : Binder() {
       val idle = mode == AudioManager.MODE_NORMAL
       val active = if ((voip && (auto || selected.isNotEmpty())) || idle) inputs() else emptyList()
       val idleApps = if (idle) active.map { it.first to it.second }.distinct().filter { (id, name) ->
-        id >= 10000 && id != app.applicationInfo.uid && name !in AUTO_SKIP &&
+        // 삼성 음성 녹음만 쓸 때는 팝업을 띄우지 않음: 변환을 켜면 안드로이드가 녹음 앱을 막아 무음으로 녹음됨 (12-30 하린님). 원래 목소리로 녹음됨
+        id >= 10000 && id != app.applicationInfo.uid && name !in AUTO_SKIP && name !in COMPANIONS &&
           context.packageManager.getPackagesForUid(id)?.singleOrNull() == name
       } else emptyList()
       for ((id, name) in idleApps) selected[id] = name
