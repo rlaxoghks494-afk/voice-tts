@@ -1,13 +1,19 @@
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { callLog } from './voice/callLog';
-import { CPU_ONLY, applyDevices, type Choice, type Device, type Measured, type Stage } from './voice/device';
+import { CPU_ONLY, applyDevices, type Choice, type Measured, type Stage } from './voice/device';
 import type { VoiceEngine } from './voice/engine';
 import { openPart } from './voice/model';
 import { Card, colors, styles } from './ui';
 
 const STAGES: [Stage, string][] = [['vec', '말 분석'], ['voice', '목소리 만들기']];
-const DEVICES: Device[] = ['cpu', 'gpu', 'npu'];
+/** 고를 수 있는 조합 (12-30 하린님). 첫 번째가 기본 */
+const CHOICES: Choice[] = [
+  CPU_ONLY,
+  { vec: 'npu', voice: 'gpu' },
+  { vec: 'cpu', voice: 'gpu' },
+  { vec: 'npu', voice: 'cpu' },
+];
 const label = (c: Choice) => `말 분석 ${c.vec.toUpperCase()} + 목소리 ${c.voice.toUpperCase()}`;
 const key = (c: Choice) => `${c.vec}/${c.voice}`;
 
@@ -28,9 +34,8 @@ export function ComputeCard({ engine, disabled, run }: {
     callLog(`C ${key(m.choice)} ms=${m.total} vec=${m.vec} voice=${m.voice}${p}`);
     setResults((r) => [...r.filter((x) => key(x.choice) !== key(m.choice)), m]);
   };
-  const pick = (stage: Stage, device: Device) => run(async () => {
+  const pick = (next: Choice) => run(async () => {
     if (!engine) return;
-    const next = { ...choice, [stage]: device };
     const measure = (c: Choice) => {
       setWorking(label(c));
       callLog(`C ${key(c)} start`); // 도중에 앱이 꺼지면 어느 방식이었는지 기록에 남게
@@ -54,20 +59,15 @@ export function ComputeCard({ engine, disabled, run }: {
 
   return (
     <Card title="계산 방식 (시험)" help={'음높이, 닮은 정도, 음색 맞추기는 늘 CPU가 계산해요.\n\nNPU는 16비트로 계산하고, 통화와 실시간 변환에서만 쓰여요. 글 읽기와 통화 시작 직후의 첫 조각들은 길이가 달라서 CPU가 계산해요.\n\n앱을 다시 켜면 CPU로 돌아가요.'}>
-      {STAGES.map(([stage, name]) => (
-        <View key={stage} style={[styles.row, { alignItems: 'center' }]}>
-          <Text style={[styles.small, { flex: 1 }]}>{name}</Text>
-          {DEVICES.map((d) => {
-            const on = choice[stage] === d;
-            return (
-              <Pressable key={d} disabled={disabled || on} onPress={() => pick(stage, d)}
-                style={{ paddingVertical: 8, paddingHorizontal: 14, borderRadius: 10, backgroundColor: on ? colors.primary : colors.soft, opacity: disabled ? 0.4 : 1 }}>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: on ? '#FFFFFF' : colors.text }}>{d.toUpperCase()}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      ))}
+      {CHOICES.map((c) => {
+        const on = key(c) === key(choice);
+        return (
+          <Pressable key={key(c)} disabled={disabled || on} onPress={() => pick(c)}
+            style={{ paddingVertical: 11, paddingHorizontal: 14, borderRadius: 10, backgroundColor: on ? colors.primary : colors.soft, opacity: disabled ? 0.4 : 1 }}>
+            <Text style={{ fontSize: 14, fontWeight: '700', color: on ? '#FFFFFF' : colors.text }}>{label(c)}{c === CPU_ONLY ? ' (기본)' : ''}</Text>
+          </Pressable>
+        );
+      })}
       {working ? <Text style={styles.small}>{working} 켜고 재는 중… (처음에는 오래 걸릴 수 있어요)</Text> : null}
       {broken ? <Text style={[styles.small, { color: colors.danger }]}>{broken}</Text> : null}
       {results.length ? <Text style={styles.small}>통화 한 조각(0.75초)을 만드는 시간. 짧을수록 빨라요.</Text> : null}
