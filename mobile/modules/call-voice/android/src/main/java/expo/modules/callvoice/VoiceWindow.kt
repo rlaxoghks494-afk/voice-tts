@@ -32,9 +32,11 @@ class VoiceWindow : Activity() {
     current = this
     Keeper.attached(this)
     main.postDelayed(check, 2000)
+    main.postDelayed({ if (settledTop == null && !isFinishing) settledTop = windowManager.currentWindowMetrics.bounds.top }, 300)
   }
 
   private val main = android.os.Handler(android.os.Looper.getMainLooper())
+  private var settledTop: Int? = null
   /** 2초마다 자리 확인: 맨 위 가운데에서 24dp 넘게 벗어나면 다시 그 자리로 */
   private val check = object : Runnable {
     override fun run() {
@@ -42,7 +44,9 @@ class VoiceWindow : Activity() {
       val b = windowManager.currentWindowMetrics.bounds
       val want = Keeper.spot(this@VoiceWindow)
       val tol = 24 * resources.displayMetrics.density
-      if (Math.abs(b.centerX() - want.centerX()) > tol || Math.abs(b.top - want.top) > tol) { Keeper.recenter(this@VoiceWindow); return }
+      // 위아래는 처음 놓인 자리를 기준으로 봄: 폰이 상단바 아래로 밀어 놓은 거면 그대로 두고(다시 띄우기 반복 안 함), 끌어서 옮긴 것만 되돌림
+      val top0 = settledTop ?: b.top.also { settledTop = it }
+      if (Math.abs(b.centerX() - want.centerX()) > tol || Math.abs(b.top - top0) > tol) { Keeper.recenter(this@VoiceWindow); return }
       main.postDelayed(this, 2000)
     }
   }

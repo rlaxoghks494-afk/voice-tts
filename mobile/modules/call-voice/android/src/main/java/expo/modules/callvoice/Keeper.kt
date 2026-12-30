@@ -73,9 +73,9 @@ internal object Keeper {
   internal fun spot(c: Context): Rect {
     val screen = c.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
     val w = dp(c, 48); val h = dp(c, 12)
-    val statusBar = c.resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) c.resources.getDimensionPixelSize(it) else dp(c, 24) }
+    // 맨 위(상단바 자리)까지 올림 (12-30 하린님). 폰이 더 아래로 밀면 그 자리를 받아들임 (VoiceWindow 자리 확인)
     val left = (screen.width() - w) / 2
-    return Rect(left, statusBar, left + w, statusBar + h)
+    return Rect(left, 0, left + w, h)
   }
 
   internal fun refused() { windowOk = false; opening = false; mode = "overlay(refused)" }
