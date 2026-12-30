@@ -93,3 +93,28 @@ test('긴 조각(0.75초·1초): 통화 쪽에는 계속 0.5초씩 보내고, �
     assert.ok(calls <= Math.ceil(12 * 50 / chunk), `${chunk}: 계산 횟수 ${calls}`);
   }
 });
+
+test('계산이 느려져도 닮은 정도 설정을 그대로 씀', async () => {
+  const realNow = Date.now;
+  let clock = 1e6;
+  Date.now = () => clock;
+  try {
+    for (const chunk of [50, 75]) {
+      const rates: (number | undefined)[] = [];
+      const pipe = new CallPipe(() => {});
+      const engine = {
+        sr: 40000, outHop: 400,
+        convert: async (_: Float32Array, o: { tailFrames: number; indexRate?: number }) => {
+          rates.push(o.indexRate);
+          clock += rates.length === 3 ? 1200 : 700;
+          return new Float32Array(o.tailFrames * 400);
+        },
+      } as unknown as VoiceEngine;
+      pipe.reset('A');
+      const pcm = Buffer.from(new Int16Array(8000).fill(3000).buffer).toString('base64');
+      for (let seq = 0; seq < 12; seq++) await pipe.push({ key: 'A', seq, pcm }, { engine, tone: DEFAULT_TONE, profile: null, semitones: 0, indexRate: 0.8, chunk });
+      assert.ok(rates.length >= 8);
+      assert.ok(rates.every((r) => r === 0.8), `${chunk}: ${rates}`);
+    }
+  } finally { Date.now = realNow; }
+});
