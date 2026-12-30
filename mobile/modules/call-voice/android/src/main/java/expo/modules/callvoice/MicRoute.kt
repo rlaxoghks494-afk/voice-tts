@@ -38,7 +38,14 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
   private val queue = ArrayBlockingQueue<ByteArray>(12)
 
   /** uid: 통화 앱. also: 같은 변환음을 함께 넣어 줄 앱(예: 삼성 음성 녹음 → 녹음에도 변환 목소리) */
-  fun open(uid: Int, also: Collection<Int> = emptyList()) {
+  /** 가상 마이크 채널 수. 녹음 앱처럼 두 채널(스테레오)로 여는 앱에는 두 채널로 넣음 (12-30 하린님: 녹음 앱에 변환 목소리) */
+  var channels = 1
+    private set
+  /** 대상 앱이 마이크를 연 형식과 경로 (통화 기록 mic=에 붙임, 원인 확인용) */
+  @Volatile var targetInfo = ""
+
+  fun open(uid: Int, also: Collection<Int> = emptyList(), stereo: Boolean = false) {
+    channels = if (stereo) 2 else 1
     val root = "android.media.audiopolicy."
     val rule = Class.forName(root + "AudioMixingRule")
     val mix = Class.forName(root + "AudioMix")
@@ -54,7 +61,7 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
       runCatching { rb.getMethod("addMixRule", Integer.TYPE, Any::class.java).invoke(rules, matchUid, other) }
     val mixer = mb.getConstructor(rule).newInstance(rb.getMethod("build").invoke(rules))
     val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-      .setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+      .setSampleRate(48000).setChannelMask(if (stereo) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO).build()
     mb.getMethod("setFormat", AudioFormat::class.java).invoke(mixer, format)
     mb.getMethod("setRouteFlags", Integer.TYPE).invoke(mixer, mix.getField("ROUTE_FLAG_LOOP_BACK").getInt(null))
     val channel = mb.getMethod("build").invoke(mixer)
@@ -72,7 +79,7 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
   }
 
   fun warmup() {
-    check(checkNotNull(track).write(ByteArray(1920),0,1920,AudioTrack.WRITE_NON_BLOCKING) >= 0)
+    check(checkNotNull(track).write(ByteArray(1920 * channels),0,1920 * channels,AudioTrack.WRITE_NON_BLOCKING) >= 0)
   }
 
   fun connected(input: AudioRecordingConfiguration) =
@@ -134,7 +141,7 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
       try {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
         val input = ByteArray(16000)
-        val silence = ByteArray(rate / 50)
+        val silence = ByteArray(rate / 50 * channels)
         var lastCheck = 0L
         var count = 0
         var pending: ByteArray? = null
@@ -236,7 +243,7 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
 
   /** 16비트 소리의 앞(fadeIn) 또는 뒤 20ms를 부드럽게 키우거나 줄임 */
   private fun fade(pcm: ByteArray, fadeIn: Boolean) {
-    val n = minOf(pcm.size / 2, rate / 50)
+    val n = minOf(pcm.size / 2, rate / 50 * channels)
     val total = pcm.size / 2
     for (k in 0 until n) {
       val i = if (fadeIn) k else total - 1 - k
@@ -250,7 +257,13 @@ internal class MicRoute(private val context: Context, private val audio: AudioMa
   /** 받아 둔 조각이 넘치면 가장 오래된 조각을 버리고 넣는다 (한꺼번에 몰려 와도 변환을 멈추지 않게). */
   fun offer(data: ByteArray): Boolean {
     if (paused || data.size != rate) return false
-    while (!queue.offer(data)) queue.poll()
+    val block = if (channels == 1) data else ByteArray(data.size * 2).also { out ->
+      for (i in 0 until data.size / 2) {
+        out[4 * i] = data[2 * i]; out[4 * i + 1] = data[2 * i + 1]
+        out[4 * i + 2] = data[2 * i]; out[4 * i + 3] = data[2 * i + 1]
+      }
+    }
+    while (!queue.offer(block)) queue.poll()
     return true
   }
 

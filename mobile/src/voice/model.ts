@@ -363,8 +363,8 @@ export function saveRegistration(samples: Float32Array) {
   if (!dir.exists) dir.create({ intermediates: true });
   const tmp = new File(dir, 'my_reg.tmp');
   tmp.create({ overwrite: true });
-  tmp.write(encodeWav(samples, 16000));
-  tmp.move(new File(dir, 'my_reg.wav'), { overwrite: true });
+  tmp.writeSync(encodeWav(samples, 16000));
+  tmp.moveSync(new File(dir, 'my_reg.wav'), { overwrite: true });
 }
 
 /** 지금 고른 모델의 등록(보관한 녹음, 높이·억양·음색, 말소리 조각)을 지웁니다. 폰에 있는 원래 녹음 파일과 다른 모델은 그대로 */
@@ -410,8 +410,8 @@ export async function saveMineFrom(engine: VoiceEngine, samples: Float32Array): 
   if (!dir.exists) dir.create({ intermediates: true });
   const tmp = new File(dir, 'my_feats.tmp');
   tmp.create({ overwrite: true });
-  tmp.write(encodeMine(m));
-  tmp.move(new File(dir, 'my_feats.bin'), { overwrite: true });
+  tmp.writeSync(encodeMine(m));
+  tmp.moveSync(new File(dir, 'my_feats.bin'), { overwrite: true });
   engine.setMine(m);
   return true;
 }
@@ -427,9 +427,10 @@ export function saveProfile(p: VoiceProfile) {
   const dir = regDir();
   if (!dir.exists) dir.create({ intermediates: true });
   const f = new File(dir, 'my_profile.json');
-  // 쓰기가 끝나기 전에 기존 프로필을 비우지 않습니다.
+  // 쓰기가 끝나기 전에 기존 프로필을 비우지 않습니다. write·move는 기다리지 않는 함수라 연달아 저장하면 서로 엉켜
+  // 등록이 사라질 수 있었음 → 끝날 때까지 기다리는 writeSync·moveSync로 (12-30 하린님)
   const tmp = new File(dir, 'my_profile.tmp');
   tmp.create({ overwrite: true });
-  tmp.write(JSON.stringify(p));
-  tmp.move(f, { overwrite: true });
+  tmp.writeSync(JSON.stringify(p));
+  tmp.moveSync(f, { overwrite: true });
 }
