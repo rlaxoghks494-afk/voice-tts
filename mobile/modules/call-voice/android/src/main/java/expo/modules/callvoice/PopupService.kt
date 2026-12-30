@@ -40,6 +40,11 @@ class PopupService : Service() {
     return START_NOT_STICKY
   }
 
+  override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+    super.onConfigurationChanged(newConfig)
+    runCatching { popup.screenChanged() }
+  }
+
   override fun onDestroy() { runCatching { popup.hide() }; super.onDestroy() }
   override fun onBind(intent: Intent?): IBinder? = null
 
