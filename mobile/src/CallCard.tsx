@@ -21,7 +21,7 @@ declare class Calls extends NativeModule<{
   setBtMic(on: boolean): void;
   setNoiseCut?(on: boolean): void;
   stop(): void;
-  deliver(key: string, seq: number, pcm: string): void;
+  deliver(key: string, seq: number, pcm: Uint8Array): void;
 }
 
 const api = Platform.OS === 'android' ? requireOptionalNativeModule<Calls>('CallVoice') : null;

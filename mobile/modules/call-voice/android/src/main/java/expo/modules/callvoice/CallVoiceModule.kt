@@ -4,6 +4,7 @@ import android.content.Intent
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.functions.Queues
+import expo.modules.kotlin.typedarray.TypedArray
 
 class CallVoiceModule : Module() {
   private var photoPromise: expo.modules.kotlin.Promise? = null
@@ -106,8 +107,11 @@ class CallVoiceModule : Module() {
     Function("perfInfo") { PerfInfo.read(ctx) }
     Function("setMonitor") { on: Boolean -> CallBus.current?.monitor = on; Unit }
     Function("stop") { ctx.stopService(Intent(ctx,CallWatch::class.java)); Unit }
-    Function("deliver") { key: String, seq: Int, pcm: String ->
-      CallBus.current?.deliver(key,seq,pcm)
+    Function("deliver") { key: String, seq: Int, pcm: TypedArray ->
+      // 소리 바이트를 글자로 바꾸지 않고 바로 받음. JS 메모리는 이 함수 안에서만 쓸 수 있어 여기서 복사
+      val audio = ByteArray(pcm.byteLength)
+      if (audio.isNotEmpty()) pcm.toDirectBuffer().get(audio)
+      CallBus.current?.deliver(key,seq,audio)
       Unit
     }
   }

@@ -14,3 +14,13 @@ test('float32, int64도 읽습니다', () => {
   assert.deepEqual([...toFloat32(bytes(new Float32Array([1.5, -2])), 'float32')], [1.5, -2]);
   assert.deepEqual([...toFloat32(bytes(new BigInt64Array([5n, -3n])), 'int64')], [5, -3]);
 });
+
+test('float32는 옮기지 않고 그대로 보고, 자리가 안 맞으면 옮겨서 같은 값', () => {
+  const x = new Float32Array([0.1, -2.5, 3e-8, 1e9]);
+  const b = bytes(x);
+  assert.equal(toFloat32(b, 'float32').buffer, x.buffer);
+  const shifted = new Uint8Array(b.length + 1);
+  shifted.set(b, 1);
+  assert.deepEqual(toFloat32(shifted.subarray(1), 'float32'), x);
+  assert.equal(toFloat32(new Uint8Array(0), 'float32').length, 0);
+});
