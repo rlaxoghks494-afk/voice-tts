@@ -154,7 +154,7 @@ test('실시간 소리 크기 맞추기: 작은 말소리는 키우고, 잡음�
   let y = new Float32Array(0);
   for (let k = 0; k < 10; k++) y = lv.process(chunk(0.08));
   const peak = (v: Float32Array) => v.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
-  assert.ok(peak(y) > 0.8 && peak(y) <= 1, `말소리 peak ${peak(y)}`);
+  assert.ok(peak(y) > 0.38 && peak(y) <= 0.41, `말소리 peak ${peak(y)} (최대 5배)`);
   lv.process(chunk(0.003));
   const n = lv.process(chunk(0.003));
   assert.ok(peak(n) < 0.01, `잡음 peak ${peak(n)}`);

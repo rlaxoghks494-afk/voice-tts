@@ -199,7 +199,8 @@ export class InputLevel {
   private env = 0;
   private gain = 1;
   private applied = 1;
-  constructor(private target = 0.9, private maxGain = 12, private noise = 0.01, private quietRms = 0.004) {}
+  // 최대 5배 (실시간·통화, 이어폰·스피커 모두, 12-30 하린님). 0.1초 평균이 0.004보다 작은 소리(손가락 스치는 소리 같은 아주 작은 소리)는 안 키움
+  constructor(private target = 0.9, private maxGain = 5, private noise = 0.01, private quietRms = 0.004) {}
 
   process(x: Float32Array): Float32Array {
     let peak = 0;

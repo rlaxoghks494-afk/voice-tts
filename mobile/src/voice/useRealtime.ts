@@ -139,8 +139,8 @@ export function useRealtime() {
     };
 
     let busy = Promise.resolve();
-    // 스피커로 나올 때는 마이크 소리를 최대 5배까지만 키움 (12배면 남은 메아리까지 커져서 다시 변환됨, 12-29 하린님). 이어폰은 12배 그대로
-    const makeLevel = (spk: boolean) => (spk ? new InputLevel(0.9, 5) : new InputLevel());
+    // 마이크 키우기는 이어폰·스피커 모두 최대 5배 (12-30 하린님)
+    const makeLevel = (_spk: boolean) => new InputLevel();
     let level = makeLevel(speakerMode);
     const gate = new NoiseGate(3, 0.006, 0.05); // 통화와 같은 값
     const session = { stopped: false, playback };
