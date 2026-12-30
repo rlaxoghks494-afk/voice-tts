@@ -2,7 +2,8 @@
 import { useCallback, useRef, useState } from 'react';
 import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 'react-native-audio-api';
 
-import { resample, SR_16K, InputLevel, NoiseGate } from './dsp';
+import { resample, SR_16K, InputLevel, FRAME_HOP } from './dsp';
+import { RealtimeInput } from './realtimeInput';
 import { PitchTracker, type VoiceEngine } from './engine';
 import { Brightness, DEFAULT_TONE, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
 import { SpeakerPlayback } from './speaker';
@@ -159,7 +160,7 @@ export function useRealtime() {
     let logSeq = 0;
     const makeLevel = (_spk: boolean) => new InputLevel(); // 이어폰·스피커 모두 최대 5배 (12-30 하린님)
     let level = makeLevel(speakerMode);
-    const gate = new NoiseGate(3, 0.006, 0.05); // 통화와 같은 값
+    const input = new RealtimeInput(BLOCK_FRAMES * FRAME_HOP);
     const session = { stopped: false, playback };
     // 블루투스 이어폰 마이크는 전화 음질(SCO, 8~16kHz + 잡음 제거)이라 발음이 뭉개질 수 있어
     // 기본은 폰 내장 마이크로 받습니다. 옵션을 켜도 블루투스 이어폰(마이크 있는 것)이 연결돼 있을 때만 그 마이크를 쓰고,
@@ -199,7 +200,9 @@ export function useRealtime() {
           blockPeak = Math.max(blockPeak, pk);
           // 주변 소리 막기: 통화와 같은 문턱 (내 말보다 작은 소리는 5%로 줄임, 말 시작은 20ms 미리 보고 열고 말끝은 0.25초 붙잡음)
           const n0 = engine.converts;
-          const out = await proc.feed(level.process(params.current.ambientGate ? gate.process(packet.audio) : packet.audio));
+          const ready = input.push(packet.audio, params.current.ambientGate, level);
+          if (!ready) return;
+          const out = await proc.feed(ready);
           if (session.stopped) return;
           if (out.length) {
             setLagMs(Date.now() - t0);
