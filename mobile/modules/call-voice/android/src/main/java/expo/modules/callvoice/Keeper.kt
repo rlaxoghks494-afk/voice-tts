@@ -63,10 +63,9 @@ internal object Keeper {
     mode = "keeper req=$req"
   }
 
-  // ── 막대 높이 (12-30 하린님). 1.0.21의 "한 번에 찾기"는 0.3초 만에 높이를 읽고 몇 번씩 다시 띄우다가
-  // 폰이 나중에 밀어 낸 자리를 받아 준 자리로 저장해서 더 내려왔을 수 있음(기록 전 추정). 그래서 찾기는 빼고,
-  // 1.0.20에서 폰이 받아 준 높이(저장된 105px, 없으면 1.0.18 자리 = 상단바 높이)에 고정. 창이 자리를 잡은 뒤(1.5초)
-  // 다시 읽어서 폰이 옮겨 놓았으면 그 통화에서 한 번만 그 높이로 다시 띄움. 요청·실제 높이는 통화 기록 win=에.
+  // ── 막대 높이 (12-30 하린님: 50으로 고정). 1.0.21의 "한 번에 찾기"는 뺌: 새 저장 이름을 써서 1.0.20이 찾은 높이를
+  // 버렸고, 0.3초 만에 높이를 읽고 여러 번 다시 띄웠음. 이제 50px을 요청하고, 창이 자리를 잡은 뒤(1.5초) 다시 읽어서
+  // 50이 아니면 그걸 기억하고 바로 1.0.20 높이로 다시 띄움(그보다 아래로는 안 감). 요청·실제 높이는 통화 기록 win=에.
   /** 이번에 요청한 위쪽 위치(px) */
   @Volatile var req = -1
   /** 이번 창이 실제로 놓인 위쪽 위치(px). 2초 자리 확인은 이 높이를 기준으로 봄 */
@@ -75,19 +74,28 @@ internal object Keeper {
 
   private fun statusBar(c: Context) = c.resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) c.resources.getDimensionPixelSize(it) else dp(c, 24) }
 
-  /** 요청할 위쪽 위치: 1.0.20이 확인한 높이 */
-  private fun pickTop(c: Context): Int {
-    val sb = statusBar(c)
-    // 1.0.20이 저장한 값(keeper_pos). 1.0.21은 새 저장 이름(keeper_pos2)을 써서 이 값을 버리고 처음부터 찾았음
-    val old = c.getSharedPreferences("keeper_pos", Context.MODE_PRIVATE)
-    val proven = old.getInt("bestTop", old.getInt("bestReq", sb))
-    return if (proven in 0..sb) proven else sb
+  private const val WANT = 50
+  /** 1.0.20이 저장한 높이(keeper_pos). 1.0.21은 새 저장 이름(keeper_pos2)을 써서 이 값을 버리고 처음부터 찾았음 */
+  private fun fallback(c: Context): Int {
+    val sb = statusBar(c); val old = c.getSharedPreferences("keeper_pos", Context.MODE_PRIVATE)
+    return old.getInt("bestTop", old.getInt("bestReq", sb)).let { if (it in 0..sb) it else sb }
   }
+
+  /** 요청할 위쪽 위치: 50px (하린님). 폰이 50을 안 받아 준 적이 있으면 바로 1.0.20 높이 (통화마다 위아래로 튀지 않게) */
+  private fun pickTop(c: Context): Int =
+    if (c.getSharedPreferences("keeper_pos3", Context.MODE_PRIVATE).getBoolean("refused50", false)) fallback(c) else WANT
 
   /** 창이 자리를 잡은 뒤(1.5초) 실제 높이를 받음 */
   internal fun landed(win: VoiceWindow, top: Int) {
     landedTop = top
     mode = "keeper req=$req top=$top"
+    val c = context
+    if (req == WANT && Math.abs(top - WANT) > 2 && c != null) {
+      // 50을 안 받아 줌 → 기억하고 1.0.20 높이로 바로 다시 띄움
+      c.getSharedPreferences("keeper_pos3", Context.MODE_PRIVATE).edit().putBoolean("refused50", true).apply()
+      if (inCall) { mode = "keeper req=$req top=$top no50"; closing = win; win.finish(); main.postDelayed({ ensure() }, 300) }
+      return
+    }
     if (Math.abs(top - req) > 2 && inCall && !retried) {
       retried = true
       mode = "keeper req=$req top=$top back"
