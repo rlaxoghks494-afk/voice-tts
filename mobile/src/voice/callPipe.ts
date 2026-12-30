@@ -18,7 +18,6 @@ export type CallSettings = {
 function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50) {
   const pitchTracker = new PitchTracker();
   const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
-  if (eq && profile?.outBands?.length) eq.fix(profile.outBands); // 모델마다 한 번 잰 값으로 고정
   const bright = new Brightness(engine.sr);
   const deEss = new DeEsser(engine.sr);
   const level = new InputLevel();
@@ -31,7 +30,7 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
   let fast = false;
   const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, {
     // 통화: 녹음 조각 섞기와 '가벼운 모드'는 빼고 1.0.8처럼 (밀리면 닮은 정도 계산만 잠시 끔). 조각마다 0.06초 아낌 (12-29)
-    tailFrames, pitchTracker, skipUnvoiced: true, pitchCap: profile?.pitchHz, indexRate: fast ? 0 : params.indexRate, noMine: true, semitones: params.semitones,
+    tailFrames, pitchTracker, pitchCap: profile?.pitchHz, indexRate: fast ? 0 : params.indexRate, noMine: true, semitones: params.semitones,
     target: profile ?? undefined, expression: params.tone.expression, steady: params.tone.steady,
   }), engine.outHop, { blockFrames: chunk, contextFrames: chunk === 50 ? 50 : 30, stableJoin: true });
   const grouped = chunk !== 50;

@@ -199,7 +199,8 @@ export class InputLevel {
   private env = 0;
   private gain = 1;
   private applied = 1;
-  // 최대 5배 (실시간·통화, 이어폰·스피커 모두, 12-30 하린님). 0.1초 평균이 0.004보다 작은 소리(손가락 스치는 소리 같은 아주 작은 소리)는 안 키움
+  // 최대 5배 (실시간·통화, 이어폰·스피커 모두, 12-30 하린님). 0.1초 평균이 0.004보다 작은 소리(손가락 스치는 소리 같은 아주 작은 소리)는 안 키움.
+  // 말 안 할 때 키우기 제한은 1.0.18로 되돌림 (12-30 하린님)
   constructor(private target = 0.9, private maxGain = 5, private noise = 0.01, private quietRms = 0.004) {}
 
   /** 기록용: 지금 키우는 배수, 마지막 조각의 원래 크기(peak) */
@@ -210,11 +211,8 @@ export class InputLevel {
     let peak = 0;
     for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
     const decay = Math.pow(0.5, x.length / (16000 * 2)); // 2초마다 절반으로 줄어듦
-    const before = this.env;
     this.env = Math.max(peak, this.env * decay);
-    let want = this.env > this.noise ? Math.max(1, Math.min(this.maxGain, this.target / this.env)) : this.gain;
-    // 말 안 하는 동안(지금 소리가 최근 말소리 크기의 절반도 안 됨)엔 더 키우지 않음: 조용할수록 키우기가 최대까지 올라가 숨소리가 커지던 것 (12-30 하린님)
-    if (peak < 0.5 * before) want = Math.min(want, this.gain);
+    const want = this.env > this.noise ? Math.max(1, Math.min(this.maxGain, this.target / this.env)) : this.gain;
     this.gain = want;
     // 말이 없는 조각(잡음뿐)은 키우지 않음: 키우면 무음 판정을 넘어가 잡음까지 변환됩니다
     let e = 0;

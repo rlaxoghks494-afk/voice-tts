@@ -82,7 +82,6 @@ export function useRealtime() {
     const bright = new Brightness(engine.sr);
     const deEss = new DeEsser(engine.sr);
     const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
-    if (eq && profile?.outBands?.length) eq.fix(profile.outBands); // 모델마다 한 번 잰 값으로 고정
     const pitchState = new PitchTracker();
     setError(null);
     setStatus('starting');
@@ -113,7 +112,7 @@ export function useRealtime() {
       if (!recentOut.some((o) => st(inHz, o.hz) < 3 && st(o.hz, own) > 5)) return false;
       return st(inHz, own) > 5 && blockPeak < 0.5 * speechPeak;
     };
-    const processor = (speaker: boolean) => new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, skipUnvoiced: true, pitchCap: params.current.profile?.pitchHz, isEcho, expression: params.current.tone.expression, steady: params.current.tone.steady }), engine.outHop, {
+    const processor = (speaker: boolean) => new StreamProcessor((w, t) => engine.convert(w, { semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, pitchCap: params.current.profile?.pitchHz, isEcho, expression: params.current.tone.expression, steady: params.current.tone.steady }), engine.outHop, {
       blockFrames: BLOCK_FRAMES, stableJoin: true,
       // 앞쪽 문맥 0.4초 (블록 0.7초 + 문맥 0.4초 = 소리 1초당 1.6초 계산). 1.2초일 때는 0.4초 소리마다 1.6초를 계산해야 해서 폰이 못 따라가 끊겼습니다.
       // 음높이 흔들림은 PitchTracker가 따로 잡아 줍니다.
@@ -157,8 +156,7 @@ export function useRealtime() {
 
     let busy = Promise.resolve();
     let logSeq = 0;
-    // 마이크 키우기는 이어폰·스피커 모두 최대 5배 (12-30 하린님)
-    const makeLevel = (_spk: boolean) => new InputLevel();
+    const makeLevel = (_spk: boolean) => new InputLevel(); // 이어폰·스피커 모두 최대 5배 (12-30 하린님)
     let level = makeLevel(speakerMode);
     const gate = new NoiseGate(3, 0.006, 0.05); // 통화와 같은 값
     const session = { stopped: false, playback };

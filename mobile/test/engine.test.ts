@@ -405,21 +405,6 @@ test('숨소리 막기: 내보낼 구간과 그 앞 0.3초에 음높이가 없�
   assert.equal(runs, before + 1, 'TTS는 그대로 변환');
 });
 
-test('마이크 키우기: 말 안 하는 동안엔 더 키우지 않고, 작게 말하면 다시 키움', async () => {
-  const { InputLevel } = await import('../src/voice/dsp');
-  const lv = new InputLevel();
-  const sine = (a: number) => Float32Array.from({ length: 1600 }, (_, i) => a * Math.sin(i / 5));
-  const noise = (a: number) => Float32Array.from({ length: 1600 }, (_, i) => a * Math.sin(i * 1.7) * Math.sin(i * 0.31));
-  const peak = (v: Float32Array) => v.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
-  for (let k = 0; k < 10; k++) lv.process(sine(0.3)); // 말소리 peak 0.3 → 3배
-  let g = 0;
-  for (let k = 0; k < 40; k++) { const n = noise(0.012); g = peak(lv.process(n)) / peak(n); } // 4초 조용
-  assert.ok(g < 3.2, `조용한 동안 배수 ${g} (3배에서 안 올라가야 함)`);
-  let y = new Float32Array(0);
-  for (let k = 0; k < 40; k++) y = lv.process(sine(0.1)); // 다시 작게 말함
-  assert.ok(peak(y) > 0.45, `작은 말소리 다시 키움 ${peak(y)}`);
-});
-
 test('높이 폭 제한: 위아래 8반음 안은 그대로, 넘는 튐만 한 옥타브 접거나 끝에 맞춤', async () => {
   const { capPitch } = await import('../src/voice/engine');
   const f = Float32Array.from([0, 213, 300, 338, 480, 900, 120, 60]);

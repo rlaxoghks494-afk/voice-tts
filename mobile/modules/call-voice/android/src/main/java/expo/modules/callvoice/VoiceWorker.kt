@@ -184,7 +184,6 @@ class VoiceWorker(private val app: Context) : Binder() {
       check(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == 0)
       val all = inputs()
       val active = all.filter { it.first == id } // 다른 앱(예: 삼성 음성 녹음)이 마이크를 같이 써도 통화 앱만 봄
-      val recorders = all.filter { it.second in COMPANIONS }.map { it.first }.toSet()
       // 통화 앱이 아직 연결 중이라 마이크가 준비되지 않았으면 실패로 끝내지 않고,
       // 통화가 잡히는 대로 자동으로 변환 목소리로 바꿉니다.
       val modeOk = audio.mode == AudioManager.MODE_IN_COMMUNICATION || audio.mode == AudioManager.MODE_NORMAL
@@ -203,7 +202,8 @@ class VoiceWorker(private val app: Context) : Binder() {
       step = "가상 마이크 만들기"
       val link = MicRoute(context,audio,btMic,noiseCut)
       route = link
-      link.open(id,recorders) // 삼성 음성 녹음에도 변환음을 넣어 녹음본도 변환 목소리로
+      // 통화 중 삼성 음성 녹음에 변환음을 같이 넣던 것은 뺌: 이미 녹음 중인 앱을 옮기면 무음으로 녹음됨 (12-30). 녹음 앱은 원래 마이크 그대로
+      link.open(id)
       mark = SystemClock.elapsedRealtime()
     } catch (e: Throwable) {
       // 어디서 막혔는지 화면에 보여 줍니다 (원인 찾기용)
@@ -278,7 +278,8 @@ class VoiceWorker(private val app: Context) : Binder() {
       val idle = mode == AudioManager.MODE_NORMAL
       val active = if ((voip && (auto || selected.isNotEmpty())) || idle) inputs() else emptyList()
       val idleApps = if (idle) active.map { it.first to it.second }.distinct().filter { (id, name) ->
-        id >= 10000 && id != app.applicationInfo.uid && name !in AUTO_SKIP &&
+        // 삼성 음성 녹음은 가로채지 않음: 녹음 중에 가로채면 변환 소리가 안 들어가고 무음으로 녹음됐음 (12-30 하린님). 원래 목소리로 녹음됨
+        id >= 10000 && id != app.applicationInfo.uid && name !in AUTO_SKIP && name !in COMPANIONS &&
           context.packageManager.getPackagesForUid(id)?.singleOrNull() == name
       } else emptyList()
       for ((id, name) in idleApps) selected[id] = name
