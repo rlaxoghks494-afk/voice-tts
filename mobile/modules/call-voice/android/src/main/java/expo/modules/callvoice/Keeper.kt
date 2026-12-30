@@ -35,7 +35,7 @@ internal object Keeper {
   }
 
   fun stop() {
-    inCall = false; gaveUp = false; losses.clear(); retried = false
+    inCall = false; gaveUp = false; losses.clear(); fellBack = false
     VoiceWindow.current?.let { closing = it; it.finish() }
   }
 
@@ -63,43 +63,28 @@ internal object Keeper {
     mode = "keeper req=$req"
   }
 
-  // ── 막대 높이 (12-30 하린님: 50으로 고정). 1.0.21의 "한 번에 찾기"는 뺌: 새 저장 이름을 써서 1.0.20이 찾은 높이를
-  // 버렸고, 0.3초 만에 높이를 읽고 여러 번 다시 띄웠음. 이제 50px을 요청하고, 창이 자리를 잡은 뒤(1.5초) 다시 읽어서
-  // 50이 아니면 그걸 기억하고 바로 1.0.20 높이로 다시 띄움(그보다 아래로는 안 감). 요청·실제 높이는 통화 기록 win=에.
+  // ── 막대 높이 (12-30 하린님: "105로 고정해"). 1.0.20에서 폰이 받아 준 105px(상단바 110px보다 5px 위)에 고정, 찾기 없음.
+  // 접었을 때·폈을 때 상단바 높이가 다르면 같은 비율(상단바 × 105/110)로 상단바 바로 밑 같은 자리.
+  // 창이 자리를 잡은 뒤(1.5초) 다시 읽어 폰이 옮겼으면 그 통화에서 한 번만 상단바 높이(1.0.18·1.0.20의 110px)로 다시 띄움.
+  // 1.0.21은 새 창을 앞 창이 닫히기 전에 띄워서 폰이 겹치지 않게 아래(158px)로 밀어 놓은 것으로 보임 → 다시 띄울 땐 0.8초 기다림.
   /** 이번에 요청한 위쪽 위치(px) */
   @Volatile var req = -1
   /** 이번 창이 실제로 놓인 위쪽 위치(px). 2초 자리 확인은 이 높이를 기준으로 봄 */
   @Volatile var landedTop = -1
-  private var retried = false
+  private var fellBack = false
 
   private fun statusBar(c: Context) = c.resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) c.resources.getDimensionPixelSize(it) else dp(c, 24) }
 
-  private const val WANT = 50
-  /** 1.0.20이 저장한 높이(keeper_pos). 1.0.21은 새 저장 이름(keeper_pos2)을 써서 이 값을 버리고 처음부터 찾았음 */
-  private fun fallback(c: Context): Int {
-    val sb = statusBar(c); val old = c.getSharedPreferences("keeper_pos", Context.MODE_PRIVATE)
-    return old.getInt("bestTop", old.getInt("bestReq", sb)).let { if (it in 0..sb) it else sb }
-  }
-
-  /** 요청할 위쪽 위치: 50px (하린님). 폰이 50을 안 받아 준 적이 있으면 바로 1.0.20 높이 (통화마다 위아래로 튀지 않게) */
-  private fun pickTop(c: Context): Int =
-    if (c.getSharedPreferences("keeper_pos3", Context.MODE_PRIVATE).getBoolean("refused50", false)) fallback(c) else WANT
+  private fun pickTop(c: Context): Int { val sb = statusBar(c); return if (fellBack) sb else sb * 105 / 110 }
 
   /** 창이 자리를 잡은 뒤(1.5초) 실제 높이를 받음 */
   internal fun landed(win: VoiceWindow, top: Int) {
     landedTop = top
     mode = "keeper req=$req top=$top"
-    val c = context
-    if (req == WANT && Math.abs(top - WANT) > 2 && c != null) {
-      // 50을 안 받아 줌 → 기억하고 1.0.20 높이로 바로 다시 띄움
-      c.getSharedPreferences("keeper_pos3", Context.MODE_PRIVATE).edit().putBoolean("refused50", true).apply()
-      if (inCall) { mode = "keeper req=$req top=$top no50"; closing = win; win.finish(); main.postDelayed({ ensure() }, 300) }
-      return
-    }
-    if (Math.abs(top - req) > 2 && inCall && !retried) {
-      retried = true
+    if (Math.abs(top - req) > 2 && inCall && !fellBack) {
+      fellBack = true
       mode = "keeper req=$req top=$top back"
-      closing = win; win.finish(); main.postDelayed({ ensure() }, 300)
+      closing = win; win.finish(); main.postDelayed({ ensure() }, 800)
     }
   }
 
@@ -107,7 +92,7 @@ internal object Keeper {
   internal fun recenter(win: VoiceWindow) {
     if (!inCall || opening) return
     closing = win; win.finish()
-    main.postDelayed({ ensure() }, 500)
+    main.postDelayed({ ensure() }, 800)
   }
 
   /** 막대 창이 있어야 할 자리 */
