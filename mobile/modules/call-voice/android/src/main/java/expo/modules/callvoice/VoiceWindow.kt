@@ -23,12 +23,28 @@ class VoiceWindow : Activity() {
         android.view.WindowInsetsController.APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND,
         android.view.WindowInsetsController.APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND)
     }
+    // 가상 폰 시험용: 통화 없이도 떠 있게
+    if (intent.getBooleanExtra("selftest", false)) { current = this; Keeper.mode = "keeper(test)"; return }
     if (!isInMultiWindowMode) {
       Keeper.refused()
       finish(); return
     }
     current = this
     Keeper.attached(this)
+    main.postDelayed(check, 2000)
+  }
+
+  private val main = android.os.Handler(android.os.Looper.getMainLooper())
+  /** 2초마다 자리 확인: 맨 위 가운데에서 24dp 넘게 벗어나면 다시 그 자리로 */
+  private val check = object : Runnable {
+    override fun run() {
+      if (current !== this@VoiceWindow || isFinishing) return
+      val b = windowManager.currentWindowMetrics.bounds
+      val want = Keeper.spot(this@VoiceWindow)
+      val tol = 24 * resources.displayMetrics.density
+      if (Math.abs(b.centerX() - want.centerX()) > tol || Math.abs(b.top - want.top) > tol) { Keeper.recenter(this@VoiceWindow); return }
+      main.postDelayed(this, 2000)
+    }
   }
 
   /** 작은 창이 전체 화면으로 바뀌면(사용자가 키움 등) 다른 앱을 가리지 않게 닫음 */
@@ -40,6 +56,7 @@ class VoiceWindow : Activity() {
   private var why = ""
 
   override fun onDestroy() {
+    main.removeCallbacksAndMessages(null)
     if (current === this) {
       current = null
       val reason = why.ifEmpty { if (isChangingConfigurations) "recreate" else if (isFinishing) "finish" else "system" }

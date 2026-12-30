@@ -48,12 +48,8 @@ internal object Keeper {
     if (cur != null && closing !== cur) return
     opening = true
     runCatching {
-      val screen = c.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
-      // 화면 맨 위 가운데, 상태 줄 바로 아래에 가늘고 납작하게 (켜져 있기만 하면 됨, 12-30 하린님)
-      val w = dp(c, 48); val h = dp(c, 12)
-      val statusBar = c.resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) c.resources.getDimensionPixelSize(it) else dp(c, 24) }
-      val left = (screen.width() - w) / 2
-      val opts = ActivityOptions.makeBasic().setLaunchBounds(Rect(left, statusBar, left + w, statusBar + h))
+      // 화면 맨 위 가운데, 상태 줄 바로 아래에 가늘고 납작하게 고정 (켜져 있기만 하면 됨, 12-30 하린님)
+      val opts = ActivityOptions.makeBasic().setLaunchBounds(spot(c))
       c.startActivity(Intent(c, VoiceWindow::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION), opts.toBundle())
     }.onFailure { opening = false; mode = "overlay(launch-fail)" }
@@ -64,6 +60,22 @@ internal object Keeper {
     opening = false
     if (!inCall) { closing = win; win.finish(); return }
     mode = "keeper"
+  }
+
+  /** 맨 위 가운데에서 벗어났으면(사용자가 끌었거나 폴드를 접고 폄) 그 자리로 다시 띄움 */
+  internal fun recenter(win: VoiceWindow) {
+    if (!inCall || opening) return
+    closing = win; win.finish()
+    main.postDelayed({ ensure() }, 500)
+  }
+
+  /** 막대 창이 있어야 할 자리 */
+  internal fun spot(c: Context): Rect {
+    val screen = c.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
+    val w = dp(c, 48); val h = dp(c, 12)
+    val statusBar = c.resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) c.resources.getDimensionPixelSize(it) else dp(c, 24) }
+    val left = (screen.width() - w) / 2
+    return Rect(left, statusBar, left + w, statusBar + h)
   }
 
   internal fun refused() { windowOk = false; opening = false; mode = "overlay(refused)" }
