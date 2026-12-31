@@ -4,6 +4,7 @@ import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 're
 
 import { resample, SR_16K, InputLevel, FRAME_HOP } from './dsp';
 import { RealtimeInput } from './realtimeInput';
+import { EchoGuard } from './echo';
 import { overlapLog, watchSpeed } from './callPipe';
 import { PitchTracker, type ConvertOptions, type VoiceEngine } from './engine';
 import { Brightness, DEFAULT_TONE, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
@@ -101,28 +102,25 @@ export function useRealtime() {
     queue.connect(ctx.destination);
     queue.start();
 
-    // 메아리 막기 (스피커일 때만, 12-30 하린님): 스피커로 나간 변환 목소리가 마이크로 다시 들어와 또 변환되던 것.
-    // 조각 전체를 안 듣는 게 아니라, 이런 조각만 무음으로: (1) 들어온 높이가 방금 2초 안에 내보낸 변환 목소리 높이와 3반음 안,
-    // (2) 내 말소리 높이와는 5반음 넘게 다름, (3) 마이크 소리가 내 말소리의 절반보다 작음. 변환 목소리 위에 겹쳐 말한 내 말은 내 높이라 그대로 변환.
-    // 내 높이와 변환 목소리 높이가 5반음 안으로 비슷하면 둘을 못 가려서 이 막기는 쉼.
-    const recentOut: { hz: number; at: number }[] = [];
-    let ownLog = 0, speechPeak = 0, blockPeak = 0, inPeak = 0;
-    const st = (a: number, b: number) => Math.abs(12 * Math.log2(a / b));
-    const isEcho = (inHz: number, _voiced: number) => {
-      if (!speakerMode || !ownLog || !speechPeak) return false;
-      const own = Math.pow(2, ownLog), now = Date.now();
-      while (recentOut.length && now - recentOut[0].at > 2000) recentOut.shift();
-      if (!recentOut.some((o) => st(inHz, o.hz) < 3 && st(o.hz, own) > 5)) return false;
-      return st(inHz, own) > 5 && blockPeak < 0.5 * speechPeak;
+    // 메아리 막기 (스피커일 때만, 12-30·12-31 하린님): 조각 전체가 메아리면 변환하지 않고, 내 말과 섞여 있으면 메아리인 곳만 무음으로 (src/voice/echo.ts)
+    const guard = new EchoGuard();
+    let blockPeak = 0, inPeak = 0;
+    const isEcho = (inHz: number, _voiced: number, f0: Float32Array, from: number, wav: Float32Array) => speakerMode && guard.block(inHz, blockPeak, Date.now(), f0, from, wav);
+    const echoParts = (f0: Float32Array, from: number, wav: Float32Array) => (speakerMode ? guard.parts(f0, from, wav, Date.now()) : []);
+    /** 메아리는 다음 조각의 앞 문맥에도 남기지 않음: 앞 문맥이 2초라 그대로 두면 다음 내 말의 말 분석이 흐려짐 */
+    const forget = (): [number, number][] => {
+      const p = engine.lastPitch, end = engine.lastWindow;
+      if (p.echo) return [[end - BLOCK_FRAMES * FRAME_HOP, end]];
+      return p.echoParts.map(([x, y]) => [x * FRAME_HOP, y * FRAME_HOP]);
     };
-    const options = (t: number): ConvertOptions => ({ semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, pitchCap: params.current.profile?.pitchHz, isEcho, expression: params.current.tone.expression, steady: params.current.tone.steady, whileVoice: ahead });
+    const options = (t: number): ConvertOptions => ({ semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, pitchCap: params.current.profile?.pitchHz, isEcho, echoParts, expression: params.current.tone.expression, steady: params.current.tone.steady, whileVoice: ahead });
     const processor = (speaker: boolean) => new StreamProcessor((w, t) => engine.convert(w, options(t)), engine.outHop, {
       blockFrames: BLOCK_FRAMES, stableJoin: true,
       // 앞쪽 문맥 2초 (블록 0.7초 + 문맥 2초, 통화와 같게). 0.4초일 때는 이어 말하면 "기능"이 "지능"처럼 뭉개져 늘렸습니다 (12-30, 12-31 하린님).
       // 문맥은 말 분석에만 더 쓰이고, 목소리는 내보낼 길이만 만듭니다. 말이 더 늦어지지는 않습니다.
       // 음높이 흔들림은 PitchTracker가 따로 잡아 줍니다.
       contextFrames: CONTEXT_FRAMES,
-      silenceRms: 0.005,
+      silenceRms: 0.005, forget,
     });
     const playback = new SpeakerPlayback();
     // 스피커 모드인데 폰에 메아리 제거가 없으면: 변환 목소리가 나오는 동안은 마이크를 쓰지 않아요 (계속 맴도는 것 막기).
@@ -224,14 +222,11 @@ export function useRealtime() {
             setLagMs(Date.now() - t0);
             // 실시간 기록 (숫자만, 소리는 저장 안 함, 12-30 하린님). 버전 글씨 길게 눌러 통화 기록과 같이 보냄
             const tm = engine.lastTiming, p = engine.lastPitch, conv = engine.converts > n0;
-            // 메아리 막기용: 내 말소리 높이·크기(유성음이 많고 메아리가 아닌 조각만), 내보낸 높이
-            if (conv && !p.skipped && p.outHz > 0) recentOut.push({ hz: p.outHz, at: Date.now() });
-            if (conv && !p.skipped && p.voiced >= 30 && p.inHz > 0) {
-              ownLog = ownLog ? 0.8 * ownLog + 0.2 * Math.log2(p.inHz) : Math.log2(p.inHz);
-              speechPeak = speechPeak ? Math.max(0.9 * speechPeak, blockPeak) : blockPeak;
-            }
+            // 메아리 막기용: 내 말소리 높이·크기, 내보낸 높이와 그 재생이 끝나는 때
+            if (conv && !p.skipped) guard.learn(p, blockPeak, Date.now(), Date.now() + 1000 * (Math.max(0, queuedUntil - ctx.currentTime) + 0.3) + BLOCK_FRAMES * 10);
+            const cutMs = 10 * p.echoParts.reduce((n, [x, y]) => n + y - x, 0);
             const bp = blockPeak;
-            callLog(`R #${++logSeq} ms=${Date.now() - t0}${conv ? (p.echo ? ' echo' : p.skipped ? ' skip' : '') : ' quiet'} bp=${bp.toFixed(3)} in=${conv ? p.inHz : 0} out=${conv ? p.outHz : 0} v=${conv ? p.voiced : 0} gain=${block.gain.toFixed(1)} peak=${block.lastPeak.toFixed(3)} mic=${usingBt ? 'bt' : 'phone'} ${speakerMode ? 'speaker' : 'earphone'} gate=${params.current.ambientGate ? 1 : 0} st=${params.current.semitones} idx=${params.current.indexRate ?? '-'} | vec=${conv ? tm.vec : 0} f0=${conv ? tm.pitch : 0} voice=${conv ? tm.voice : 0}${conv && tm.on ? ` on=${tm.on}` : ''}${conv ? overlapLog(tm) : ''} app=${appState()} ${perfInfo()}${conv ? reportWork(BLOCK_FRAMES * 10, Date.now() - t0) : ''}`);
+            callLog(`R #${++logSeq} ms=${Date.now() - t0}${conv ? (p.echo ? ' echo' : p.skipped ? ' skip' : cutMs ? ` cut=${cutMs}` : '') : ' quiet'} bp=${bp.toFixed(3)} in=${conv ? p.inHz : 0} out=${conv ? p.outHz : 0} v=${conv ? p.voiced : 0} gain=${block.gain.toFixed(1)} peak=${block.lastPeak.toFixed(3)} mic=${usingBt ? 'bt' : 'phone'} ${speakerMode ? 'speaker' : 'earphone'} gate=${params.current.ambientGate ? 1 : 0} st=${params.current.semitones} idx=${params.current.indexRate ?? '-'} | vec=${conv ? tm.vec : 0} f0=${conv ? tm.pitch : 0} voice=${conv ? tm.voice : 0}${conv && tm.on ? ` on=${tm.on}` : ''}${conv ? overlapLog(tm) : ''} app=${appState()} ${perfInfo()}${conv ? reportWork(BLOCK_FRAMES * 10, Date.now() - t0) : ''}`);
             if (conv && !p.skipped) watchSpeed(engine, Date.now() - t0, BLOCK_FRAMES * 10);
           }
           pending.push(...out);

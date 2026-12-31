@@ -376,28 +376,30 @@ export async function loadEngine(): Promise<VoiceEngine> {
   return engine;
 }
 
-// GPU·NPU를 켜는 도중 앱이 통째로 꺼지면 이 파일이 남습니다. 남아 있으면 앱을 켤 때 자동으로 켜지 않음 (계속 꺼지는 일이 없게)
-const computeMarker = () => new File(modelDir(), 'compute.txt');
-/** 켜기 시작할 때 조합 이름, 끝나면(켜졌거나 오류를 냈으면) null */
-export function markCompute(name: string | null) {
-  const m = computeMarker();
-  if (name === null) { if (m.exists) m.delete(); return; }
-  m.create({ overwrite: true });
-  m.write(name);
+// GPU·NPU를 켜는 도중 앱이 통째로 꺼지면 이 파일이 남습니다. 켤 때마다 꺼지는 일이 되풀이되지 않게,
+// 오류로 꺼졌으면 앱을 1번 CPU로만 켠 뒤 저절로 다시 켜 봅니다. 또 꺼지면 3번, 그다음부터는 7번 쉽니다. 앱을 새 버전으로 바꾸면 바로 다시 켜 봄.
+type ComputeNote = { on: 'starting' | 'crashed'; crashes: number; rest: number; build: string };
+const computeFile = () => new File(modelDir(), 'compute.txt');
+const build = () => process.env.EXPO_PUBLIC_BUILD ?? 'dev';
+const readCompute = (): ComputeNote | null => { const f = computeFile(); if (!f.exists) return null; try { return JSON.parse(f.textSync()); } catch { return null; } };
+const writeCompute = (n: ComputeNote | null) => { const f = computeFile(); if (n) { f.create({ overwrite: true }); f.write(JSON.stringify(n)); } else if (f.exists) f.delete(); };
+let resting = '';
+/** 켜기 직전에 부름. 켜도 되면 '' (켜는 중이라고 적어 둠), 이번에는 쉬어야 하면 그 이유 */
+export function beginCompute(lastExit: () => string | undefined = lastExitReason): string {
+  if (resting) return resting; // 이번에 앱을 켠 동안은 그대로 (모델을 바꿔도)
+  let n = readCompute();
+  if (n && n.build !== build()) n = null;
+  // 켜는 도중 직접 닫았거나 업데이트로 꺼진 것은 오류로 치지 않음
+  if (n?.on === 'starting' && lastExit() !== '') { const crashes = n.crashes + 1; n = { on: 'crashed', crashes, rest: Math.min(7, 2 ** crashes - 1), build: build() }; }
+  if (n?.on === 'crashed' && n.rest > 0) {
+    writeCompute({ ...n, rest: n.rest - 1 });
+    return (resting = `crashed ${n.crashes} times while starting, retry after ${n.rest} app starts`);
+  }
+  writeCompute({ on: 'starting', crashes: n?.crashes ?? 0, rest: 0, build: build() });
+  return '';
 }
-/** 지난번에 켜다가 앱이 꺼진 조합. 오류가 아니라 직접 닫았거나 업데이트로 꺼진 것이면 null.
- *  한 번 오류로 확인되면 '!'를 붙여 두고, 직접 눌러서 켜질 때까지 계속 CPU로 시작 */
-export function computeCrash(lastExit: () => string | undefined = lastExitReason): string | null {
-  const m = computeMarker();
-  if (!m.exists) return null;
-  let name = '';
-  try { name = m.textSync(); } catch { /* 못 읽으면 오류로 봄 */ }
-  if (name.startsWith('!')) return name.slice(1);
-  if (lastExit() === '') { markCompute(null); return null; }
-  name ||= '계산 방식';
-  markCompute(`!${name}`);
-  return name;
-}
+/** 켜졌거나 앱이 꺼지지 않고 오류만 났음 */
+export function endCompute() { writeCompute(null); }
 /** 안드로이드가 적어 둔 지난번 꺼진 이유. 오류가 아니면 '', 알 수 없으면 undefined */
 function lastExitReason(): string | undefined {
   try {
