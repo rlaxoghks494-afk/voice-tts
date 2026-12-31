@@ -376,6 +376,36 @@ export async function loadEngine(): Promise<VoiceEngine> {
   return engine;
 }
 
+// GPU·NPU를 켜는 도중 앱이 통째로 꺼지면 이 파일이 남습니다. 남아 있으면 앱을 켤 때 자동으로 켜지 않음 (계속 꺼지는 일이 없게)
+const computeMarker = () => new File(modelDir(), 'compute.txt');
+/** 켜기 시작할 때 조합 이름, 끝나면(켜졌거나 오류를 냈으면) null */
+export function markCompute(name: string | null) {
+  const m = computeMarker();
+  if (name === null) { if (m.exists) m.delete(); return; }
+  m.create({ overwrite: true });
+  m.write(name);
+}
+/** 지난번에 켜다가 앱이 꺼진 조합. 오류가 아니라 직접 닫았거나 업데이트로 꺼진 것이면 null.
+ *  한 번 오류로 확인되면 '!'를 붙여 두고, 직접 눌러서 켜질 때까지 계속 CPU로 시작 */
+export function computeCrash(lastExit: () => string | undefined = lastExitReason): string | null {
+  const m = computeMarker();
+  if (!m.exists) return null;
+  let name = '';
+  try { name = m.textSync(); } catch { /* 못 읽으면 오류로 봄 */ }
+  if (name.startsWith('!')) return name.slice(1);
+  if (lastExit() === '') { markCompute(null); return null; }
+  name ||= '계산 방식';
+  markCompute(`!${name}`);
+  return name;
+}
+/** 안드로이드가 적어 둔 지난번 꺼진 이유. 오류가 아니면 '', 알 수 없으면 undefined */
+function lastExitReason(): string | undefined {
+  try {
+    const { requireOptionalNativeModule } = require('expo-modules-core') as typeof import('expo-modules-core');
+    return requireOptionalNativeModule<{ lastExit(): { reason: string } | null }>('CallVoice')?.lastExit()?.reason;
+  } catch { return undefined; }
+}
+
 /** 지금 고른 모델의 무거운 부분을 GPU·NPU로 엽니다 (src/voice/device.ts) */
 export function openPart(stage: 'vec' | 'voice', device: 'gpu' | 'npu') {
   const file = stage === 'vec' ? new File(modelDir(), 'contentvec.onnx') : new File(voiceDir(), 'voice.onnx');

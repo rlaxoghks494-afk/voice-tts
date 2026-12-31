@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import * as path from 'node:path';
 import { InferenceSession, Tensor } from 'onnxruntime-node';
 
-import { applyDevices, SHAPES, testSound, type PartLike } from '../src/voice/device';
+import { applyDevices, DEFAULT_CHOICE, SHAPES, startDevices, testSound, type PartLike } from '../src/voice/device';
 import { VoiceEngine } from '../src/voice/engine';
 
 const dir = path.join(__dirname, 'fixtures');
@@ -80,4 +80,29 @@ test('끄면 켜 둔 것을 닫고 원래 CPU 계산으로', async () => {
   n.cpu = n.part = 0;
   await call(e);
   assert.deepEqual([n.cpu, n.part, e.lastTiming.on], [2, 0, undefined]);
+});
+
+test('앱을 켤 때: 준비하는 동안에도 엔진은 CPU로 그대로 쓰이고, 다 되면 바뀜. 글 읽기처럼 긴 소리는 CPU', async () => {
+  const { e, n, part } = await setup();
+  const before = await call(e);
+  const job = startDevices(e, DEFAULT_CHOICE, part(5));
+  assert.deepEqual(await call(e), before);
+  assert.equal(e.lastTiming.on, undefined);
+  assert.equal(await job, true);
+  assert.deepEqual(await call(e), before);
+  assert.equal(e.lastTiming.on, 'npu/gpu');
+  n.part = 0;
+  await call(e, { window: 900, tail: 800 });
+  assert.deepEqual([e.lastTiming.on, n.part], ['cpu/cpu', 0]);
+});
+
+test('앱을 켤 때: 켜지지 않거나 그사이 모델을 바꾸면 CPU 그대로, 연 것은 닫음', async () => {
+  const { e, n, part } = await setup();
+  await assert.rejects(startDevices(e, DEFAULT_CHOICE, part(0)), /CPU에서 계산/);
+  assert.equal(n.closed, 2);
+  assert.equal(await startDevices(e, DEFAULT_CHOICE, part(5), undefined, () => false), false);
+  assert.equal(n.closed, 4);
+  await assert.rejects(startDevices(e, DEFAULT_CHOICE, async () => { throw new Error('NPU 없음'); }), /NPU 없음/);
+  await call(e);
+  assert.equal(e.lastTiming.on, undefined);
 });

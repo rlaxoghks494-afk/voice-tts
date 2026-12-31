@@ -1,5 +1,5 @@
-// 계산 방식 고르기 (시험용): 말 분석과 목소리 만들기의 무거운 부분을 GPU나 NPU에서 계산합니다.
-// 기본(CPU)이면 이 파일의 어느 것도 쓰이지 않고 예전과 똑같이 계산합니다. 음높이·닮은 정도·음색 맞추기는 늘 CPU입니다.
+// 계산 방식 고르기: 말 분석과 목소리 만들기의 무거운 부분을 GPU나 NPU에서 계산합니다.
+// 기본은 말 분석 NPU + 목소리 GPU (12-31 하린님). 켜지지 않거나 CPU를 고르면 예전과 똑같이 CPU로 계산합니다. 음높이·닮은 정도·음색 맞추기는 늘 CPU입니다.
 import { resample, SR_16K } from './dsp';
 import type { SessionLike, VoiceEngine } from './engine';
 import { Standby } from './standby';
@@ -8,6 +8,7 @@ export type Device = 'cpu' | 'gpu' | 'npu';
 export type Stage = 'vec' | 'voice';
 export type Choice = Record<Stage, Device>;
 export const CPU_ONLY: Choice = { vec: 'cpu', voice: 'cpu' };
+export const DEFAULT_CHOICE: Choice = { vec: 'npu', voice: 'gpu' };
 
 type Out = Awaited<ReturnType<SessionLike['run']>>;
 /** modules/ort-lite의 Session.createPart로 연 것 */
@@ -20,6 +21,10 @@ export interface PartLike extends SessionLike {
 /** NPU는 소리 길이가 정해져야 해서, 통화와 실시간 변환의 조각 길이(10ms 단위)만 미리 준비합니다.
  *  통화: 앞 문맥 1.5초 + 조각 0.75초, 실시간: 앞 문맥 1초 + 조각 0.7초. 뒤쪽은 조각 + 잇는 0.1초 */
 export const SHAPES = [{ window: 225, tail: 85 }, { window: 170, tail: 80 }];
+
+/** 이보다 긴 소리(글 읽기, 10ms 단위)는 GPU를 골라도 예전처럼 CPU로 계산. 폰의 GPU에서는 통화·실시간 길이만 확인했음 */
+const LONGEST = 300;
+const isLong = (feeds: Record<string, any>) => (feeds.phone?.dims[1] ?? (feeds.audio?.dims[1] ?? 0) / 160) > LONGEST;
 
 const sizeOf = (feeds: Record<string, any>) =>
   Object.keys(feeds).sort().map((k) => `${k}:${feeds[k].dims.join('x')}`).join(' ') + (feeds.rate ? ` r${feeds.rate.data[0].toFixed(4)}` : '');
@@ -39,7 +44,7 @@ export class DeviceSession implements SessionLike {
 
   async run(feeds: Record<string, any>): Promise<Out> {
     const size = sizeOf(feeds);
-    if (this.broken || (this.device === 'npu' && !this.preparing && !this.sizes.has(size))) {
+    if (this.broken || isLong(feeds) || (this.device === 'npu' && !this.preparing && !this.sizes.has(size))) {
       this.on = this.broken ? 'cpu!' : 'cpu';
       return this.onCpu(feeds);
     }
@@ -185,4 +190,33 @@ export async function applyDevices(
     await rest(CPU_ONLY);
     throw e;
   }
+}
+
+/** 앱을 켤 때: 지금 엔진은 CPU로 계속 쓰면서 뒤에서 choice를 준비하고, 다 되면 바꿔 끼웁니다 (비교와 시간 재기는 안 함).
+ *  alive가 false면(그사이 모델을 바꿈) 버립니다. 켜지지 않으면 CPU 그대로 두고 오류를 냅니다. 켰으면 true */
+export async function startDevices(
+  engine: VoiceEngine, choice: Choice,
+  open: (stage: Stage, device: 'gpu' | 'npu') => Promise<PartLike>,
+  onBroken: (stage: Stage, why: string) => void = () => {},
+  alive: () => boolean = () => true,
+): Promise<boolean> {
+  const on: Partial<Record<Stage, DeviceSession>> = {};
+  const drop = () => { for (const s of Object.values(on)) s.close(); };
+  try {
+    for (const stage of ['vec', 'voice'] as const) {
+      const device = choice[stage];
+      if (device !== 'cpu') on[stage] = new DeviceSession(await open(stage, device), engine.cpu[stage], device, (why) => onBroken(stage, why));
+    }
+    const twin = engine.twin(on);
+    for (const [i, s] of SHAPES.entries()) {
+      if (!alive()) { drop(); return false; }
+      await twin.convert(testSound(s.window), { tailFrames: s.tail });
+      if (i === 0) for (const d of Object.values(on)) if (!(await d.placement())[0]) throw new Error(`${d.device.toUpperCase()}에서 계산되지 않고 CPU에서 계산됐어요`);
+    }
+    if (!alive()) { drop(); return false; }
+    for (const s of Object.values(on)) { s.preparing = false; s.last = null; }
+    engine.setDevices(on);
+    for (const stage of ['vec', 'voice'] as const) { const m = engine.cpu[stage]; if (on[stage] && m instanceof Standby) await m.rest(true); }
+    return true;
+  } catch (e) { drop(); throw e; }
 }

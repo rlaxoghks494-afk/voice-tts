@@ -417,7 +417,7 @@ export default function App() {
         </Card>
         {ready && Platform.OS === 'android' ? (
           <ComputeCard engine={engine} disabled={!!busy || callWatch || realtime.status === 'live' || realtime.status === 'starting'}
-            run={(fn) => run('compute', fn)} />
+            auto={!SELFTEST} run={(fn) => run('compute', fn)} />
         ) : null}
         {/* 버전 글씨: 맨 아래 가운데, 마지막 카드와 띄움. 길게 누르면 통화 기록(계산 시간·건너뛴 조각, 소리 없음)을 보낼 수 있어요 */}
         <Text style={[styles.small, { textAlign: 'center', marginTop: 10 }]} onLongPress={() => { void Share.share({ message: callLogText().split('\n').slice(-600).join('\n') || '통화 기록 없음' }); }}>버전 {process.env.EXPO_PUBLIC_BUILD ?? '개발용'}</Text>
