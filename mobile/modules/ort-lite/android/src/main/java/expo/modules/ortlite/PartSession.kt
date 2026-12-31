@@ -23,11 +23,6 @@ internal class PartSession(
   private val tails = HashMap<String, OrtSession>()
   private var profiling = true
   private var written = false
-  /** NPU에서 계산해 본 길이들 (처음 쓴 순서): 저장본 이름 */
-  private val names = LinkedHashSet<String>()
-  /** 한 길이만 열어 두는 중 */
-  private var single = false
-  private var closed = false
 
   init {
     head = try { options().use { env.createSession(parts.head.path, it) } } catch (e: Throwable) { deleteFiles(); throw e }
@@ -46,7 +41,6 @@ internal class PartSession(
     val fixed = device == "npu"
     val key = if (fixed) cuts.values.joinToString("_") { it.info.shape.joinToString("x") } else ""
     tails[key]?.let { return it }
-    if (single && key in names && show(key)) return tails.getValue(key)
     /** 새로 준비해서 엶. save: 준비한 것을 저장할 파일 */
     fun open(save: File? = null) = options().use { o ->
       if (save != null) {
@@ -63,7 +57,7 @@ internal class PartSession(
       if (profiling && save == null) o.enableProfiling(File(profileDir, "part-$device").path)
       env.createSession(parts.tail.path, o)
     }
-    return (cache?.open(key, { open(save = it) }, ::load) ?: open()).also { tails[key] = it; names += key }
+    return (cache?.open(key, { open(save = it) }, ::load) ?: open()).also { tails[key] = it }
   }
 
   /** NPU용으로 저장해 둔 것을 엶 */
@@ -72,23 +66,6 @@ internal class PartSession(
     o.addConfigEntry("session.disable_cpu_ep_fallback", "1")
     if (profiling) o.enableProfiling(File(profileDir, "part-$device").path)
     env.createSession(saved.path, o)
-  }
-
-  /**
-   * 처음 쓴 순서로 index번째 길이만 열어 둠: 통화와 실시간은 함께 쓰지 않는데 둘 다 열어 두면 메모리를 두 배로 씀 (12-31 유인나님).
-   * 저장본이 없으면 다시 여는 데 몇 초가 걸리므로 예전처럼 둘 다 둠
-   */
-  @Synchronized fun keepOnly(index: Int) {
-    if (closed || device != "npu" || profiling || !names.all { cache?.has(it) == true }) return
-    show(names.elementAtOrNull(index) ?: return)
-  }
-
-  /** 다른 길이를 먼저 닫고 name을 저장본으로 엶. 못 열면 false (그때 예전처럼 새로 준비함) */
-  private fun show(name: String): Boolean {
-    single = true
-    tails.keys.filter { it != name }.forEach { tails.remove(it)?.close() }
-    if (name in tails) return true
-    return runCatching { tails[name] = cache!!.again(name, ::load) }.isSuccess
   }
 
   /** 마지막 계산에서 앞부분(CPU)이 끝난 때 (System.nanoTime, 앱 기록용) */
@@ -137,7 +114,6 @@ internal class PartSession(
   private fun deleteFiles() { parts.head.delete(); parts.tail.delete() }
 
   @Synchronized override fun close() {
-    closed = true
     runCatching { placement() }
     tails.values.forEach { it.close() }
     tails.clear()

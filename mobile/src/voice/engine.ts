@@ -263,22 +263,14 @@ export class VoiceEngine extends PitchReader {
 
   /** 모델을 연 그대로의 CPU 계산. 계산 방식이 준비되기 전이나 다른 곳이 안 될 때 씀 */
   readonly cpu: { vec: SessionLike; voice: SessionLike };
-  private devices: { vec?: SessionLike & { on: string; keepOnly?(i: number): void }; voice?: SessionLike & { on: string; watch?(ms: number, blockMs: number): string; restart?(): void; covered?: boolean; both?: boolean; keepOnly?(i: number): void } } = {};
+  private devices: { vec?: SessionLike & { on: string }; voice?: SessionLike & { on: string; watch?(ms: number, blockMs: number): string; restart?(): void; covered?: boolean; both?: boolean } } = {};
   /** 통화·실시간 동안 true: 오류가 나도 끊기지 않게 CPU용 모델을 열어 둠 (GPU·NPU를 골랐을 때만 뜻이 있음, src/voice/standby.ts) */
-  hold(on: boolean, use: 'call' | 'realtime' = 'call') {
+  hold(on: boolean) {
     this.held = on;
-    if (on) { this.devices.voice?.restart?.(); this.use = use; if (this.trimmed) this.keepOnly(); }
+    if (on) this.devices.voice?.restart?.();
     (this.cpu.vec as { hold?(on: boolean): void }).hold?.(on);
     (this.cpu.voice as { hold?(on: boolean): void }).hold?.(on && !this.devices.voice?.covered);
     if (!on) this.onRelease?.();
-  }
-  private use: 'call' | 'realtime' = 'call';
-  /** GPU·NPU 준비가 끝나 쓸 길이만 열어 두는 중 (준비하는 동안에는 두 길이를 다 써서 건드리지 않음) */
-  private trimmed = false;
-  /** NPU 모델을 마지막으로 시작한 것(통화·실시간)의 길이만 열어 둠 (src/voice/device.ts SHAPES 순서) */
-  keepOnly() {
-    this.trimmed = true;
-    for (const s of [this.devices.vec, this.devices.voice]) s?.keepOnly?.(this.use === 'call' ? 0 : 1);
   }
   /** 통화나 실시간에 쓰는 중 */
   held = false;
@@ -297,7 +289,6 @@ export class VoiceEngine extends PitchReader {
   setDevices(d: VoiceEngine['devices']) {
     for (const s of [this.devices.vec, this.devices.voice]) { try { s?.close?.(); } catch { /* 이미 닫힘 */ } }
     this.devices = d;
-    this.trimmed = false;
     this.vec = d.vec ?? this.cpu.vec;
     this.voice = d.voice ?? this.cpu.voice;
   }
