@@ -9,6 +9,8 @@ type Native = {
   open(path: string, threads: number, fast: boolean, keep: boolean): Promise<number>;
   openPart(path: string, threads: number, stage: string, device: string): Promise<number>;
   partPlacement(id: number): Promise<number[]>;
+  partCompare(id: number, lane: number): Promise<void>;
+  partOutput(id: number, which: number): Uint8Array;
   partKeepOnly(id: number, index: number, lane: number): Promise<void>;
   lastSaved(): string;
   cleanSaved(): Promise<void>;
@@ -111,6 +113,18 @@ export class Session {
       out[name] = { data: toFloat32(n.outputData(this.id, name), n.outputType(this.id, name)), dims: n.outputDims(this.id, name) };
     }
     return out;
+  }
+
+  /** createPart로 연 모델: 무거운 뒷부분을 고른 곳(there)과 CPU(cpu)에서 각각 계산한 소리. 앞부분은 같은 것을 씀 (음질 확인용) */
+  compare(feeds: Record<string, Tensor>): Promise<{ there: Float32Array; cpu: Float32Array }> {
+    const job = this.queue.then(async () => {
+      const n = getNative();
+      for (const [name, t] of Object.entries(feeds)) n.setInput(this.id, name, t.type, [...t.dims], t.data);
+      await n.partCompare(this.id, this.lane);
+      return { there: toFloat32(n.partOutput(this.id, 0), 'float32'), cpu: toFloat32(n.partOutput(this.id, 1), 'float32') };
+    });
+    this.queue = job.catch(() => {});
+    return job;
   }
 
   /** createPart로 연 NPU 모델: 처음 계산한 순서로 i번째 길이만 열어 두고 나머지는 닫음 (메모리). 다른 길이를 쓰면 그때 다시 엶 */

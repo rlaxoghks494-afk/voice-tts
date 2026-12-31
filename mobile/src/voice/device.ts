@@ -14,6 +14,8 @@ export interface PartLike extends SessionLike {
   placement(): Promise<number[]>;
   /** ms 뒤에 끝남. JS 타이머는 앱이 뒤에 있으면(통화 중) 멈춰서 네이티브로 잼 */
   after(ms: number): Promise<void>;
+  /** 같은 입력을 고른 곳(there)과 CPU(cpu)에서 계산한 소리. 모델의 무작위 잡음까지 같은 것을 씀 (음질 확인용) */
+  compare(feeds: Record<string, any>): Promise<{ there: Float32Array; cpu: Float32Array }>;
   /** NPU: 준비한 길이 가운데 i번째(SHAPES 순서)만 열어 두고 나머지는 닫음 */
   keepOnly?(i: number): Promise<void>;
 }
@@ -146,6 +148,7 @@ export class DeviceSession implements SessionLike {
   /** GPU가 멈춰도 NPU가 이어받을 수 있어 CPU용 모델을 열어 둘 필요가 없음 */
   get covered(): boolean { return this.device === 'gpu' && !this.broken && !!this.spare; }
 
+  compare(feeds: Record<string, any>) { return this.part.compare(feeds); }
   /** 통화(0)나 실시간(1)에 쓸 길이의 NPU 모델만 열어 둠. 둘은 함께 쓰지 않으므로 메모리를 아낌 (12-31 유인나님).
    *  실패해도 다음 계산 때 필요한 길이를 다시 엶 */
   keepOnly(i: number) {

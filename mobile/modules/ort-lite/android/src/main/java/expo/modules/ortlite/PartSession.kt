@@ -6,6 +6,8 @@ import ai.onnxruntime.OnnxTensorLike
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * 모델의 무거운 뒷부분을 GPU나 NPU에서 계산하는 세션 (src/voice/device.ts).
@@ -95,6 +97,22 @@ internal class PartSession(
 
   @Synchronized fun run(feeds: Map<String, OnnxTensorLike>): OrtSession.Result =
     head.run(feeds).use { h -> headDone = System.nanoTime(); cutsOf(h).let { tail(it).run(it) } }.also { cache?.worked() }
+
+  /**
+   * 음질 확인용 (src/voice/quality.ts): 앞부분은 한 번만 계산하고, 뒷부분만 [고른 곳, CPU]에서 각각 계산해 두 소리를 돌려줌.
+   * 목소리 모델이 넣는 무작위 잡음은 앞부분에 있어, 멀쩡하면 두 소리가 거의 똑같음
+   */
+  @Synchronized fun compare(feeds: Map<String, OnnxTensorLike>): List<ByteArray> = head.run(feeds).use { h ->
+    val cuts = cutsOf(h)
+    val there = tail(cuts).run(cuts).use(::floats)
+    cache?.worked()
+    listOf(there, options().use { env.createSession(parts.tail.path, it) }.use { cpu -> cpu.run(cuts).use(::floats) })
+  }
+
+  private fun floats(r: OrtSession.Result): ByteArray {
+    val f = (r.get(0) as OnnxTensor).floatBuffer
+    return ByteBuffer.allocate(f.remaining() * 4).order(ByteOrder.LITTLE_ENDIAN).also { it.asFloatBuffer().put(f) }.array()
+  }
 
   /** 뒷부분을 실제로 어디서 계산했는지 센 뒤 재기를 끝냅니다: [GPU·NPU에서 한 계산 묶음, CPU로 넘어간 계산] */
   @Synchronized fun placement(): List<Int> {

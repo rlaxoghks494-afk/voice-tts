@@ -39,6 +39,7 @@ class OrtLiteModule : Module() {
   private val npu by lazy { NpuDevice(env, appContext.reactContext ?: throw CodedException("ERR_NO_CONTEXT", "앱을 찾지 못했습니다", null)) }
   private val inputs = ConcurrentHashMap<Int, MutableMap<String, OnnxTensor>>()
   private val outputs = ConcurrentHashMap<Int, OrtSession.Result>()
+  private val compared = ConcurrentHashMap<Int, List<ByteArray>>()
   private val nextId = AtomicInteger(1)
   // 동시에 계산하는 줄: 0번은 말 분석과 나머지, 1번은 음높이, 2번은 목소리 만들기, 3번은 GPU가 늦을 때 같은 조각을 NPU로 만드는 줄.
   // Expo의 AsyncFunction은 모두 한 줄에서 차례로 불리므로, 어떤 계산도 그 줄에서 하지 않아야 다음 계산이 바로 시작됩니다.
@@ -133,6 +134,20 @@ class OrtLiteModule : Module() {
 
     // 실제로 [GPU·NPU, CPU]에서 한 계산 수. 부른 뒤에는 세지 않음
     AsyncFunction("partPlacement") { id: Int -> part(id).placement() }
+
+    // setInput으로 넣은 입력을 고른 곳과 CPU에서 함께 계산 (음질 확인용, PartSession.compare). 결과는 partOutput으로 꺼냄 (0=고른 곳, 1=CPU)
+    AsyncFunction("partCompare") { id: Int, lane: Int, promise: Promise ->
+      lanes[lane].execute {
+        try { compared[id] = part(id).compare(inputs[id] ?: emptyMap()); promise.resolve(null) }
+        catch (e: Throwable) { promise.reject("ERR_COMPARE", e.message ?: e.javaClass.simpleName, e) }
+        finally { clearInputs(id) }
+      }
+    }
+    Function("partOutput") { id: Int, which: Int ->
+      val out = compared[id]?.get(which) ?: throw CodedException("ERR_NO_OUTPUT", "비교한 결과가 없습니다", null)
+      if (which == 1) compared.remove(id)
+      out
+    }
 
     // NPU 모델에서 index번째 길이만 열어 둠 (PartSession.keepOnly). 계산과 같은 줄에서 해서 다른 일을 막지 않음
     AsyncFunction("partKeepOnly") { id: Int, index: Int, lane: Int, promise: Promise ->
@@ -256,6 +271,7 @@ class OrtLiteModule : Module() {
       clearInputs(id)
       clearOutputs(id)
       spans.remove(id)
+      compared.remove(id)
       sessions.remove(id)?.close()
       parts.remove(id)?.close()
     }
