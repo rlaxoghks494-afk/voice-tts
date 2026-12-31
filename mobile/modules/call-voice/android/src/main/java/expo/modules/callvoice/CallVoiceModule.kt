@@ -34,9 +34,10 @@ class CallVoiceModule : Module() {
       CallOptions.start(ctx,btMic,monitor)
     }.runOnQueue(Queues.MAIN)
     // 지난번에 앱이 비정상으로 꺼졌으면 그 원인을 알려 줍니다 (안드로이드가 기록한 종료 이유)
+    // 통화 팝업만 그리는 따로 도는 부분(:popup)이 정리된 것은 앱이 꺼진 것이 아니므로 뺌 (01-01 유인나님)
     Function("lastExit") {
       val am = ctx.getSystemService(android.app.ActivityManager::class.java)
-      val info = am?.getHistoricalProcessExitReasons(ctx.packageName,0,1)?.firstOrNull()
+      val info = am?.getHistoricalProcessExitReasons(ctx.packageName,0,0)?.filter { it.processName == ctx.packageName }?.maxByOrNull { it.timestamp }
       if (info == null) null else mapOf(
         "time" to info.timestamp.toDouble(),
         "reason" to when (info.reason) {
