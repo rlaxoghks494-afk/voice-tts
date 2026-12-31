@@ -29,10 +29,10 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
   /** 작은 동그라미(접힘)로 떠 있다가 누르면 펼쳐짐. 다시 보여 줄 때도 상태를 기억 */
   private var expanded = false
   private var last: (() -> Unit)? = null
-  /** 지금 팝업을 띄운 통화 앱. 새 통화가 시작되면 펼친 상태로 띄웁니다 */
+  /** 지금 팝업을 띄운 통화 앱. 새 통화가 시작되면 접힌 동그라미로 띄웁니다 */
   private var shownFor: String? = null
 
-  /** 통화가 끝나면 닫고, 다음 통화는 펼친 상태로 시작 */
+  /** 통화가 끝나면 닫고, 다음 통화는 접힌 상태로 시작 */
   fun end() { hide(); shownFor = null; spots.closeCard() }
 
   /** 폴드를 접거나 펴면 그 화면에서 기억한 자리로 */
@@ -81,7 +81,7 @@ internal class VoicePopup(private val context: Context, val select: (Int,Boolean
   fun show(pkg: String, epoch: Int, converting: Boolean, failed: Boolean, label: String, others: List<String> = emptyList()) {
     last = { show(pkg, epoch, converting, failed, label, others) }
     if (touching && view != null) { pending = true; return }
-    if (pkg != shownFor) { shownFor = pkg; expanded = true } // 통화 시작: 펼쳐서 바로 고를 수 있게
+    if (pkg != shownFor) { shownFor = pkg; expanded = false } // 통화 시작: 작은 동그라미로, 누르면 펼쳐짐 (12-31 유인나님)
     this.pkg = pkg; this.epoch = epoch; this.converting = converting; this.failed = failed; this.label = label; this.others = others
     overlayHide()
     val v = content(context, true)
