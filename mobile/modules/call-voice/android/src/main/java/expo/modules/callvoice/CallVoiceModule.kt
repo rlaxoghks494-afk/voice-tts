@@ -27,6 +27,7 @@ class CallVoiceModule : Module() {
     Function("selected") { CallOptions.selected(ctx) }
     Function("save") { list: List<String> -> CallOptions.save(ctx,list) }
     Function("state") { mapOf("active" to (CallBus.current != null),"text" to CallBus.status,"inCall" to CallBus.inCall) }
+    Function("problem") { CallOptions.problem(ctx) }
     AsyncFunction("overlay") { CallOptions.overlay(ctx) }.runOnQueue(Queues.MAIN)
     AsyncFunction("start") { btMic: Boolean, monitor: Boolean ->
       check(appContext.currentActivity != null)

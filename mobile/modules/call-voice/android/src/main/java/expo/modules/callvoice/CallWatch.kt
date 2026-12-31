@@ -135,13 +135,16 @@ class CallWatch : Service(), ServiceConnection {
     return START_NOT_STICKY
   }
 
+  /** 통화 중에만 되풀이하고, 통화가 없을 때는 켤 때와 통화가 잡힐 때만 봄 (대기 중에는 아무것도 돌지 않게, 12-31 유인나님) */
+  private val permissionCheck = Runnable { checkPermissions() }
   private fun checkPermissions() {
+    main.removeCallbacks(permissionCheck)
     if (ending) return
     if (!Settings.canDrawOverlays(this) || !Shizuku.pingBinder() ||
         runCatching { Shizuku.checkSelfPermission() }.getOrNull() != 0 ||
         checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0)
       finish("권한 또는 연결 해제 · 원음 주의")
-    else main.postDelayed({ checkPermissions() },1500)
+    else if (CallBus.inCall) main.postDelayed(permissionCheck,1500)
   }
 
   override fun onServiceConnected(name: ComponentName, service: IBinder) {
@@ -186,7 +189,9 @@ class CallWatch : Service(), ServiceConnection {
         }
         val text = label // 대기 중이면 기본 문구, 진단 중이면 마이크를 쓰는 앱 이름
         getSystemService(NotificationManager::class.java).notify(110,notice(text))
+        val wasInCall = CallBus.inCall
         CallBus.report(text,true,target != null) // 통화 중일 때만 앱의 다른 기능을 잠금
+        if (target != null && !wasInCall) checkPermissions()
       }
       INPUT -> if (epoch == msg.arg1) {
         rate = b.getInt("rate",48000)

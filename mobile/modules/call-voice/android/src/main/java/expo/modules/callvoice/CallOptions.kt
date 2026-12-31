@@ -40,6 +40,17 @@ internal object CallOptions {
     return false
   }
 
+  /** 켤 수 없는 이유 (없으면 빈 글자). 묻는 창을 띄우지 않아서 앱이 스스로 켤 때도 씀 */
+  fun problem(c: Context): String {
+    if (Build.VERSION.SDK_INT < 31) return "안드로이드 12 이상이 필요합니다."
+    if (c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return "마이크 권한이 필요합니다."
+    if (!Settings.canDrawOverlays(c)) return "다른 앱 위에 표시를 허용하세요."
+    if (!Shizuku.pingBinder()) return "무선 디버깅으로 Shizuku를 먼저 시작하세요."
+    if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return "Shizuku 권한이 필요합니다."
+    if (Shizuku.getUid() != 2000 || Shizuku.getVersion() < 13) return "무선 디버깅 방식의 Shizuku 13 이상이 필요합니다."
+    return ""
+  }
+
   fun start(c: Context, btMic: Boolean = false, monitor: Boolean = false): String {
     // 통화 앱을 고르지 않아도 됩니다: 기본 전화 + 통화 모드에서 마이크를 연 앱을 자동으로 잡습니다
     val list = arrayListOf(PHONE, AUTO)
