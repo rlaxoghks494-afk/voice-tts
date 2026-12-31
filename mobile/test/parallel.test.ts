@@ -54,7 +54,9 @@ async function call(device: 'cpu' | 'gpu', gapMs: number, voiceMs = 60) {
 
 test('말 분석과 음높이는 늘 동시에, CPU가 목소리를 만들 때는 다른 계산과 겹치지 않음', async () => {
   const r = await call('cpu', 20);
-  assert.ok(r.both('vec', 'f0') >= 6);
+  // 변환한 조각 수는 PC가 바쁘면 달라짐(밀리면 조각을 건너뜀). 몇 개든 하나도 빠짐없이 겹쳐야 함
+  const n = r.log.filter((l) => l.name === 'vec').length;
+  assert.ok(n >= 1); assert.equal(r.both('vec', 'f0'), n, `말 분석 ${n}번`);
   assert.equal(r.both('voice', 'vec') + r.both('voice', 'f0'), 0);
 });
 
