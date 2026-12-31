@@ -16,6 +16,7 @@ type Spoil = (x: Float32Array, i: number) => number;
 /** where에서 나온 결과를 spoil로 바꿔 망가진 NPU·GPU를 흉내 냄 */
 async function setup(where = '', spoil: Spoil = (x, i) => x[i]) {
   const e = new VoiceEngine(Tensor as any, await open('contentvec.onnx') as any, await open('swift.onnx') as any, await open('voice.onnx') as any, { name: 't', sr: 40000 });
+  let noise = 0; // 진짜 목소리 모델처럼, 따로 만들 때마다 크게 다른 잡음이 섞임
   const part = async (stage: 'vec' | 'voice', device: Device): Promise<PartLike> => {
     const s = await open(stage === 'vec' ? 'contentvec.onnx' : 'voice.onnx');
     const me: any = { span: [0, 50, 10], after: () => new Promise(() => {}), placement: async () => [1, 0], close() {}, async run(f: any) {
@@ -24,6 +25,10 @@ async function setup(where = '', spoil: Spoil = (x, i) => x[i]) {
       const k = stage === 'vec' ? 'feats' : 'audio', x = out[k].data as Float32Array;
       return { ...out, [k]: { dims: out[k].dims, data: Float32Array.from(x, (_, i) => spoil(x, i)) } };
     } };
+    me.compare = async (f: any) => {
+      const x = (await s.run(f) as any).audio.data as Float32Array, k = ++noise, y = Float32Array.from(x, (v, i) => v + 0.3 * Math.sin(i * i * k));
+      return { cpu: y, there: where === `voice ${device}` ? y.map((_, i) => spoil(y, i)) : y };
+    };
     return me;
   };
   const log: string[] = [];
@@ -67,9 +72,13 @@ test('통화 중이면 비교하지 않고 다음으로 미룸, 확인하다 난
 
 test('비교 도구: 말소리가 있는 곳만 고르고, 같은 소리는 차이 0', () => {
   const wav = new Float32Array(16000 * 12); wav.set(testSound(300), 16000 * 6);
-  const w = speechWindows(wav, 300, 2);
-  assert.equal(w.length, 1); assert.ok(w[0].some((v) => v !== 0));
-  assert.deepEqual(speechWindows(new Float32Array(48000 * 4), 300, 2), []);
+  // 만들어질 뒤쪽에 말소리가 있는 곳만: 앞에만 말이 있고 끝이 조용한 곳은 고르지 않음
+  const w = speechWindows(wav, 300, 110, 9);
+  assert.ok(w.length >= 2);
+  for (const x of w) assert.ok(x.slice(-110 * 160).filter((v) => v !== 0).length > 55 * 160);
+  const front = new Float32Array(48000); front.set(testSound(180));
+  assert.deepEqual(speechWindows(front, 300, 110, 2), []);
+  assert.deepEqual(speechWindows(new Float32Array(48000 * 4), 300, 110, 2), []);
   const x = testSound(300);
   assert.ok(likeness(x, x, 160) > 0.999999); assert.equal(toneGap(x, x, 16000), 0);
 });

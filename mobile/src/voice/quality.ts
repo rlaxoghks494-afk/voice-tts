@@ -8,21 +8,23 @@ import { bandPower } from './timbre';
 
 /** 발음이 이만큼도 안 비슷하면 망가진 것. 평소 NPU는 0.999 위, 뒤 무음만 달라도 0.80~0.98 */
 const SPEECH_MIN = 0.9;
+/** 두 소리의 파형이 이만큼 같으면 다른 점수가 낮아도 멀쩡한 것 (폴드8 1.0.26: 목소리 NPU 0.99997, GPU 1.00000. 발음 점수는 0.99934, 1.00000) */
+const SAME_WAVE = 0.999;
 /** 음색(띠별 세기)이 평균 이만큼(dB) 넘게 다르면 망가진 것 */
 const TONE_MAX = 6;
 
-/** 녹음에서 말소리가 가장 많은 곳을 겹치지 않게 최대 count곳 고릅니다 */
-export function speechWindows(wav: Float32Array, frames: number, count: number): Float32Array[] {
-  const n = frames * 160;
+/** 녹음에서 말소리가 가장 많은 곳을 최대 count곳 고릅니다. 목소리는 뒤쪽 tail만큼만 만들어지므로 그 안의 말소리로 고릅니다 (길이는 10ms 단위) */
+export function speechWindows(wav: Float32Array, frames: number, tail: number, count: number): Float32Array[] {
+  const n = frames * 160, made = tail * 160;
   const level = (a: number) => { let e = 0; for (let i = a; i < a + 320; i++) e += wav[i] * wav[i]; return Math.sqrt(e / 320); };
   let peak = 0;
   for (let i = 0; i + 320 <= wav.length; i += 320) peak = Math.max(peak, level(i));
   if (peak < 0.005) return [];
   const spots: { at: number; talk: number }[] = [];
-  for (let at = 0; at + n <= wav.length; at += n) {
+  for (let at = 0; at + n <= wav.length; at += made) {
     let talk = 0;
-    for (let i = at; i + 320 <= at + n; i += 320) if (level(i) > peak * 0.1) talk++;
-    if (talk * 320 > n / 3) spots.push({ at, talk });
+    for (let i = at + n - made; i + 320 <= at + n; i += 320) if (level(i) > peak * 0.1) talk++;
+    if (talk * 320 > made / 2) spots.push({ at, talk });
   }
   return spots.sort((a, b) => b.talk - a.talk).slice(0, count).map((s) => wav.slice(s.at, s.at + n));
 }
@@ -61,9 +63,6 @@ export class QualityCheck {
   complete = true;
   readonly lines: string[] = [];
   private windows: Promise<{ wavs: Float32Array[]; source: string }> | null = null;
-  /** 조각마다 CPU가 만든 소리와 그 말 분석 */
-  private cpu = new Map<number, Promise<{ audio: Float32Array; feats: Float32Array }>>();
-  private base: Promise<{ speech: number; tone: number }> | null = null;
 
   constructor(private engine: VoiceEngine, private io: Io) {}
 
@@ -87,11 +86,11 @@ export class QualityCheck {
   };
 
   private async pick() {
-    const longest = Math.max(...SHAPES.map((s) => s.window));
     const speech = await this.io.speech().catch(() => null);
-    const found = speech ? speechWindows(speech, longest, SHAPES.length) : [];
-    const wavs = SHAPES.map((s, i) => (found.length ? found[i % found.length].slice(-s.window * 160) : testSound(s.window)));
-    return { wavs, source: found.length ? 'mine' : 'test' };
+    // 통화 길이와 실시간 길이는 되도록 서로 다른 곳의 말소리로
+    const found = SHAPES.map((s, i) => { const w = speech ? speechWindows(speech, s.window, s.tail, SHAPES.length) : []; return w[i] ?? w[0]; });
+    const mine = found.every(Boolean);
+    return { wavs: mine ? found : SHAPES.map((s) => testSound(s.window)), source: mine ? 'mine' : 'test' };
   }
 
   private async feats(run: (feeds: Record<string, any>) => Promise<any>, wav: Float32Array) {
@@ -112,27 +111,22 @@ export class QualityCheck {
   }
 
   /** 목소리: 만들어진 소리를 다시 말 분석에 넣어 발음을, 띠별 세기로 음색을 비교.
-   *  모델 안에 무작위 잡음이 있어 CPU끼리도 조금 다르므로, CPU로 두 번 만든 차이(base)보다 얼마나 더 다른지로 판단 */
+   *  모델이 무작위 잡음을 넣어서 따로 두 번 만들면 멀쩡해도 서로 다릅니다. 그래서 잡음까지 같은 것을 넣어, 무거운 뒷부분만 두 곳에서 만들어 비교 */
   private async voice(wavs: Float32Array[], s: DeviceSession) {
-    const twin = this.engine.twin({}), other = this.engine.twin({ voice: s });
-    const make = (e: VoiceEngine, i: number) => e.convert(wavs[i], { tailFrames: SHAPES[i].tail });
-    const compare = async (i: number, audio: Float32Array) => {
-      const c = await this.cpu.get(i)!, h = await this.heard(audio);
-      return { speech: audio.every(Number.isFinite) ? likeness(c.feats, h.data, h.width) : 0, tone: toneGap(c.audio, audio, this.engine.sr) };
-    };
-    let speech = 1, tone = 0;
+    let speech = 1, tone = 0, match = 1;
     for (let i = 0; i < wavs.length; i++) {
       if (this.engine.held) return null;
-      if (!this.cpu.has(i)) this.cpu.set(i, make(twin, i).then(async (audio) => ({ audio, feats: (await this.heard(audio)).data })));
-      await this.cpu.get(i);
-      if (i === 0) await (this.base ??= make(twin, 0).then((a) => compare(0, a)));
-      const r = await compare(i, await make(other, i));
-      speech = Math.min(speech, r.speech); tone = Math.max(tone, r.tone);
+      let made: { there: Float32Array; cpu: Float32Array } | null = null;
+      const both = { on: s.device, run: async (f: Record<string, any>) => { made = await s.compare(f); return { audio: this.engine.tensor('float32', made.cpu, [1, 1, made.cpu.length]) }; } };
+      await this.engine.twin({ voice: both as any }).convert(wavs[i], { tailFrames: SHAPES[i].tail });
+      const { there, cpu } = made!;
+      if (this.engine.held) return null;
+      if (there.length !== cpu.length || !there.every(Number.isFinite)) return { bad: true, text: 'broken' };
+      const a = await this.heard(cpu), b = await this.heard(there);
+      speech = Math.min(speech, likeness(a.data, b.data, a.width));
+      match = Math.min(match, likeness(cpu, there, cpu.length));
+      tone = Math.max(tone, toneGap(cpu, there, this.engine.sr));
     }
-    const base = await this.base!;
-    return {
-      bad: speech < Math.min(SPEECH_MIN, base.speech - 0.05) || tone > base.tone + TONE_MAX,
-      text: `speech=${speech.toFixed(4)} tone=${tone.toFixed(1)}dB cpu2=${base.speech.toFixed(4)}/${base.tone.toFixed(1)}dB`,
-    };
+    return { bad: (speech < SPEECH_MIN && match < SAME_WAVE) || tone > TONE_MAX, text: `match=${match.toFixed(5)} speech=${speech.toFixed(4)} tone=${tone.toFixed(1)}dB` };
   }
 }
