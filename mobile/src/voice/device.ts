@@ -173,7 +173,7 @@ const reason = (e: unknown) => (e as Error)?.message ?? String(e);
 
 /** NPU + GPU를 열고 통화·실시간 길이로 한 번씩 돌려 준비합니다. 엔진은 건드리지 않으므로 그동안 변환을 계속할 수 있음.
  *  GPU가 멈추거나 느려질 때 이어받을 NPU도 같이 준비. alive가 false가 되면 버리고 null */
-async function prepare(engine: VoiceEngine, open: Open, onBroken: OnBroken, alive: () => boolean): Promise<Ready | null> {
+async function prepare(engine: VoiceEngine, open: Open, onBroken: OnBroken, alive: () => boolean, ready: (vec: DeviceSession, voice: DeviceSession) => void): Promise<Ready | null> {
   const opened: DeviceSession[] = [];
   const make = async (stage: Stage, device: Device, backup: SessionLike) => {
     const s = new DeviceSession(await open(stage, device), backup, device, (why, next) => onBroken(stage, device, why, next));
@@ -207,26 +207,33 @@ async function prepare(engine: VoiceEngine, open: Open, onBroken: OnBroken, aliv
       }
     };
     const npu = await voiceOn('npu', engine.cpu.voice);
+    if (npu) ready(vec, npu); // GPU를 준비하는 동안은 NPU가 만듦
     const gpu = await voiceOn('gpu', npu ?? engine.cpu.voice);
     const voice = gpu ?? npu;
     if (!voice) throw new Error((missing as Ready['missing'])?.why);
     return { on: { vec, voice }, voice: voice.device, missing };
   } catch (e) {
+    engine.setDevices({});
     for (const s of opened) s.close();
     if (e === gone) return null;
     throw e;
   }
 }
 
-/** 앱을 켤 때: 지금 엔진은 CPU로 계속 쓰면서 뒤에서 NPU + GPU를 준비하고, 다 되면 바꿔 끼웁니다.
+/** 앱을 켤 때: 지금 엔진은 CPU로 계속 쓰면서 뒤에서 NPU, GPU 순서로 준비하고, 되는 대로 바꿔 끼웁니다 (GPU는 준비가 오래 걸려서).
  *  alive가 false면(그사이 모델을 바꿈) 버리고 null. 켜지지 않으면 CPU 그대로 두고 오류를 냅니다 */
 export async function startDevices(
-  engine: VoiceEngine, open: Open, onBroken: OnBroken = () => {}, alive: () => boolean = () => true,
+  engine: VoiceEngine, open: Open, onBroken: OnBroken = () => {}, alive: () => boolean = () => true, onNpu: () => void = () => {},
 ): Promise<Omit<Ready, 'on'> | null> {
-  const r = await prepare(engine, open, onBroken, alive);
+  const use = (vec: DeviceSession, voice: DeviceSession) => {
+    vec.finish(); voice.finish();
+    engine.setDevices({ vec, voice });
+    for (const m of [engine.cpu.vec, engine.cpu.voice]) if (m instanceof Standby) void m.rest(true); // CPU용 모델은 닫아 두고 쓸 때만 엶
+  };
+  let npu: DeviceSession | null = null;
+  const r = await prepare(engine, open, onBroken, alive, (vec, voice) => { npu = voice; use(vec, voice); onNpu(); });
   if (!r) return null;
-  r.on.vec.finish(); r.on.voice.finish();
-  engine.setDevices(r.on);
-  for (const m of [engine.cpu.vec, engine.cpu.voice]) if (m instanceof Standby) await m.rest(true); // CPU용 모델은 닫아 두고 쓸 때만 엶
+  if (!npu) use(r.on.vec, r.on.voice);
+  else if (r.on.voice !== npu) { r.on.voice.finish(); engine.setVoice(r.on.voice); }
   return { voice: r.voice, missing: r.missing };
 }

@@ -195,7 +195,7 @@ export default function App() {
   }, [engine, semitones, indexRate, profile, tone]);
 
   const ready = modelState === 'ready' && !!engine;
-  useCompute(engine, ready && Platform.OS === 'android' && !SELFTEST);
+  useCompute(engine, ready && !SELFTEST, !!busy || realtime.status === 'starting' || realtime.status === 'live');
   const registering = busy === 'register';
   const locked = registering;
   const registerFile = () => run('register', async () => {
