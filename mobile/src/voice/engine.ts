@@ -263,6 +263,13 @@ export class VoiceEngine extends PitchReader {
     this.voice = d.voice ?? this.cpu.voice;
   }
 
+  /** 같은 모델을 쓰는 준비용 엔진. 이 엔진의 변환(통화 등)을 건드리지 않고 d를 미리 돌려 볼 때 씀. 따로 닫지 않음 */
+  twin(d: VoiceEngine['devices']) {
+    const e = new VoiceEngine(this.Tensor, this.cpu.vec, this.f0, this.cpu.voice, this.meta, null, this.f0Hop);
+    e.setDevices(d);
+    return e;
+  }
+
   get hasIndex() { return !!this.index; }
 
   /** 녹음 파일로 등록한 내 말소리 조각 (있으면 닮은 정도 계산에 같이 섞음) */
