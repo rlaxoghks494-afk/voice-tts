@@ -52,6 +52,9 @@ export const eqNative = {
 /** 안드로이드 성능 힌트: 조각 길이와 걸린 시간을 폰에 알림 (src/voice/callLog.ts의 reportWork) */
 export const perfHint = (blockMs: number, actualMs: number) => getNative().perfHint(Math.round(blockMs), Math.round(actualMs));
 
+/** ms 뒤에 끝남 (앱이 뒤에 있어도 멈추지 않음) */
+export const after = (ms: number): Promise<void> => getNative().after(Math.round(ms));
+
 /** 파일을 끝까지 복사하고 바이트 수를 돌려줍니다 (content:// 도 됩니다). */
 export function copyFile(from: string, to: string): Promise<number> {
   return getNative().copyFile(from, to);

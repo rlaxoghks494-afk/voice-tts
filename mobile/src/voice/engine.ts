@@ -257,10 +257,23 @@ export class VoiceEngine extends PitchReader {
   private devices: { vec?: SessionLike & { on: string }; voice?: SessionLike & { on: string; watch?(ms: number, blockMs: number): string; restart?(): void; covered?: boolean } } = {};
   /** 통화·실시간 동안 true: 오류가 나도 끊기지 않게 CPU용 모델을 열어 둠 (GPU·NPU를 골랐을 때만 뜻이 있음, src/voice/standby.ts) */
   hold(on: boolean) {
+    this.held = on;
     if (on) this.devices.voice?.restart?.();
     (this.cpu.vec as { hold?(on: boolean): void }).hold?.(on);
     (this.cpu.voice as { hold?(on: boolean): void }).hold?.(on && !this.devices.voice?.covered);
+    if (!on) this.onRelease?.();
   }
+  /** 통화나 실시간에 쓰는 중 */
+  held = false;
+  /** 통화나 실시간이 끝났을 때 (src/voice/power.ts) */
+  onRelease?: () => void;
+  private standbys() { return [this.cpu.vec, this.f0, this.cpu.voice, this.index] as ({ rest?(on: boolean): Promise<void> } | null)[]; }
+  /** 모델을 모두 메모리에서 내림. 그래도 변환을 부르면 그때 CPU용을 다시 열어 계산함 */
+  sleep() { this.setDevices({}); for (const s of this.standbys()) void s?.rest?.(true); }
+  /** 내린 모델을 다시 올림 (CPU용). GPU·NPU는 startDevices로 따로 켬 */
+  async wake() { for (const s of this.standbys()) await s?.rest?.(false); }
+  /** 목소리 만드는 곳만 바꿈. 쓰던 것은 voice가 이어받을 곳으로 갖고 있으므로 닫지 않음 */
+  setVoice(voice: NonNullable<VoiceEngine['devices']['voice']>) { this.devices = { ...this.devices, voice }; this.voice = voice; }
   /** 통화·실시간 조각 하나를 만든 전체 시간. GPU가 느려서 NPU로 바꿨으면 그 이유 (src/voice/device.ts) */
   watch(ms: number, blockMs: number) { return this.devices.voice?.watch?.(ms, blockMs) ?? ''; }
   /** 계산 방식 고르기 (src/voice/device.ts). 빈 값이면 전부 CPU로 돌아가고, 켜 두었던 것은 닫음 */

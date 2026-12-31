@@ -61,7 +61,8 @@ export class Standby implements SessionLike {
   private release() {
     clearTimeout(this.timer);
     if (!this.resting || this.held) return;
-    if (this.running || this.opening) { this.settle(); return; }
+    if (this.opening) { void this.opening.then(() => this.release(), () => {}); return; } // 여는 중이면 다 열린 뒤 닫음
+    if (this.running) { this.settle(); return; }
     this.session?.close?.();
     this.session = null;
   }

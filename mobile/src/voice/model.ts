@@ -346,14 +346,20 @@ export async function loadEngine(): Promise<VoiceEngine> {
   const vec = await open('contentvec.onnx', new File(root, 'contentvec.onnx').uri, false, true);
   const ownSwift = new File(dir, 'swift.onnx');
   let f0: Awaited<ReturnType<typeof open>> | null = null;
-  let f0Hop = SWIFT_HOP;
+  let f0Hop = SWIFT_HOP, f0Path = '';
   if (pitchKind === 'fcpe') {
     try {
-      f0 = await open('fcpe.onnx', await bundledFcpe(), false, true, 1);
+      const uri = await bundledFcpe();
+      f0 = await open('fcpe.onnx', uri, false, true, 1);
+      f0Path = toPath(uri);
       f0Hop = FCPE_HOP;
     } catch (e) { console.log(`ENGINE fcpe unavailable ${(e as Error)?.message ?? e}`); }
   }
-  f0 ??= await open('swift.onnx', ownSwift.exists ? ownSwift.uri : await bundledSwift(), false, false, 1);
+  if (!f0) {
+    const uri = ownSwift.exists ? ownSwift.uri : await bundledSwift();
+    f0 = await open('swift.onnx', uri, false, false, 1);
+    f0Path = toPath(uri);
+  }
   // .pth에서 만든 모델(가중치를 voice.weights에 따로 둔 것)은 빠른 계산(XNNPACK)으로 열면 앱이 꺼져서,
   // 목소리 모델만 기본 계산으로 엽니다. 나머지(말 분석·음높이)는 그대로 빠른 계산.
   const noFast = (meta as { from?: string }).from === 'pth';
@@ -363,15 +369,16 @@ export async function loadEngine(): Promise<VoiceEngine> {
   const idxFile = new File(dir, 'index.onnx');
   const index = idxFile.exists && fileSize(idxFile.uri) > 0 ? await open('index.onnx', undefined, false, true) : null;
   clearCrashMarker();
-  // 다시 열 때도 같은 파일·같은 방식으로 (GPU·NPU를 고른 동안 닫아 두었다가 필요할 때 엶)
+  // 다시 열 때도 같은 파일·같은 방식으로 (GPU·NPU가 맡는 동안이나 앱을 안 쓰는 동안 닫아 두었다가 필요할 때 엶)
   const vecPath = toPath(new File(root, 'contentvec.onnx').uri), voicePath = toPath(new File(dir, 'voice.onnx').uri);
-  const again = (name: string, path: string, slow: boolean, lane: number) => async () => {
+  const again = (name: string, path: string, slow: boolean, lane: number, keep = true) => async () => {
     const t0 = Date.now();
-    const s = await Session.create(path, 0, slow, true, lane);
-    callLog(`M ${name} reopen ${lastSaved()} ms=${Date.now() - t0}`);
+    const s = await Session.create(path, lane === 1 ? 2 : 0, slow, keep, lane);
+    callLog(`M ${name} reopen ${keep ? lastSaved() : ''} ms=${Date.now() - t0}`);
     return s;
   };
-  const engine = new VoiceEngine(Tensor, new Standby(vec, again('contentvec.onnx', vecPath, false, 0)), f0, new Standby(voice, again('voice.onnx', voicePath, noFast, 2)), meta, index, f0Hop);
+  const engine = new VoiceEngine(Tensor, new Standby(vec, again('contentvec.onnx', vecPath, false, 0)), new Standby(f0, again('pitch', f0Path, false, 1, f0Hop === FCPE_HOP)), new Standby(voice, again('voice.onnx', voicePath, noFast, 2)), meta,
+    index && new Standby(index, again('index.onnx', toPath(idxFile.uri), false, 0)), f0Hop);
   engine.setMine(await loadMine());
   return engine;
 }
@@ -407,6 +414,9 @@ function lastExitReason(): string | undefined {
     return requireOptionalNativeModule<{ lastExit(): { reason: string } | null }>('CallVoice')?.lastExit()?.reason;
   } catch { return undefined; }
 }
+
+/** ms 뒤에 끝남 (앱이 뒤에 있어도) */
+export const after = (ms: number): Promise<void> => ort().after(ms);
 
 /** 지금 고른 모델의 무거운 부분을 GPU·NPU로 엽니다 (src/voice/device.ts) */
 export function openPart(stage: 'vec' | 'voice', device: 'gpu' | 'npu') {
