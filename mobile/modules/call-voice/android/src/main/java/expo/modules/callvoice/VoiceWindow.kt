@@ -16,7 +16,9 @@ class VoiceWindow : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-    window.attributes = window.attributes.apply { alpha = 0f }
+    // 0이면 안 됨: 안드로이드가 0인 창에는 입력을 주지 않는데, 이 창이 입력 대상으로 잡히면 5초씩 화면 전체의 입력이 멈춤 (12-31 유인나님).
+    // 배경이 투명하고 아무것도 그리지 않아서 0.01이어도 눈에 보이지 않음
+    window.attributes = window.attributes.apply { alpha = 0.01f }
     // Activity가 입력 대상일 때 키 포커스를 차단하면 no-focused-window ANR이 발생할 수 있다.
     // 터치는 계속 통과시키고, 별도 프로세스의 마이크 오버레이 설정은 바꾸지 않는다.
     window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
