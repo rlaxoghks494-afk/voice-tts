@@ -26,9 +26,12 @@ class OrtLiteModule : Module() {
   private val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
   @Volatile private var lastFast = false
   // 정리해 저장한 모델 (SavedModel). 백업에 들어가지 않는 앱 전용 폴더
-  private val saved by lazy {
+  private val savedDir by lazy {
     val ctx = appContext.reactContext ?: throw CodedException("ERR_NO_CONTEXT", "앱을 찾지 못했습니다", null)
-    SavedModel(java.io.File(ctx.noBackupFilesDir, "models-saved"), "${android.os.Build.MODEL} ${android.os.Build.HARDWARE}")
+    java.io.File(ctx.noBackupFilesDir, "models-saved")
+  }
+  private val saved by lazy {
+    SavedModel(savedDir, "${android.os.Build.MODEL} ${android.os.Build.HARDWARE}")
   }
   private val sessions = ConcurrentHashMap<Int, OrtSession>()
   // 무거운 뒷부분만 GPU·NPU에서 계산하는 모델 (PartSession)
@@ -113,7 +116,16 @@ class OrtLiteModule : Module() {
     AsyncFunction("openPart") { path: String, threads: Int, stage: String, device: String ->
       val ctx = appContext.reactContext ?: throw CodedException("ERR_NO_CONTEXT", "앱을 찾지 못했습니다", null)
       val id = nextId.getAndIncrement()
-      parts[id] = PartSession(env, path.removePrefix("file://"), stage, device, threads, ctx.cacheDir) { o ->
+      val file = java.io.File(path.removePrefix("file://"))
+      // 앱을 업데이트하거나 폰 시스템이 바뀌면 다시 준비함
+      val cache = if (device != "npu") null else runCatching {
+        val app = ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
+        val files = SavedModel.files(file)
+        NpuCache(java.io.File(savedDir, "${file.nameWithoutExtension}.npu"),
+          (listOf(file.path) + files.map { "${it.name} ${it.length()} ${it.lastModified()}" } + env.version + "$app" + android.os.Build.FINGERPRINT).joinToString("\n"),
+          files.sumOf { it.length() } * 2 + 500_000_000L)
+      }.getOrNull()
+      parts[id] = PartSession(env, file.path, stage, device, threads, ctx.cacheDir, cache) { o ->
         if (device == "npu") npu.addTo(o) else o.addWebGPU(emptyMap())
       }
       id

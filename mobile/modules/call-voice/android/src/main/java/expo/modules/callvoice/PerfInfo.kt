@@ -25,8 +25,11 @@ internal object PerfInfo {
     val thermal = runCatching { pm.currentThermalStatus.toString() }.getOrDefault("?")
     val headroom = if (Build.VERSION.SDK_INT >= 30)
       runCatching { "%.2f".format(pm.getThermalHeadroom(0)) }.getOrDefault("?") else "?"
-    val allowed = read("/proc/self/status")?.lineSequence()
-      ?.firstOrNull { it.startsWith("Cpus_allowed_list") }?.substringAfter(':')?.trim() ?: "?"
+    val status = read("/proc/self/status")?.lines().orEmpty()
+    fun of(key: String) = status.firstOrNull { it.startsWith("$key:") }?.substringAfter(':')?.trim()
+    val allowed = of("Cpus_allowed_list") ?: "?"
+    // 앱이 쥐고 있는 메모리(압축해 둔 것 포함, MB)
+    val mem = listOf("RssAnon", "VmSwap").sumOf { of(it)?.substringBefore(' ')?.toLongOrNull() ?: 0 } / 1024
     // 지난 기록 뒤로 일을 한 스레드들이 마지막으로 돈 코어 번호 (stat 39번째 값 = 이름 괄호 뒤 37번째)
     val running = runCatching {
       val now = HashMap<String, Long>()
@@ -43,6 +46,6 @@ internal object PerfInfo {
     val freq = (0 until Runtime.getRuntime().availableProcessors()).joinToString("/") { c ->
       read("/sys/devices/system/cpu/cpu$c/cpufreq/scaling_cur_freq")?.toLongOrNull()?.let { (it / 1000).toString() } ?: "?"
     }
-    return "th=$thermal hr=$headroom cpus=$allowed run=$running mhz=$freq"
+    return "mem=$mem th=$thermal hr=$headroom cpus=$allowed run=$running mhz=$freq"
   }
 }
