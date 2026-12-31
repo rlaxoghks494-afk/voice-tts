@@ -415,6 +415,16 @@ function lastExitReason(): string | undefined {
   } catch { return undefined; }
 }
 
+// 음질 확인(quality.ts)을 이 버전, 이 목소리 모델로 통과한 결과. 하나라도 다르면 다시 확인함
+const qualityFile = () => new File(modelDir(), 'quality.txt');
+const qualityKey = () => `${build()} ${activeModelId()} ${new File(voiceDir(), 'voice.onnx').size}`;
+export function checkedQuality(): string {
+  try { const [key, text] = qualityFile().textSync().split('\n'); return key === qualityKey() ? text : ''; } catch { return ''; }
+}
+export function saveQuality(text: string) {
+  try { const f = qualityFile(); f.create({ overwrite: true }); f.write(`${qualityKey()}\n${text}`); } catch { /* 다음에 한 번 더 확인할 뿐 */ }
+}
+
 /** ms 뒤에 끝남 (앱이 뒤에 있어도) */
 export const after = (ms: number): Promise<void> => ort().after(ms);
 

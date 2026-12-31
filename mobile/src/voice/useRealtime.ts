@@ -16,7 +16,8 @@ import { Platform } from 'react-native';
 function aecAvailable(): boolean {
   try { return Platform.OS !== 'android' || (requireOptionalNativeModule<{ aecAvailable(): boolean }>('CallVoice')?.aecAvailable() ?? true); } catch { return true; }
 }
-import { CONTEXT_FRAMES, StreamProcessor, REALTIME_BLOCK } from './stream';
+import { catchUp, CONTEXT_FRAMES, StreamProcessor, REALTIME_BLOCK } from './stream';
+import { RunSummary } from './summary';
 import { appState, callLog, perfInfo, reportWork } from './callLog';
 
 /** 이어폰(유선·블루투스·USB)이 연결돼 있는지. 없으면 폰 스피커로 나감 */
@@ -53,13 +54,13 @@ export function useRealtime() {
   /** 지금 실제로 쓰는 마이크 (실시간 변환 중일 때) */
   const [mic, setMic] = useState<'phone' | 'earphone' | null>(null);
   const btRef = useRef(false);
-  const refs = useRef<{ recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean; playback: SpeakerPlayback }; route?: { remove(): void }; restart?: () => Promise<void>; engine?: VoiceEngine }>({});
+  const refs = useRef<{ recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean; playback: SpeakerPlayback }; route?: { remove(): void }; restart?: () => Promise<void>; engine?: VoiceEngine; sum?: RunSummary }>({});
 
   const stop = useCallback(async () => {
     const r = refs.current;
     if (r.session) { r.session.stopped = true; r.session.playback.stop(); }
     refs.current = {};
-    if (r.session) callLog('R stop');
+    if (r.session) { const sum = r.sum?.text(); if (sum) callLog(`R ${sum}`); callLog('R stop'); }
     r.engine?.hold(false);
     try { r.route?.remove(); } catch {}
     try { r.recorder?.clearOnAudioReady(); await r.recorder?.stop(); } catch {}
@@ -158,7 +159,8 @@ export function useRealtime() {
     };
 
     // 다듬기까지 끝나 변환을 기다리는 블록들
-    const line: { audio: Float32Array; peak: number; gain: number; lastPeak: number }[] = [];
+    const line: { audio: Float32Array; peak: number; gain: number; lastPeak: number; at: number }[] = [];
+    const sum = new RunSummary();
     /** 목소리를 GPU·NPU가 만드는 동안 다음 블록이 이미 와 있으면 그 말 분석을 미리 시작 */
     function ahead() {
       if (!line.length || !engine.canPrepare) return;
@@ -205,7 +207,8 @@ export function useRealtime() {
       // 마이크 소리 다듬기는 들어온 순서대로 바로 하고, 변환할 블록이 차면 줄을 세움
       const ready = input.push(x, params.current.ambientGate, level);
       if (!ready) return;
-      line.push({ audio: ready, peak: inPeak, gain: level.lastGain, lastPeak: level.lastPeak });
+      line.push({ audio: ready, peak: inPeak, gain: level.lastGain, lastPeak: level.lastPeak, at: Date.now() });
+      sum.waited(line.length - 1);
       inPeak = 0;
       ahead();
       busy = busy.then(async () => {
@@ -226,8 +229,16 @@ export function useRealtime() {
             if (conv && !p.skipped) guard.learn(p, blockPeak, Date.now(), Date.now() + 1000 * (Math.max(0, queuedUntil - ctx.currentTime) + 0.3) + BLOCK_FRAMES * 10);
             const cutMs = 10 * p.echoParts.reduce((n, [x, y]) => n + y - x, 0);
             const bp = blockPeak;
-            callLog(`R #${++logSeq} ms=${Date.now() - t0}${conv ? (p.echo ? ' echo' : p.skipped ? ' skip' : cutMs ? ` cut=${cutMs}` : '') : ' quiet'} bp=${bp.toFixed(3)} in=${conv ? p.inHz : 0} out=${conv ? p.outHz : 0} v=${conv ? p.voiced : 0} gain=${block.gain.toFixed(1)} peak=${block.lastPeak.toFixed(3)} mic=${usingBt ? 'bt' : 'phone'} ${speakerMode ? 'speaker' : 'earphone'} gate=${params.current.ambientGate ? 1 : 0} st=${params.current.semitones} idx=${params.current.indexRate ?? '-'} | vec=${conv ? tm.vec : 0} f0=${conv ? tm.pitch : 0} voice=${conv ? tm.voice : 0}${conv && tm.on ? ` on=${tm.on}` : ''}${conv ? overlapLog(tm) : ''} app=${appState()} ${perfInfo()}${conv ? reportWork(BLOCK_FRAMES * 10, Date.now() - t0) : ''}`);
-            if (conv && !p.skipped) watchSpeed(engine, Date.now() - t0, BLOCK_FRAMES * 10);
+            // 이 조각이 나갈 때까지 늦어진 시간. 밀렸으면 말이 없는 조각의 무음을 줄여 따라잡음 (stream.ts catchUp)
+            const late = (Date.now() - block.at) / 1000 + (primed ? Math.max(0, queuedUntil - ctx.currentTime) : 0);
+            sum.waited(line.length, late * 1000);
+            let trim = 0;
+            if (!conv) for (let i = 0; i < out.length; i++) { const n = out[i].length; out[i] = catchUp(out[i], engine.sr, late - trim); trim += (n - out[i].length) / engine.sr; }
+            if (trim) sum.skipped('quiet', trim * 1000);
+            const ms = Date.now() - t0, perf = perfInfo();
+            if (conv && !p.skipped) sum.add(ms, tm, perf);
+            callLog(`R #${++logSeq} wait=${line.length} late=${Math.round(late * 1000)}${trim ? ` trim=${Math.round(trim * 1000)}` : ''} ms=${ms}${conv ? (p.echo ? ' echo' : p.skipped ? ' skip' : cutMs ? ` cut=${cutMs}` : '') : ' quiet'} bp=${bp.toFixed(3)} in=${conv ? p.inHz : 0} out=${conv ? p.outHz : 0} v=${conv ? p.voiced : 0} gain=${block.gain.toFixed(1)} peak=${block.lastPeak.toFixed(3)} mic=${usingBt ? 'bt' : 'phone'} ${speakerMode ? 'speaker' : 'earphone'} gate=${params.current.ambientGate ? 1 : 0} st=${params.current.semitones} idx=${params.current.indexRate ?? '-'} | vec=${conv ? tm.vec : 0} f0=${conv ? tm.pitch : 0} voice=${conv ? tm.voice : 0}${conv && tm.on ? ` on=${tm.on}` : ''}${conv ? overlapLog(tm) : ''} app=${appState()} ${perf}${conv ? reportWork(BLOCK_FRAMES * 10, ms) : ''}`);
+            if (conv && !p.skipped) watchSpeed(engine, ms, BLOCK_FRAMES * 10);
           }
           pending.push(...out);
           if (pending.some(b => b.length)) play(pending, false);
@@ -247,7 +258,7 @@ export function useRealtime() {
       rec.onAudioReady({ sampleRate: SR_16K, bufferLength: 1600, channelCount: 1 }, onAudio as any);
       return { rec, res: await rec.start() };
     };
-    refs.current = { ctx, queue, session, engine };
+    refs.current = { ctx, queue, session, engine, sum };
     engine.hold(true); // GPU·NPU를 골랐으면 CPU용 모델도 열어 둬서, 오류가 나도 끊기지 않게
     const { res } = await openRecorder(speakerMode);
     if (session.stopped) return;

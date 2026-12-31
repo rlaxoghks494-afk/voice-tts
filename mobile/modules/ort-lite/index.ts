@@ -71,7 +71,7 @@ export class Tensor {
 
 export class Session {
   private queue: Promise<unknown> = Promise.resolve();
-  /** 마지막 계산의 [시작, 끝] 시각(ms, 네이티브에서 잼) */
+  /** 마지막 계산의 [시작, 끝] 시각(ms, 네이티브에서 잼). createPart로 연 것은 셋째로 앞부분(CPU)이 끝난 시각 */
   span: number[] = [];
   private constructor(private id: number, private lane = 0) {}
 

@@ -16,11 +16,20 @@ export interface SessionLike {
 
 /** 두 계산이 실제로 겹친 시간(ms) */
 const overlap = (a?: readonly number[], b?: readonly number[]) =>
-  a?.length === 2 && b?.length === 2 ? Math.max(0, Math.round(Math.min(a[1], b[1]) - Math.max(a[0], b[0]))) : 0;
+  a && b && a.length > 1 && b.length > 1 ? Math.max(0, Math.round(Math.min(a[1], b[1]) - Math.max(a[0], b[0]))) : 0;
 
 /** 긴 소리는 이 길이(20초)씩 나눠서 음높이를 읽습니다. 한 번에 몇 분짜리를 넣으면
  *  계산 메모리가 크게 늘고, 그 메모리를 앱이 계속 쥐고 있어 통화 중에 '메모리 부족'으로 꺼졌습니다. */
 export const PITCH_PIECE = 20 * 16000;
+/** CPU·GPU·NPU가 실제로 계산한 시간(ms, 앱 기록용) */
+type Hw = { cpu: number; gpu: number; npu: number };
+/** span: [시작, 끝, 앞부분(CPU)이 끝난 때]. 세 번째는 GPU·NPU에 나눠 맡긴 모델만 있음 */
+function addHw(hw: Hw, span: readonly number[] | undefined, on = 'cpu') {
+  if (!span || span.length < 2) return;
+  const [from, to, mid = to] = span;
+  hw.cpu += mid - from;
+  hw[on.startsWith('gpu') ? 'gpu' : on.startsWith('npu') ? 'npu' : 'cpu'] += to - mid;
+}
 export type TensorCtor = new (type: any, data: any, dims: readonly number[]) => any;
 
 export const DEFAULT_INDEX_RATE = 0.8; // 높을수록 누가 말해도 내 목소리 색에 가깝게
@@ -151,7 +160,7 @@ export type ConvertOptions = {
 type Analysis = {
   feats50: Float32Array; orig50: Float32Array; t50: number; c: number;
   raw: ReturnType<PitchReader['readRaw']> | null;
-  tm: { vec: number; index: number; mine: number; pitch: number; par: number };
+  tm: { vec: number; index: number; mine: number; pitch: number; par: number; hw: Hw };
   /** 말 분석을 실제로 계산한 곳과 시각 */
   on: string; span?: readonly number[];
 };
@@ -254,7 +263,7 @@ export class VoiceEngine extends PitchReader {
 
   /** 모델을 연 그대로의 CPU 계산. 계산 방식이 준비되기 전이나 다른 곳이 안 될 때 씀 */
   readonly cpu: { vec: SessionLike; voice: SessionLike };
-  private devices: { vec?: SessionLike & { on: string }; voice?: SessionLike & { on: string; watch?(ms: number, blockMs: number): string; restart?(): void; covered?: boolean } } = {};
+  private devices: { vec?: SessionLike & { on: string }; voice?: SessionLike & { on: string; watch?(ms: number, blockMs: number): string; restart?(): void; covered?: boolean; both?: boolean } } = {};
   /** 통화·실시간 동안 true: 오류가 나도 끊기지 않게 CPU용 모델을 열어 둠 (GPU·NPU를 골랐을 때만 뜻이 있음, src/voice/standby.ts) */
   hold(on: boolean) {
     this.held = on;
@@ -283,6 +292,8 @@ export class VoiceEngine extends PitchReader {
     this.vec = d.vec ?? this.cpu.vec;
     this.voice = d.voice ?? this.cpu.voice;
   }
+
+  tensor(type: 'float32', data: Float32Array, dims: readonly number[]) { return new this.Tensor(type, data, dims); }
 
   /** 같은 모델을 쓰는 준비용 엔진. 이 엔진의 변환(통화 등)을 건드리지 않고 d를 미리 돌려 볼 때 씀. 따로 닫지 않음 */
   twin(d: VoiceEngine['devices']) {
@@ -349,7 +360,7 @@ export class VoiceEngine extends PitchReader {
     /** 16kHz 모노 → 내 목소리 (this.sr). tailFrames를 주면 뒤쪽 그만큼만 돌려줍니다. */
   /** 마지막 변환의 단계별 시간(ms): 말 분석, 닮은 정도(인덱스), 내 녹음 조각, 음높이, 목소리 만들기. 통화 기록용 */
   /** par: 말 분석과 음높이가 실제로 겹친 시간, ahead: 이 조각의 말 분석이 앞 조각의 목소리 만들기와 겹친 시간 */
-  lastTiming: { vec: number; index: number; mine: number; pitch: number; voice: number; on?: string; par?: number; ahead?: number } = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
+  lastTiming: { vec: number; index: number; mine: number; pitch: number; voice: number; on?: string; par?: number; ahead?: number; /** 기기별 실제 계산 시간 */ hw?: Hw; /** GPU와 NPU가 같은 조각을 함께 만들었음 */ both?: boolean } = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
   /** 마지막 변환의 음높이 (실시간 기록용): 들어온 높이·내보낸 높이(Hz, 내보낼 구간 중앙값), 유성음 프레임 수, 숨소리라 건너뜀 */
   lastPitch = { inHz: 0, outHz: 0, outLo: 0, outHi: 0, voiced: 0, skipped: false, echo: false, echoParts: [] as [number, number][] };
   /** 마지막으로 변환한 창의 길이 (샘플) */
@@ -386,7 +397,7 @@ export class VoiceEngine extends PitchReader {
   /** 말 분석과 음높이 읽기를 동시에 하고, 닮은 정도까지 계산합니다 */
   private async analyze(wav16k: Float32Array, opts: ConvertOptions): Promise<Analysis> {
     const T = this.Tensor;
-    const tm = { vec: 0, index: 0, mine: 0, pitch: 0, par: 0 };
+    const tm = { vec: 0, index: 0, mine: 0, pitch: 0, par: 0, hw: { cpu: 0, gpu: 0, npu: 0 } };
     const start = Date.now();
     const vecJob = this.vec.run({ audio: new T('float32', wav16k, [1, wav16k.length]) });
     let f0Span: readonly number[] | undefined;
@@ -394,6 +405,7 @@ export class VoiceEngine extends PitchReader {
     raw?.catch(() => {}); // 오류는 convert에서 음높이를 쓸 때 드러남
     const vecOut = (await vecJob).feats;
     const on = this.devices.vec?.on ?? 'cpu', span = this.vec.span;
+    addHw(tm.hw, span, on);
     tm.vec = Date.now() - start;
     let t0 = start;
     const [, t50, c] = vecOut.dims;
@@ -413,6 +425,7 @@ export class VoiceEngine extends PitchReader {
         rate: new T('float32', new Float32Array([indexRate]), [1]),
       });
       tm.index = Date.now() - t0;
+      addHw(tm.hw, this.index.span);
       const out = from ? feats50.slice() : new Float32Array(t50 * c);
       out.set(mixed.mixed.data as Float32Array, from * c);
       // 등록한 내 녹음의 말소리 조각도 반반 섞기: 모델이 찾은 조각(idx)과 내 녹음에서 찾은 조각(mine)을 같은 비율로
@@ -438,7 +451,7 @@ export class VoiceEngine extends PitchReader {
       for (let i = 0; i < mine.length; i++) out[from * c + i] = (1 - indexRate) * orig50[from * c + i] + indexRate * mine[i];
       feats50 = out;
     }
-    if (raw) { await raw.catch(() => {}); tm.par = overlap(span, f0Span); }
+    if (raw) { await raw.catch(() => {}); tm.par = overlap(span, f0Span); addHw(tm.hw, f0Span); }
     return { feats50, orig50, t50, c, raw, tm, on, span };
   }
 
@@ -518,6 +531,8 @@ export class VoiceEngine extends PitchReader {
     opts.whileVoice?.();
     const out = await job.finally(() => { this.voicing = false; });
     this.voiceSpan = this.voice.span;
+    addHw(at.hw, this.voiceSpan, this.devices.voice?.on);
+    tm.both = !!this.devices.voice?.both;
     tm.voice = Date.now() - t0;
     // 계산 방식을 바꿨을 때만: 이 조각의 말 분석/목소리를 실제로 계산한 곳 (앱 기록용)
     if (this.devices.vec || this.devices.voice) tm.on = `${on}/${this.devices.voice?.on ?? 'cpu'}`;

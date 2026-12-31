@@ -56,6 +56,8 @@ export class DeviceSession implements SessionLike {
   private recent: number[] = [];
   /** 기다리지 않고 NPU로 바꾼 이유 (다음 watch가 기록으로 돌려줌) */
   private took = '';
+  /** 마지막 조각을 GPU와 NPU가 함께 만들었음 (기록용) */
+  both = false;
 
   /** onBroken의 next: 이제부터 대신 계산할 곳 */
   constructor(private part: PartLike, private backup: SessionLike, readonly device: Device, private onBroken: (why: string, next: 'npu' | 'cpu') => void = () => {}) {}
@@ -64,6 +66,7 @@ export class DeviceSession implements SessionLike {
   private ready(feeds: Record<string, any>) { return !this.broken && !isLong(feeds) && (this.device === 'gpu' || this.preparing || this.sizes.has(sizeOf(feeds))); }
 
   async run(feeds: Record<string, any>): Promise<Out> {
+    this.both = false;
     const spare = this.spare?.ready(feeds) ? this.spare : null;
     if (!this.ready(feeds) || (this.slow && spare)) return this.runBackup(feeds);
     if (spare && !this.preparing) return this.race(feeds, spare);
@@ -99,6 +102,7 @@ export class DeviceSession implements SessionLike {
     let r = await Promise.race([gpu, this.part.after(limit).then(() => null, () => null)]);
     if (!r) {
       if (!first) { this.slow = true; this.took = `voice>${limit}`; }
+      this.both = true;
       const npu = run(spare);
       r = await Promise.race([gpu, npu]);
       if (!r.out) r = await (r.s === spare ? gpu : npu);
@@ -161,6 +165,8 @@ export function testSound(frames: number): Float32Array {
 }
 
 type Open = (stage: Stage, device: Device) => Promise<PartLike>;
+/** 켜기 전에 음질을 확인함. 망가졌으면 그 이유, 괜찮으면 '' (src/voice/quality.ts) */
+export type Judge = (stage: Stage, device: Device, session: DeviceSession) => Promise<string>;
 type OnBroken = (stage: Stage, device: Device, why: string, next: 'npu' | 'cpu') => void;
 type Ready = {
   on: Record<Stage, DeviceSession>;
@@ -173,7 +179,7 @@ const reason = (e: unknown) => (e as Error)?.message ?? String(e);
 
 /** NPU + GPU를 열고 통화·실시간 길이로 한 번씩 돌려 준비합니다. 엔진은 건드리지 않으므로 그동안 변환을 계속할 수 있음.
  *  GPU가 멈추거나 느려질 때 이어받을 NPU도 같이 준비. alive가 false가 되면 버리고 null */
-async function prepare(engine: VoiceEngine, open: Open, onBroken: OnBroken, alive: () => boolean, ready: (vec: DeviceSession, voice: DeviceSession) => void): Promise<Ready | null> {
+async function prepare(engine: VoiceEngine, open: Open, onBroken: OnBroken, alive: () => boolean, ready: (vec: DeviceSession, voice: DeviceSession) => void, judge?: Judge): Promise<Ready | null> {
   const opened: DeviceSession[] = [];
   const make = async (stage: Stage, device: Device, backup: SessionLike) => {
     const s = new DeviceSession(await open(stage, device), backup, device, (why, next) => onBroken(stage, device, why, next));
@@ -193,11 +199,22 @@ async function prepare(engine: VoiceEngine, open: Open, onBroken: OnBroken, aliv
   try {
     const vec = await make('vec', 'npu', engine.cpu.vec);
     let missing: Ready['missing'] = null;
+    let judged = false;
+    const check = async (voice: DeviceSession) => {
+      if (!judge) return;
+      const vecBad = judged ? '' : await judge('vec', 'npu', vec);
+      judged = true;
+      if (vecBad) { vec.failed = true; throw new Error(vecBad); }
+      const bad = await judge('voice', voice.device, voice);
+      if (!alive()) throw gone;
+      if (bad) throw new Error(bad);
+    };
     const voiceOn = async (device: Device, backup: SessionLike) => {
       let s: DeviceSession | null = null;
       try {
         s = await make('voice', device, backup);
         await warm({ vec, voice: s });
+        await check(s);
         return s;
       } catch (e) {
         if (vec.failed || e === gone) throw e; // 말 분석이 안 되면 두 조합 모두 안 됨
@@ -223,17 +240,19 @@ async function prepare(engine: VoiceEngine, open: Open, onBroken: OnBroken, aliv
 /** 앱을 켤 때: 지금 엔진은 CPU로 계속 쓰면서 뒤에서 NPU, GPU 순서로 준비하고, 되는 대로 바꿔 끼웁니다 (GPU는 준비가 오래 걸려서).
  *  alive가 false면(그사이 모델을 바꿈) 버리고 null. 켜지지 않으면 CPU 그대로 두고 오류를 냅니다 */
 export async function startDevices(
-  engine: VoiceEngine, open: Open, onBroken: OnBroken = () => {}, alive: () => boolean = () => true, onNpu: () => void = () => {},
+  engine: VoiceEngine, open: Open, onBroken: OnBroken = () => {}, alive: () => boolean = () => true, onNpu: () => void = () => {}, judge?: Judge,
 ): Promise<Omit<Ready, 'on'> | null> {
+  const restCpu = () => { for (const m of [engine.cpu.vec, engine.cpu.voice]) if (m instanceof Standby) void m.rest(true); }; // CPU용 모델은 닫아 두고 쓸 때만 엶
   const use = (vec: DeviceSession, voice: DeviceSession) => {
     vec.finish(); voice.finish();
     engine.setDevices({ vec, voice });
-    for (const m of [engine.cpu.vec, engine.cpu.voice]) if (m instanceof Standby) void m.rest(true); // CPU용 모델은 닫아 두고 쓸 때만 엶
+    restCpu();
   };
   let npu: DeviceSession | null = null;
-  const r = await prepare(engine, open, onBroken, alive, (vec, voice) => { npu = voice; use(vec, voice); onNpu(); });
+  const r = await prepare(engine, open, onBroken, alive, (vec, voice) => { npu = voice; use(vec, voice); onNpu(); }, judge);
   if (!r) return null;
   if (!npu) use(r.on.vec, r.on.voice);
   else if (r.on.voice !== npu) { r.on.voice.finish(); engine.setVoice(r.on.voice); }
+  if (judge) restCpu(); // 음질을 비교하느라 다시 연 것
   return { voice: r.voice, missing: r.missing };
 }

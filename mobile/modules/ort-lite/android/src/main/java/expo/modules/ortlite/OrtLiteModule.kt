@@ -45,7 +45,7 @@ class OrtLiteModule : Module() {
   // (1.0.26은 말 분석을 그 줄에서 해서, NPU로 말 분석을 하면 음높이가 끝날 때까지 기다렸음)
   private val lanes = List(4) { Executors.newSingleThreadExecutor() }
   private val timer = Executors.newSingleThreadScheduledExecutor()
-  // 모델마다 마지막 계산의 [시작, 끝] 시각(ms). 정말 겹쳐서 돌았는지 앱 기록에 남기는 데 씀
+  // 모델마다 마지막 계산의 [시작, 끝] 시각(ms). 나눈 모델은 앞부분(CPU)이 끝난 시각도. 정말 겹쳐서 돌았는지 앱 기록에 남기는 데 씀
   private val spans = ConcurrentHashMap<Int, List<Double>>()
 
   private fun session(id: Int) = sessions[id] ?: throw CodedException("ERR_NO_SESSION", "모델이 열려 있지 않습니다 ($id)", null)
@@ -77,7 +77,7 @@ class OrtLiteModule : Module() {
         s.run(feeds, o)
       }
     } catch (_: ai.onnxruntime.OrtException) { s.run(feeds) } // 이 기능이 안 되는 기기면 예전처럼 계산
-    spans[id] = listOf(from / 1e6, System.nanoTime() / 1e6)
+    spans[id] = listOf(from / 1e6, System.nanoTime() / 1e6) + listOfNotNull(p?.let { it.headDone / 1e6 })
     clearInputs(id)
     outputs[id] = result
     return result.map { it.key }
