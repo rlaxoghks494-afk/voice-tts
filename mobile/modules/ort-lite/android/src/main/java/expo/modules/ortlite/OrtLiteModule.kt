@@ -37,8 +37,10 @@ class OrtLiteModule : Module() {
   private val inputs = ConcurrentHashMap<Int, MutableMap<String, OnnxTensor>>()
   private val outputs = ConcurrentHashMap<Int, OrtSession.Result>()
   private val nextId = AtomicInteger(1)
-  // 동시에 계산하는 줄. 0번(말 분석과 나머지)은 원래 쓰던 줄, 1번은 음높이, 2번은 목소리 만들기
-  private val lanes = List(2) { Executors.newSingleThreadExecutor() }
+  // 동시에 계산하는 줄: 0번은 말 분석과 나머지, 1번은 음높이, 2번은 목소리 만들기.
+  // Expo의 AsyncFunction은 모두 한 줄에서 차례로 불리므로, 어떤 계산도 그 줄에서 하지 않아야 다음 계산이 바로 시작됩니다.
+  // (1.0.26은 말 분석을 그 줄에서 해서, NPU로 말 분석을 하면 음높이가 끝날 때까지 기다렸음)
+  private val lanes = List(3) { Executors.newSingleThreadExecutor() }
   // 모델마다 마지막 계산의 [시작, 끝] 시각(ms). 정말 겹쳐서 돌았는지 앱 기록에 남기는 데 씀
   private val spans = ConcurrentHashMap<Int, List<Double>>()
 
@@ -173,13 +175,11 @@ class OrtLiteModule : Module() {
       map[name] = tensor
     }
 
-    AsyncFunction("run") { id: Int, shrink: Boolean -> compute(id, shrink) }
-
-    // 다른 줄(1=음높이, 2=목소리 만들기)에서 계산: 말 분석과 동시에 돌 수 있음.
+    // lane(0=말 분석과 나머지, 1=음높이, 2=목소리 만들기)이 다르면 동시에 계산함.
     // 2026-12-24에 전부 동시에 돌리고 CPU 공회전까지 껐을 때는 CPU 모델끼리 코어를 다퉈 느려졌습니다. 그래서 공회전은 그대로 두고,
     // 음높이는 남는 코어 2개만 쓰고, CPU에서 만드는 목소리는 다른 계산과 겹치지 않게 부르는 쪽(engine.ts)이 정합니다.
-    AsyncFunction("runOn") { id: Int, shrink: Boolean, lane: Int, promise: Promise ->
-      lanes[lane - 1].execute {
+    AsyncFunction("run") { id: Int, shrink: Boolean, lane: Int, promise: Promise ->
+      lanes[lane].execute {
         try { promise.resolve(compute(id, shrink)) }
         catch (e: CodedException) { promise.reject(e) }
         catch (e: Throwable) { promise.reject("ERR_RUN", e.message ?: e.javaClass.simpleName, e) }
