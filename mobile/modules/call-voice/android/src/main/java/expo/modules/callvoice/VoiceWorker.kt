@@ -128,6 +128,11 @@ class VoiceWorker(private val app: Context) : Binder() {
       if (id >= 10000 && id != app.applicationInfo.uid && pm.getPackagesForUid(id)?.singleOrNull() == pkg) selected[id] = pkg
     }
     check(selected.isNotEmpty() || phone || auto)
+    // 통화가 없을 때는 되풀이해서 확인하지 않고, 안드로이드가 통화 모드나 마이크 사용이 바뀌었다고 알려 줄 때만 확인 (12-31 유인나님)
+    audio.addOnModeChangedListener({ handler.post(it) },{ wake() })
+    audio.registerAudioRecordingCallback(object : AudioManager.AudioRecordingCallback() {
+      override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) = wake()
+    },handler)
     post(READY)
     poll()
   }
@@ -274,6 +279,10 @@ class VoiceWorker(private val app: Context) : Binder() {
     status(if (restored) "$result · 원음 주의" else "송신 설정 복구 미확인 · 전화 음성을 확인하세요")
   }
 
+  private val pollTask = Runnable { poll() }
+  private var asleep = false
+  private fun wake() { if (asleep) { asleep = false; handler.post(pollTask) } }
+
   private fun poll() {
     try {
       val mode = audio.mode
@@ -368,7 +377,9 @@ class VoiceWorker(private val app: Context) : Binder() {
           else -> link.recorderFeed?.changedLabel(own.any { it.third.isClientSilenced })?.let { status(it) }
         }
       }
-      handler.postDelayed({ poll() },if (probe != null) 40L else if (gate.target == null) 450L else 180L)
+      // 통화 모드도 아니고 잡은 앱도, 기다리는 요청도 없으면 다음 신호(wake)까지 쉼
+      asleep = idle && gate.target == null && want == null && preferred == null
+      if (!asleep) handler.postDelayed(pollTask,if (probe != null) 40L else if (gate.target == null) 450L else 180L)
     } catch (_: Throwable) { shutdown(true) }
   }
 

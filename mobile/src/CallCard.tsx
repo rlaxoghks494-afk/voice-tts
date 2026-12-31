@@ -1,7 +1,8 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo-modules-core';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, PermissionsAndroid, Platform, Text } from 'react-native';
+import { Alert, AppState, PermissionsAndroid, Platform, Text } from 'react-native';
 import { Card, colors, styles, Toggle } from './ui';
+import { SELFTEST } from './selftest';
 import { CallPipe, type CallSettings, type Packet } from './voice/callPipe';
 
 type Choice = { pkg: string; name: string };
@@ -16,6 +17,7 @@ declare class Calls extends NativeModule<{
   save(apps: string[]): void;
   state(): State;
   overlay(): Promise<boolean>;
+  problem?(): string;
   start(btMic: boolean, monitor: boolean): Promise<string>;
   setMonitor(on: boolean): void;
   setBtMic(on: boolean): void;
@@ -36,6 +38,9 @@ function startPipe() {
   api.addListener('callReset', e => pipe.reset(e.key));
   api.addListener('callInput', p => { if (latestSettings) void pipe.push(p, latestSettings); });
 }
+// 사용자가 직접 껐으면(스위치나 알림의 '종료') 앱을 다시 켜거나 스위치를 누를 때까지 스스로 켜지 않습니다
+let userOff = false;
+const AUTO_MS = 3000;
 const showError = () => Alert.alert('통화 팝업', '권한과 Shizuku 연결을 확인하고 다시 시도해 주세요.');
 
 export function CallCard({ settings, blocked, onActive, btMic = false, monitor = false, setMonitor, ambientGate = false, setAmbientGate }: {
@@ -52,7 +57,10 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
   useEffect(() => {
     if (!api) return;
     startPipe();
-    const sub = api.addListener('callStatus', setState);
+    const sub = api.addListener('callStatus', (s) => {
+      if (!s.active && s.text === '꺼짐') userOff = true; // 오류로 꺼지면 이유가 text에 들어 있음
+      setState(s);
+    });
     // 화면이 사라져도(최근 앱에서 밀어 닫기 등) 통화 변환은 멈추지 않습니다. 끄기는 '통화 팝업 끄기'나 알림의 '종료'로만.
     return () => sub.remove();
   }, []);
@@ -68,11 +76,33 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
     for (let i = 0; i < x.length; i++) x[i] = 0.1 * Math.sin(i / 8) * Math.sin(i / 3000);
     void engine.convert(x, { tailFrames: 50 }).catch(() => { warmed.current = null; });
   }, [state?.active, state?.inCall, settings.engine]);
+  // 모델이 열리면 스위치를 누르지 않아도 스스로 켭니다 (12-31 유인나님). 앱 화면이 보일 때만 시도: 안드로이드가 뒤에서는 마이크 서비스를 못 켜게 함.
+  // 못 켜는 이유(Shizuku 꺼짐 등)가 풀리면 다시 켜고, 켠 뒤 오류로 꺼지는 일이 3번이면 앱 화면으로 다시 돌아올 때까지 멈춥니다
+  const [why, setWhy] = useState('');
+  const tries = useRef(0);
+  const auto = !!api && !SELFTEST && !!settings.engine && !blocked && !waiting && state?.active === false;
+  useEffect(() => {
+    if (!auto || !api) return;
+    const attempt = () => {
+      if (userOff || AppState.currentState !== 'active' || tries.current >= 3) return;
+      const problem = api.problem?.() ?? '';
+      setWhy(problem);
+      if (problem) return;
+      tries.current++;
+      api.start(btMic, monitor).then((reason) => setWhy(reason ?? ''), () => {});
+    };
+    attempt();
+    const timer = setInterval(attempt, AUTO_MS);
+    const back = AppState.addEventListener('change', (s) => { if (s === 'active') { tries.current = 0; attempt(); } });
+    return () => { clearInterval(timer); back.remove(); };
+  }, [auto, btMic, monitor]);
   // 팝업을 켜 둔 것만으로는 잠그지 않고, 실제로 통화가 잡혔을 때만 다른 기능을 잠급니다
   useEffect(() => { onActive(!!state?.inCall || waiting); }, [state?.inCall, waiting, onActive]);
 
   if (!api || !state || Number(Platform.Version) < 31) return null;
   const start = async () => {
+    userOff = false;
+    tries.current = 0;
     setWaiting(true);
     try {
       const permissions: (typeof PermissionsAndroid.PERMISSIONS)[keyof typeof PermissionsAndroid.PERMISSIONS][] = [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
@@ -99,7 +129,7 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
         onChange={(on) => { setMonitor?.(on); try { api.setMonitor(on); } catch {} }} />
       <Toggle label="주변 소리 막기" value={!!ambientGate} onChange={(on) => setAmbientGate?.(on)} />
       {/* 통화 팝업도 스위치 줄로 (12-30 하린님). 실제 상태(state.active)를 그대로 보여서, 켜기가 실패하거나 스스로 꺼지면 OFF */}
-      <Toggle label="통화 팝업" sub={!state.active && !settings.engine ? '먼저 모델을 열어 주세요' : state.text}
+      <Toggle label="통화 팝업" sub={!state.active && !settings.engine ? '먼저 모델을 열어 주세요' : (!state.active && why) || state.text}
         value={state.active}
         disabled={!state.active && (waiting || blocked || !settings.engine)}
         onChange={(on) => { if (on) start(); else api.stop(); }} />
