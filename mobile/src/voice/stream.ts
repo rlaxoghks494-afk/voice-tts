@@ -10,7 +10,7 @@ export type StreamOptions = {
   stableJoin?: boolean;
   /** 방금 변환한 창에서 다음 조각의 앞 문맥에 남기지 않을 [시작, 끝) 샘플 (스피커 메아리) */
   forget?: () => [number, number][];
-  blockFrames?: number;   // 한 번에 변환할 길이 (10ms 단위). 실시간 40 = 0.4초
+  blockFrames?: number;   // 한 번에 변환할 길이 (10ms 단위). 100 = 1초
   contextFrames?: number; // 앞쪽 문맥 길이. 길수록 자연스럽지만 느림
   fadeFrames?: number;    // 크로스페이드 길이
   silenceRms?: number;    // 이보다 조용하면 변환하지 않고 무음
@@ -18,6 +18,9 @@ export type StreamOptions = {
 
 /** 실시간과 통화가 같이 쓰는 앞 문맥 2초 (12-31 하린님). 바꾸면 GPU·NPU를 준비하는 길이(device.ts SHAPES)도 따라 바뀜 */
 export const CONTEXT_FRAMES = 200;
+/** 한 번에 변환할 길이 (10ms 단위): 통화 0.75초, 실시간 1초 (12-31 하린님). GPU·NPU는 이 길이로 준비함 */
+export const CALL_BLOCK = 75;
+export const REALTIME_BLOCK = 100;
 
 export class StreamProcessor {
   private pending: Float32Array = new Float32Array(0);

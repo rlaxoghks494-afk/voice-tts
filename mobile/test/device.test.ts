@@ -30,8 +30,8 @@ async function setup() {
 }
 const call = (e: VoiceEngine, s = SHAPES[0]) => e.convert(testSound(s.window), { tailFrames: s.tail });
 
-test('준비하는 길이는 앞 문맥 2초 + 통화 0.75초·실시간 0.7초', () => {
-  assert.deepEqual(SHAPES, [{ window: 275, tail: 85 }, { window: 270, tail: 80 }]);
+test('준비하는 길이는 앞 문맥 2초 + 통화 0.75초·실시간 1초', () => {
+  assert.deepEqual(SHAPES, [{ window: 275, tail: 85 }, { window: 300, tail: 110 }]);
 });
 
 test('NPU + GPU: 통화·실시간 길이는 GPU와 NPU에서만 계산하고, 결과와 기록이 맞음', async () => {
@@ -42,7 +42,7 @@ test('NPU + GPU: 통화·실시간 길이는 GPU와 NPU에서만 계산하고, �
   reset();
   for (const s of SHAPES) { await call(e, s); assert.equal(e.lastTiming.on, 'npu/gpu'); }
   assert.deepEqual(used(), [0, 2, 2, 0]);
-  assert.deepEqual(n.limits, [375, 350]); // 조각 0.75초·0.7초의 절반
+  assert.deepEqual(n.limits, [375, 500]); // 조각 0.75초·1초의 절반
   assert.deepEqual(await call(e), before);
 });
 

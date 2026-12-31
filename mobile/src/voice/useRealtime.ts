@@ -16,7 +16,7 @@ import { Platform } from 'react-native';
 function aecAvailable(): boolean {
   try { return Platform.OS !== 'android' || (requireOptionalNativeModule<{ aecAvailable(): boolean }>('CallVoice')?.aecAvailable() ?? true); } catch { return true; }
 }
-import { CONTEXT_FRAMES, StreamProcessor } from './stream';
+import { CONTEXT_FRAMES, StreamProcessor, REALTIME_BLOCK } from './stream';
 import { appState, callLog, perfInfo, reportWork } from './callLog';
 
 /** 이어폰(유선·블루투스·USB)이 연결돼 있는지. 없으면 폰 스피커로 나감 */
@@ -43,7 +43,7 @@ async function btMicDevice(): Promise<{ id: string } | null> {
 export type RealtimeStatus = 'idle' | 'starting' | 'live' | 'error';
 
 /** 실시간 블록 길이 (10ms 단위) */
-export const BLOCK_FRAMES = 70; // 0.7초씩: 0.5초일 때 폴드8에서 블록 처리가 600ms를 넘어 끊겼음
+export const BLOCK_FRAMES = REALTIME_BLOCK;
 
 export function useRealtime() {
   const [status, setStatus] = useState<RealtimeStatus>('idle');
@@ -103,7 +103,7 @@ export function useRealtime() {
     queue.start();
 
     // 메아리 막기 (스피커일 때만, 12-30·12-31 하린님): 조각 전체가 메아리면 변환하지 않고, 내 말과 섞여 있으면 메아리인 곳만 무음으로 (src/voice/echo.ts)
-    const guard = new EchoGuard();
+    const guard = new EchoGuard(BLOCK_FRAMES * 10);
     let blockPeak = 0, inPeak = 0;
     const isEcho = (inHz: number, _voiced: number, f0: Float32Array, from: number, wav: Float32Array) => speakerMode && guard.block(inHz, blockPeak, Date.now(), f0, from, wav);
     const echoParts = (f0: Float32Array, from: number, wav: Float32Array) => (speakerMode ? guard.parts(f0, from, wav, Date.now()) : []);
@@ -116,7 +116,7 @@ export function useRealtime() {
     const options = (t: number): ConvertOptions => ({ semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, pitchCap: params.current.profile?.pitchHz, isEcho, echoParts, expression: params.current.tone.expression, steady: params.current.tone.steady, whileVoice: ahead });
     const processor = (speaker: boolean) => new StreamProcessor((w, t) => engine.convert(w, options(t)), engine.outHop, {
       blockFrames: BLOCK_FRAMES, stableJoin: true,
-      // 앞쪽 문맥 2초 (블록 0.7초 + 문맥 2초, 통화와 같게). 0.4초일 때는 이어 말하면 "기능"이 "지능"처럼 뭉개져 늘렸습니다 (12-30, 12-31 하린님).
+      // 앞쪽 문맥 2초 (블록 1초 + 문맥 2초, 문맥은 통화와 같게). 0.4초일 때는 이어 말하면 "기능"이 "지능"처럼 뭉개져 늘렸습니다 (12-30, 12-31 하린님).
       // 문맥은 말 분석에만 더 쓰이고, 목소리는 내보낼 길이만 만듭니다. 말이 더 늦어지지는 않습니다.
       // 음높이 흔들림은 PitchTracker가 따로 잡아 줍니다.
       contextFrames: CONTEXT_FRAMES,

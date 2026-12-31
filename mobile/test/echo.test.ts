@@ -16,7 +16,7 @@ function make(...parts: [number, number, number][]) {
 }
 const spoke = { inHz: 110, outHz: 220, outLo: 200, outHi: 240, voiced: 60 };
 /** 내 말(110Hz)을 변환해 220Hz로 내보낸 뒤 */
-function after() { const g = new EchoGuard(); g.learn(spoke, 0.3, 1000, 2000); return g; }
+function after() { const g = new EchoGuard(700); g.learn(spoke, 0.3, 1000, 2000); return g; }
 
 test('조각 전체: 작고 내보낸 높이와 같으면 메아리, 크거나 내 높이거나 오래 지났으면 아님', () => {
   const g = after();
@@ -25,7 +25,11 @@ test('조각 전체: 작고 내보낸 높이와 같으면 메아리, 크거나 �
   assert.equal(g.block(115, 0.1, 2500), false); // 내 높이
   assert.equal(g.block(300, 0.1, 2500), false); // 내보낸 적 없는 높이
   assert.equal(g.block(225, 0.1, 3200), false); // 재생이 끝난 지 오래
-  assert.equal(new EchoGuard().block(225, 0.1, 0), false);
+  assert.equal(new EchoGuard(700).block(225, 0.1, 0), false);
+  const long = new EchoGuard(1000); // 조각이 1초면 그만큼 늦게 들어온 메아리까지
+  long.learn(spoke, 0.3, 1000, 2000);
+  assert.equal(long.block(225, 0.1, 3350), true);
+  assert.equal(long.block(225, 0.1, 3500), false);
 });
 
 test('메아리 조각 끝에서 내 말이 시작되면 전체를 막지 않고 메아리인 곳만', () => {
@@ -41,7 +45,7 @@ test('한 조각에 섞인 메아리만 고르고, 내 말의 높은 억양과 �
   assert.deepEqual(at([110, 0.1, 30], [215, 0.06, 20]), []); // 내 말처럼 큼
   assert.deepEqual(at([110, 0.1, 30], [150, 0.03, 20]), []); // 끝을 올린 내 말
   assert.deepEqual(at([110, 0.1, 30], [215, 0.03, 6]), []); // 60ms
-  assert.deepEqual(new EchoGuard().parts(new Float32Array(100), 0, new Float32Array(16000), 0), []);
+  assert.deepEqual(new EchoGuard(700).parts(new Float32Array(100), 0, new Float32Array(16000), 0), []);
 });
 
 test('막지 못한 메아리를 내 높이로 배우지 않아서, 다음 메아리도 막음', () => {

@@ -24,7 +24,7 @@ import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
 import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, saveRegistration, registrationUri, clearRegistration, clearMine, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel, setModelName, setModelPhoto } from './src/voice/model';
 import { convertToFile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
-import { useRealtime } from './src/voice/useRealtime';
+import { BLOCK_FRAMES, useRealtime } from './src/voice/useRealtime';
 import { renderReading, type Ending } from './src/voice/reading';
 import { load16k } from './src/voice/load';
 
@@ -405,7 +405,7 @@ export default function App() {
         <Card title="2. 실시간 변환" help={'블루투스 이어폰 마이크 쓰기: 블루투스 이어폰 마이크는 이어폰마다 음질이 달라요. 발음이 뭉개지면 끄세요. 실시간 변환과 인터넷 통화에 함께 적용돼요. 이어폰이 연결돼 있을 때만 쓰고, 없으면 폰 마이크로 받아요.'}>
           <Text style={styles.small}>
             {realtime.status === 'live'
-              ? `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (700ms보다 작아야 끊기지 않음)` : ''}`
+              ? `● 변환 중${realtime.lagMs !== null ? ` · 블록 처리 ${realtime.lagMs}ms (${BLOCK_FRAMES * 10}ms보다 작아야 끊기지 않음)` : ''}`
               : realtime.status === 'starting' ? '시작하는 중…' : realtime.error ?? '대기 중'}
           </Text>
           {realtime.status === 'live' || realtime.status === 'starting'

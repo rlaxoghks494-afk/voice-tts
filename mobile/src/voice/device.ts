@@ -3,7 +3,7 @@
 // CPU는 마지막 안전장치: 준비가 끝나기 전, 준비하지 않은 길이, NPU도 안 될 때만 씁니다.
 import type { SessionLike, VoiceEngine } from './engine';
 import { Standby } from './standby';
-import { CONTEXT_FRAMES, JOIN_FRAMES } from './stream';
+import { CALL_BLOCK, CONTEXT_FRAMES, JOIN_FRAMES, REALTIME_BLOCK } from './stream';
 
 export type Device = 'gpu' | 'npu';
 export type Stage = 'vec' | 'voice';
@@ -16,11 +16,11 @@ export interface PartLike extends SessionLike {
   after(ms: number): Promise<void>;
 }
 
-/** NPU는 소리 길이가 정해져야 해서, 통화(0.75초 조각)와 실시간 변환(0.7초 조각)의 길이(10ms 단위)만 미리 준비합니다.
+/** NPU는 소리 길이가 정해져야 해서, 통화(0.75초 조각)와 실시간 변환(1초 조각)의 길이(10ms 단위)만 미리 준비합니다.
  *  window: 앞 문맥 + 조각, tail: 조각 + 잇는 0.1초 */
-export const SHAPES = [75, 70].map((block) => ({ window: CONTEXT_FRAMES + block, tail: block + JOIN_FRAMES }));
+export const SHAPES = [CALL_BLOCK, REALTIME_BLOCK].map((block) => ({ window: CONTEXT_FRAMES + block, tail: block + JOIN_FRAMES }));
 
-/** 이보다 긴 소리(글 읽기, 10ms 단위)는 GPU를 골라도 예전처럼 CPU로 계산. 폰의 GPU에서는 통화·실시간 길이만 확인했음 */
+/** 이보다 긴 소리(글 읽기, 10ms 단위)는 GPU를 골라도 예전처럼 CPU로 계산. 실시간의 앞 문맥 2초 + 조각 1초까지가 GPU */
 const LONGEST = 300;
 const isLong = (feeds: Record<string, any>) => (feeds.phone?.dims[1] ?? (feeds.audio?.dims[1] ?? 0) / 160) > LONGEST;
 
