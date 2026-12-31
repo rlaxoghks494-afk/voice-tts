@@ -26,288 +26,189 @@ def writefile(name):
 
 cells = [
     md("""
-# 🎙 내 목소리 모델 만들기 (폰 앱용)
+# 🎙 내 목소리 모델 만들기 (폰 앱용, 무료)
 
-이 노트북은 **딱 한 번** 실행하면 됩니다. 끝나면 구글 드라이브의 `voice-tts/model` 폴더에
-폰 앱에서 쓸 파일(`voice.onnx`, `contentvec.onnx`, `index.onnx`, `swift.onnx`, `voice.json`)이 생깁니다. 앱에는 voice, contentvec, index 세 개만 넣으면 됩니다.
+내 녹음으로 학습해서 앱에 넣을 파일 **voice.onnx, contentvec.onnx, index.onnx** 를 만듭니다. m4a 그대로 올리면 됩니다.
+**캐글**과 **콜랩** 둘 다에서 됩니다. 캐글은 폰을 꺼도 계속 돌아서 더 편합니다.
 
-**시작 전에**
-1. 위 메뉴 **런타임 → 런타임 유형 변경 → T4 GPU** 를 고르세요.
-2. 구글 드라이브 `voice-tts/dataset` 폴더에 내 목소리 녹음을 넣거나, 1번 칸에서 폰 파일을 바로 고르세요.
-   - 조용한 곳에서 평소처럼 말한 녹음, **합쳐서 10~30분**이면 가장 좋습니다 (최소 2분, 5분부터 확 좋아짐).
-   - 음악·다른 사람 목소리·잡음이 없을수록 좋습니다. 폰 녹음(m4a 등) 그대로 넣어도 됩니다.
-   - **통화할 때처럼 말한 녹음이 제일 좋습니다.** 책 읽듯 또박또박만 하면 통화 말투가 어색해져요.
-     "어~", "음…", "아 진짜?", 웃음, 질문, 짧은 대답처럼 평소 말버릇을 섞어 주세요.
-   - 작게·크게, 높게·낮게, 빠르게·느리게 말한 부분이 골고루 있으면 발음이 덜 뭉개집니다.
-   - ㅅ·ㅆ·ㅊ·ㅍ 같은 소리가 많은 문장도 넣어 주세요 (예: "쓸쓸한 사람이 시원한 수박을 샀어요", "오빠 빨리 와 봐").
-   - 마이크는 입에서 한 뼘 정도. 너무 가까우면 바람 소리, 너무 멀면 방 울림이 같이 학습됩니다.
-   - 블루투스 이어폰 마이크 말고 **폰 마이크**로 녹음하세요 (이어폰 마이크는 음질이 낮아 발음이 뭉개져요).
-3. 아래 칸을 위에서부터 차례로 ▶ 눌러 실행하세요. (폰 브라우저에서도 됩니다)
+**캐글에서 하기**
+1. [kaggle.com/datasets/new](https://www.kaggle.com/datasets/new) 에서 녹음을 올립니다. 비공개(Private) 그대로 두세요. 그다음 이 노트북에서 **Add Input** 을 눌러 방금 올린 것을 넣습니다.
+2. 설정에서 **Accelerator: GPU T4 x2**, **Internet: On** 을 확인합니다.
+3. **Save Version → Save & Run All (Commit)** 을 누릅니다. 이제 폰을 꺼도 됩니다.
+4. 끝나면 이 노트북의 **Output** 에서 `phone_files` 안의 파일을 받습니다.
+
+**콜랩에서 하기**
+1. 구글 드라이브 `voice-tts/dataset` 폴더에 녹음을 넣습니다. 드라이브 빈 공간이 5GB쯤 필요합니다.
+2. **런타임 → 런타임 유형 변경 → T4 GPU**, 그다음 **런타임 → 모두 실행** 을 누르고 화면을 켜 둡니다.
+3. 끝나면 드라이브 `voice-tts/model/모델이름` 에 파일이 생깁니다.
+
+**중간에 멈췄을 때**
+- **콜랩:** 다시 **모두 실행** 만 누르면 마지막 저장(약 10분 간격)부터 이어집니다.
+- **캐글:** 12시간 제한이 오기 전에 스스로 저장하고 끝냅니다. 다 못 끝냈으면 그 실행의 **Output** 을 **Add Input** 으로 넣고
+  다시 **Save & Run All** 을 누르면 이어집니다. 실행을 직접 취소하면 그 실행에서 학습한 것은 남지 않을 수 있습니다.
+
+**좋은 녹음:** 합쳐서 10~30분, 조용한 곳, 폰 마이크, 음악이나 다른 사람 목소리 없이, 통화할 때처럼 자연스럽게.
 """),
     code("""
-# @title 1. 구글 드라이브 연결 + 녹음 준비
-# @markdown 드라이브 `voice-tts/dataset` 폴더(하위 폴더 포함)의 녹음을 씁니다. 비어 있으면 폰에서 파일을 바로 고를 수 있어요.
-from google.colab import drive, files as colab_files
+# @title 1. 설정과 녹음 준비
+# @markdown 이름이 같으면 이어서 학습하고, 이름을 바꾸면 새로 학습합니다.
+model_name = "my_voice3"  # @param {type:"string"}
+# @markdown 0이면 녹음 길이에 맞춰 정합니다 (5분 미만 500, 20분 이하 400, 그보다 길면 300). 더 학습하려면 끝난 회차보다 큰 숫자를 넣으세요.
+total_epoch = 0  # @param {type:"integer"}
+import os, shutil, subprocess, sys, time
 from pathlib import Path
-import subprocess, shutil
-drive.mount("/content/drive")
-ROOT = Path("/content/drive/MyDrive/voice-tts")
-DATASET = ROOT / "dataset"
-MODEL_OUT = ROOT / "model"
-DATASET.mkdir(parents=True, exist_ok=True)
+T0 = time.time()
+KAGGLE = Path("/kaggle/working").is_dir()
+os.makedirs("/content", exist_ok=True)
+os.chdir("/content")
+os.environ.pop("PYTHONPATH", None)
+os.environ["MPLBACKEND"] = "Agg"  # 노트북 전용 그래프 방식을 학습 도구가 못 읽어서 일반 방식으로 바꿉니다
 AUDIO_EXT = {".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aac", ".3gp", ".amr", ".opus", ".webm", ".mp4"}
-find = lambda: sorted(p for p in DATASET.rglob("*") if p.is_file() and p.suffix.lower() in AUDIO_EXT)
-if not find():
+OURS = {"voice-tts", "phone_files", "train_backup"}  # 지난 실행이 만든 폴더 (녹음으로 쓰지 않음)
+if subprocess.run("nvidia-smi", shell=True, capture_output=True).returncode:
+    raise RuntimeError("GPU가 꺼져 있어요. " + ("설정에서 Accelerator를 GPU T4 x2로" if KAGGLE else "런타임 → 런타임 유형 변경에서 T4 GPU로") + " 바꾼 뒤 다시 실행해 주세요.")
+if KAGGLE:
+    ROOT, MODEL_OUT, DATASET = Path("/kaggle/working/voice-tts"), Path("/kaggle/working/phone_files"), Path("/kaggle/input")
+    PREVIOUS = [d for d in DATASET.rglob(model_name) if d.is_dir() and d.parent.name == "train_backup"]
+    STOP_AT = T0 + 10.5 * 3600  # 12시간 제한 전에 저장하고, 남은 시간에 폰용 파일을 만듭니다
+else:
+    from google.colab import drive
+    drive.mount("/content/drive")
+    ROOT = Path("/content/drive/MyDrive/voice-tts")
+    MODEL_OUT, DATASET = ROOT / "model" / model_name, ROOT / "dataset"
+    DATASET.mkdir(parents=True, exist_ok=True)
+    PREVIOUS, STOP_AT = [], 0
+find = lambda: sorted(p for p in DATASET.rglob("*") if p.is_file() and p.suffix.lower() in AUDIO_EXT
+                      and not OURS & set(p.relative_to(DATASET).parts))
+if not find() and not KAGGLE:
+    from google.colab import files as colab_files
     print("드라이브 voice-tts/dataset 폴더가 비어 있어요. 아래 [파일 선택]으로 녹음을 골라 주세요 (여러 개 가능).")
     for name, data in colab_files.upload().items():
         (DATASET / Path(name).name).write_bytes(data)
-src_files = find()
-if not src_files:
-    raise SystemExit("녹음 파일이 없어요. 드라이브 voice-tts/dataset 에 넣거나 파일을 골라 주세요.")
-# 어떤 형식이든 학습 도구가 읽을 수 있는 wav로 바꿉니다
+if not find():
+    raise RuntimeError("녹음 파일이 없어요. " + ("Add Input 으로 녹음을 올려 주세요." if KAGGLE else "드라이브 voice-tts/dataset 에 넣어 주세요."))
+if not shutil.which("ffmpeg"):
+    subprocess.run("apt-get -qq update && apt-get -qq install -y ffmpeg", shell=True, check=True)
+# 어떤 형식이든 학습 도구가 읽는 wav로 풉니다. 소리를 깎지 않게 원래 샘플레이트 그대로, 필터나 잡음 제거 없이
 WAV_DIR = Path("/content/dataset_wav")
 shutil.rmtree(WAV_DIR, ignore_errors=True); WAV_DIR.mkdir()
-total = 0.0
-for i, p in enumerate(src_files):
+total, bad = 0.0, []
+for i, p in enumerate(find()):
     out = WAV_DIR / f"{i:03d}.wav"
-    r = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(p), "-ac", "1", "-ar", "44100", str(out)])
-    if r.returncode == 0:
-        sec = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout or 0)
-        total += sec
-        print(f"  ✓ {p.name} ({sec:.0f}초)")
-    else:
-        print(f"  ✗ {p.name} (읽을 수 없어 건너뜀)")
-files = sorted(WAV_DIR.glob("*.wav"))
-print(f"\\n녹음 {len(files)}개, 합계 {total/60:.1f}분")
-if total < 60:
-    print("⚠️ 1분보다 짧아요. 2분 이상(가능하면 5~10분) 넣으면 훨씬 비슷해져요.")
+    r = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(p), "-vn", "-ac", "1", "-c:a", "pcm_f32le",
+                        "-map_metadata", "-1", "-fflags", "+bitexact", str(out)])
+    if r.returncode:
+        out.unlink(missing_ok=True)
+        bad.append(p.name)
+        continue
+    rate, sec = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=sample_rate:format=duration", "-of", "default=nw=1:nk=1", str(out)],
+                               capture_output=True, text=True).stdout.split()
+    total += float(sec)
+    low = "  ⚠️ 음질이 낮은 녹음이에요 (통화 녹음이나 블루투스 마이크?)" if int(rate) < 32000 else ""
+    print(f"  ✓ {p.name} ({float(sec):.0f}초, {int(rate) / 1000:g}kHz){low}")
+for name in bad:
+    print(f"  ✗ {name} (읽을 수 없어 건너뜀)")
+if not total:
+    raise RuntimeError("읽을 수 있는 녹음이 없어요.")
+TOTAL = total_epoch or (500 if total < 300 else 400 if total <= 1200 else 300)
+print(f"\\n녹음 합계 {total / 60:.1f}분, 모델 이름 {model_name}, 목표 {TOTAL}회")
+if total < 120:
+    print("⚠️ 2분보다 짧아요. 10분 이상이면 훨씬 비슷해져요.")
+
+def run(*cmd):
+    '학습 도구를 돌리고 진행 막대만 빼고 화면에 보여 줍니다. 끝 코드를 돌려줍니다.'
+    p = subprocess.Popen([str(c) for c in cmd], cwd="/content/Applio", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    for line in p.stdout:
+        if line.strip() and "it/s]" not in line and "s/it]" not in line:
+            print(line.strip(), flush=True)
+    return p.wait()
 """, title=True),
+    writefile("voice_train.py"),
     writefile("export_mobile.py"),
     writefile("rvc_onnx.py"),
     writefile("diagnose.py"),
-    code(f"""
+    code("""
 # @title 2. 학습 도구 설치 (5~10분)
-import subprocess, os
-from pathlib import Path
-os.chdir("/content")
-if not Path("/content/Applio").exists():
-    !git clone -q https://github.com/IAHispano/Applio
-%cd /content/Applio
-!git -c advice.detachedHead=false checkout -q {APPLIO_COMMIT}
-!curl -LsSf https://astral.sh/uv/install.sh | sh
-# 이미 설치된 Colab에서 다시 실행하면 uv가 "덮어쓸까요?"를 묻고 멈춥니다. 그래서 있으면 건너뜁니다
-if not Path("/content/Applio/.venv/bin/python").exists():
-    !uv venv .venv --python 3.12 --seed -q
-!uv pip install -q -r requirements.txt onnxslim --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match --python /content/Applio/.venv/bin/python
-!/content/Applio/.venv/bin/python core.py prerequisites --models --pretraineds-hifigan --exe
-!cp -n assets/config_template.json assets/config.json
 PY = "/content/Applio/.venv/bin/python"
-# Colab은 그래프 출력 방식을 노트북 전용으로 정해 두는데, 학습 도구는 그걸 못 읽어서 일반 방식으로 바꿉니다
-os.environ["MPLBACKEND"] = "Agg"
+def sh(cmd):
+    if subprocess.run(cmd, shell=True, cwd="/content/Applio" if Path("/content/Applio").exists() else "/content").returncode:
+        raise RuntimeError("설치하다 멈췄어요. 인터넷이 켜져 있는지 확인하고 다시 실행해 주세요.")
+if not Path("/content/Applio/.git").exists():
+    sh("git clone -q https://github.com/IAHispano/Applio /content/Applio")
+sh("git -c advice.detachedHead=false checkout -q APPLIO_COMMIT")
+sh(f"{sys.executable} -m pip install -q uv")
+if not Path(PY).exists():
+    sh(f"{sys.executable} -m uv venv .venv --python 3.12 --seed -q")
+sh(f"{sys.executable} -m uv pip install -q -r requirements.txt onnxslim --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match --python {PY}")
+sh(f"{PY} core.py prerequisites --models --pretraineds-hifigan --exe")
 print("✓ 설치 완료")
-""", title=True),
+""".replace("APPLIO_COMMIT", APPLIO_COMMIT), title=True),
     code("""
-# @title 3. 내 목소리 학습 (30분~1시간 30분)
-# @markdown 녹음이 5분 이상이면 300, 2분 정도면 500을 권장합니다.
-# @markdown 학습 상태는 25 에포크마다 드라이브 `voice-tts/train_backup`에 저장돼요. Colab을 닫았다가 다시 와도 위에서부터 차례로 3번까지 실행하면 이어서 학습합니다. 학습 전에 G·D 파일을 직접 열어 보고, 못 열면 처음부터 학습하지 않고 멈춰요.
-model_name = "my_voice2"  # @param {type:"string"}
-total_epoch = 300  # @param {type:"integer"}
-# @markdown D 파일만 깨져서 멈췄을 때만 켜세요: G 회차부터 이어 가고 D는 기본 모델에서 새로 시작합니다.
+# @title 3. 학습 (멈춰도 다시 실행하면 이어집니다)
+# @markdown 약 10분마다 저장합니다. 예전 노트북에서 만든 D 파일만 깨져서 멈췄을 때만 아래를 켜세요.
 d_fresh_if_broken = False  # @param {type:"boolean"}
-sample_rate = "40000"
-CHECK_SRC = __CHECK_SRC__
-import shlex, multiprocessing, os, threading, time
-os.environ["MPLBACKEND"] = "Agg"
-if not files:
-    raise SystemExit("먼저 1번 칸에서 녹음을 준비해 주세요.")
-cores = str(multiprocessing.cpu_count())
-LOG_DIR = Path("/content/Applio/logs") / model_name
-BACKUP = ROOT / "train_backup" / model_name
-LOG_DIR.mkdir(parents=True, exist_ok=True)
-BACKUP.mkdir(parents=True, exist_ok=True)
-backup_glob = ("G_*.pth", "D_*.pth", f"{model_name}_*e_*s.pth")
-
-def _newest(d, pat):
-    c = sorted(d.glob(pat), key=lambda p: p.stat().st_mtime)
-    return c[-1] if c else None
-
-# 드라이브에 저장된 학습 상태가 있으면 직접 열어 보고 가져와서 이어서 학습합니다.
-# (학습 도구는 G·D를 못 읽으면 오류 없이 1회부터 다시 시작해서, 먼저 확인하고 못 열면 멈춥니다)
-import subprocess
-Path("/content/checkpoint_check.py").write_text(CHECK_SRC, "utf-8")  # 확인 도구를 이 칸에서 직접 만듭니다
-_chk = subprocess.run([PY, "/content/checkpoint_check.py", str(BACKUP), str(LOG_DIR), model_name, str(total_epoch)] + (["fresh-d"] if d_fresh_if_broken else []), capture_output=True, text=True)
-print(_chk.stdout + _chk.stderr)  # Colab은 다른 프로그램 출력을 그냥은 안 보여 줘서 직접 출력
-if _chk.returncode != 0:
-    raise SystemExit(f"멈춤 (코드 {_chk.returncode}). 이 칸 출력을 위로 올려 「드라이브의 학습 상태 확인」 아래 줄을 확인해 주세요. 드라이브의 학습 파일은 그대로 두었어요.")
-RESUME_EPOCH = int((LOG_DIR / ".resume_epoch").read_text() or 0)
-# D만 새로 시작할 때: 학습 도구는 D를 못 읽으면 G까지 버리고 처음부터 시작해서, D 읽기만 따로 감쌉니다
-_train_py = Path("/content/Applio/rvc/train/train.py")
-_t = _train_py.read_text()
-_orig_d = '''        _, _, _, epoch_str, scaler_dict = load_checkpoint(
-            latest_checkpoint_path(experiment_dir, "D_*.pth"), net_d, optim_d
-        )
-'''
-_fresh_d = '''        try:
-            _, _, _, epoch_str, scaler_dict = load_checkpoint(
-                latest_checkpoint_path(experiment_dir, "D_*.pth"), net_d, optim_d
-            )
-        except Exception as _e:
-            print(f"D 없이 이어서 학습: 기본 D 사용 ({_e})", flush=True)
-            _ck = torch.load(pretrainD, map_location="cpu", weights_only=True)["model"]
-            (net_d.module if hasattr(net_d, "module") else net_d).load_state_dict(_ck)
-            for _g in optim_d.param_groups:
-                _g.setdefault("initial_lr", _g["lr"])
-'''
-if (LOG_DIR / ".fresh_d").exists():
-    if _orig_d in _t:
-        _train_py.write_text(_t.replace(_orig_d, _fresh_d))
-    elif _fresh_d not in _t:
-        raise SystemExit("학습 도구 코드가 예상과 달라 D만 새로 시작하기를 적용하지 못했어요.")
-elif _fresh_d in _t:
-    _train_py.write_text(_t.replace(_fresh_d, _orig_d))
-
-def _iteration(p):
-    import torch
-    try:
-        return torch.load(str(p), map_location="cpu", weights_only=True)["iteration"]
-    except Exception:
-        return -1
-
-# 학습하는 동안 새로 저장된 상태를 드라이브로 복사
-def _sync():
-    for pat in backup_glob:
-        src = _newest(LOG_DIR, pat)
-        if not src:
-            continue
-        dst = BACKUP / src.name
-        if dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime:
-            continue
-        if time.time() - src.stat().st_mtime < 20:  # 아직 쓰는 중
-            continue
-        # 이어서 시작한 회차보다 낮은 G·D(처음부터 다시 시작한 것)는 드라이브에 덮어쓰지 않습니다.
-        # 예전 학습 파일은 지우지 않습니다.
-        if pat != backup_glob[2] and _iteration(src) <= RESUME_EPOCH:
-            continue
-        shutil.copy2(src, BACKUP / (src.name + ".tmp"))
-        os.replace(BACKUP / (src.name + ".tmp"), dst)
-        print(f"\\n[드라이브에 저장] {src.name}", flush=True)
-
-_stop = threading.Event()
-def _loop():
-    while not _stop.wait(60):
-        try:
-            _sync()
-        except Exception as e:
-            print("[백업 실패]", e, flush=True)
-if "_backup_stop" in globals():
-    _backup_stop.set()
-_backup_stop = _stop
-threading.Thread(target=_loop, daemon=True).start()
-%cd /content/Applio
-!{PY} core.py preprocess --model-name {shlex.quote(model_name)} --dataset-path {shlex.quote(str(WAV_DIR))} --sample-rate {sample_rate} --cpu-cores {cores} --cut-preprocess Automatic
-!{PY} core.py extract --model-name {shlex.quote(model_name)} --f0-method rmvpe --sample-rate {sample_rate} --cpu-cores {cores} --gpu 0 --embedder-model contentvec
-!{PY} core.py train --model-name {shlex.quote(model_name)} --save-every-epoch 25 --save-only-latest --total-epoch {total_epoch} --sample-rate {sample_rate} --batch-size 8 --gpu 0 --vocoder HiFi-GAN
+failed = run(PY, "-u", "/content/voice_train.py", "train", "--model", model_name, "--total", TOTAL, "--store", ROOT, "--work", "/content/work",
+             "--wavs", WAV_DIR, "--stop-at", STOP_AT, *(["--fresh-d"] if d_fresh_if_broken else []), "--previous", *PREVIOUS)
+if failed:
+    # 캐글은 여기서 오류로 끝내지 않고, 저장된 데까지라도 폰용 파일을 만들게 합니다
+    if KAGGLE and any((ROOT / "train_backup" / model_name).glob(f"{model_name}_*e_*s.pth")):
+        print("학습이 다 끝나지는 않았어요. 저장된 데까지로 계속합니다.")
+    else:
+        raise RuntimeError("멈췄어요. 바로 위 [멈춤] 줄을 확인해 주세요. 저장된 학습은 그대로 있어요.")
 """, title=True),
     code("""
-# @title 4. 폰용 파일 만들기 → 드라이브 voice-tts/model (Colab을 새로 열었다면 1, 2번 다음 바로 이 칸)
-import glob
-try:
-    _sync()  # 마지막 학습 상태도 드라이브에 저장
-except NameError:
-    pass
-import shlex
-if "ROOT" not in globals():
-    raise SystemExit("먼저 1번 칸(구글 드라이브 연결)부터 실행해 주세요. Colab을 새로 열면 1 → 2번을 다시 해야 해요.")
-if "model_name" not in globals():  # 3번을 안 돌렸으면 드라이브에서 가장 최근에 학습한 모델을 씁니다
-    _dirs = sorted((d for d in (ROOT / "train_backup").glob("*") if d.is_dir()), key=os.path.getmtime)
-    model_name = _dirs[-1].name if _dirs else "my_voice"
-print("모델 이름:", model_name)
-PY = "/content/Applio/.venv/bin/python"
-weights = sorted(glob.glob(f"/content/Applio/logs/{model_name}/{model_name}_*e_*s.pth"), key=os.path.getmtime)
-if not weights:  # Colab을 새로 열었으면 드라이브에 저장해 둔 학습 결과를 씁니다
-    weights = sorted(glob.glob(str(ROOT / "train_backup" / model_name / f"{model_name}_*e_*s.pth")), key=os.path.getmtime)
-if not weights:
-    raise SystemExit("학습된 모델을 찾지 못했습니다. 3번 칸이 끝까지 돌았는지 확인하세요.")
-print("사용할 모델:", weights[-1])
-%cd /content/Applio
-_ext = f"/content/Applio/logs/{model_name}/extracted"
-# 1) 목소리·말 분석 파일 먼저 (인덱스 만들다 멈춰도 이건 남도록)
-!{PY} -u /content/export_mobile.py --pth {shlex.quote(weights[-1])} --out {shlex.quote(str(MODEL_OUT))} --no-index
-# 2) 닮은 정도를 높이는 index.onnx (따로 실행)
-!{PY} -u /content/export_mobile.py --pth {shlex.quote(weights[-1])} --out {shlex.quote(str(MODEL_OUT))} --extracted {shlex.quote(_ext)} --wav-dir {shlex.quote(str(WAV_DIR))} --only-index
-print("\\n끝! 드라이브 voice-tts/model 의 voice.onnx, contentvec.onnx, index.onnx 를 앱에서 불러오세요.")
-""", title=True),
-    code("""
-# @title 4-1. (4번이 index.onnx를 만들다 멈췄을 때) index.onnx만 다시 만들기 — 1, 2번 다음 이 칸
-import glob, shlex
-if "ROOT" not in globals():
-    raise SystemExit("먼저 1번 칸(구글 드라이브 연결)부터 실행해 주세요.")
-if "model_name" not in globals():
-    _dirs = sorted((d for d in (ROOT / "train_backup").glob("*") if d.is_dir()), key=os.path.getmtime)
-    model_name = _dirs[-1].name if _dirs else "my_voice"
-print("모델 이름:", model_name)
-PY = "/content/Applio/.venv/bin/python"
-weights = sorted(glob.glob(str(ROOT / "train_backup" / model_name / f"{model_name}_*e_*s.pth")), key=os.path.getmtime)
-if not weights:
-    raise SystemExit("학습 결과를 찾지 못했어요.")
-%cd /content/Applio
-!{PY} -u /content/export_mobile.py --pth {shlex.quote(weights[-1])} --out {shlex.quote(str(MODEL_OUT))} --extracted /nonexistent --wav-dir {shlex.quote(str(WAV_DIR))} --only-index
-""", title=True),
-    code("""
-# @title 5. 폰과 같은 방식으로 미리 들어보기
-# @markdown 아무 녹음이나 하나 골라 내 목소리로 바꿔 봅니다. 여기서 잘 들리면 폰에서도 똑같이 나옵니다.
-semitones = 0  # @param {type:"slider", min:-12, max:12, step:1}
-import subprocess
+# @title 4. 가장 닮은 회차 골라 폰용 파일 만들기
+# @markdown 0이면 자동으로 고릅니다. 들어 보고 다른 회차가 더 좋으면 그 숫자를 넣고 이 칸만 다시 실행하세요.
+use_epoch = 0  # @param {type:"integer"}
 from IPython.display import Audio, display
-test_src = str(files[0])
-code_ = f'''
-import sys, numpy as np, librosa, soundfile as sf
+if run(PY, "-u", "/content/voice_train.py", "compare", "--model", model_name, "--store", ROOT, "--work", "/content/work", "--epoch", use_epoch):
+    raise RuntimeError("회차를 고르지 못했어요. 바로 위 [멈춤] 줄을 확인해 주세요.")
+best = Path("/content/work/compare/best.txt").read_text("utf-8")
+for w in sorted(Path("/content/work/compare").glob("*.wav")):
+    print(w.stem)
+    display(Audio(str(w)))
+export = [PY, "-u", "/content/export_mobile.py", "--pth", best, "--out", MODEL_OUT]
+if run(*export, "--no-index") or run(*export, "--only-index", "--extracted", f"/content/work/logs/{model_name}/extracted", "--wav-dir", WAV_DIR):
+    raise RuntimeError("폰용 파일을 만들지 못했어요. 위의 첫 오류를 확인해 주세요. 학습은 저장돼 있어요.")
+""", title=True),
+    code("""
+# @title 5. 폰과 같은 방식으로 들어 보기
+semitones = 0  # @param {type:"slider", min:-12, max:12, step:1}
+_src = Path("/content/work/compare/0_원래녹음.wav")
+_src = _src if _src.exists() else sorted(WAV_DIR.glob("*.wav"))[0]
+_code = f'''
+import sys, librosa, soundfile as sf
 sys.path.insert(0, "/content")
 from rvc_onnx import OnnxVoice
 v = OnnxVoice({str(MODEL_OUT)!r})
-wav, _ = librosa.load({test_src!r}, sr=16000, mono=True, duration=15)
-out = v.convert(wav, semitones={semitones})
-sf.write("/content/preview.wav", out, v.sr)
-print("✓", len(out) / v.sr, "초")
+wav, _ = librosa.load({str(_src)!r}, sr=16000, mono=True, duration=15)
+sf.write("/content/preview.wav", v.convert(wav, semitones={semitones}), v.sr)
 '''
-subprocess.run([PY, "-c", code_], check=True)
-display(Audio("/content/preview.wav"))
+if run(PY, "-c", _code):
+    raise RuntimeError("미리 듣기를 만들지 못했어요.")
+print("폰용 파일로 바꾼 소리"); display(Audio("/content/preview.wav"))
+print("\\n✓ 다 됐어요! 앱에 넣을 파일:", ", ".join(f"{n} ({(MODEL_OUT / n).stat().st_size / 1e6:.0f}MB)" for n in ("voice.onnx", "index.onnx", "contentvec.onnx")))
+print("  위치:", "이 노트북의 Output → phone_files" if KAGGLE else f"구글 드라이브 → voice-tts/model/{model_name}")
 """, title=True),
     code("""
-# @title 6. (소리가 이상할 때) 원인 찾기 — Colab을 새로 열었다면 1, 2번 다음 바로 이 칸
-# @markdown 같은 녹음을 4가지 방식으로 바꿔 들려줍니다. 어느 것이 깨끗하고 어느 것부터 지지직거리는지 알려 주세요. (3~5분)
-import glob, subprocess
-from IPython.display import Audio, display
-if "ROOT" not in globals():
-    raise SystemExit("먼저 1번 칸(구글 드라이브 연결)부터 실행해 주세요. Colab을 새로 열면 1 → 2번을 다시 해야 해요.")
-if "model_name" not in globals():  # 3번을 안 돌렸으면 드라이브에서 가장 최근에 학습한 모델을 씁니다
-    _dirs = sorted((d for d in (ROOT / "train_backup").glob("*") if d.is_dir()), key=os.path.getmtime)
-    model_name = _dirs[-1].name if _dirs else "my_voice"
-print("모델 이름:", model_name)
-weights = sorted(glob.glob(f"/content/Applio/logs/{model_name}/{model_name}_*e_*s.pth"), key=os.path.getmtime)
-if not weights:  # Colab을 새로 열었으면 드라이브에 저장해 둔 학습 결과를 씁니다
-    weights = sorted(glob.glob(str(ROOT / "train_backup" / model_name / f"{model_name}_*e_*s.pth")), key=os.path.getmtime)
-if not weights:
-    raise SystemExit("학습 결과를 찾지 못했어요. 드라이브 voice-tts/train_backup 폴더를 확인해 주세요.")
-print("사용할 학습 결과:", weights[-1])
-PY = "/content/Applio/.venv/bin/python"
-%cd /content/Applio
-# 진행 상황이 화면에 바로 보이도록 ! 로 실행합니다
-_src, _pth = str(files[0]), weights[-1]
-!{PY} -u /content/diagnose.py --src "{_src}" --pth "{_pth}" --model "{MODEL_OUT}" --out /content/diag --semitones 0
-for name, label in [("0_original", "원래 녹음"), ("A_applio", "A: 학습 도구 원래 방식"),
-                    ("B_onnx_fp32vec_rmvpe", "B: 폰용 목소리 모델"),
-                    ("C_onnx_int8vec_rmvpe", "C: + 폰용 말 분석"),
-                    ("D_phone", "D: 폰과 똑같은 방식 (인덱스 없이)"),
-                    ("E_phone_index", "E: 폰 + 인덱스 50% (새 앱과 같은 방식)")]:
-    if os.path.exists(f"/content/diag/{name}.wav"):
-        print(label)
-        display(Audio(f"/content/diag/{name}.wav"))
+# @title 6. (소리가 이상할 때만) 원인 찾기
+# @markdown 켜고 이 칸만 실행하면 같은 녹음을 여러 방식으로 바꿔 들려줍니다. 어느 것부터 이상한지 알려 주세요. (3~5분)
+find_cause = False  # @param {type:"boolean"}
+if find_cause:
+    run(PY, "-u", "/content/diagnose.py", "--src", sorted(WAV_DIR.glob("*.wav"))[0], "--pth", best, "--model", MODEL_OUT, "--out", "/content/diag", "--semitones", 0)
+    for name, label in [("0_original", "원래 녹음"), ("A_applio", "A: 학습 도구 원래 방식"),
+                        ("B_onnx_fp32vec_rmvpe", "B: 폰용 목소리 모델"),
+                        ("C_onnx_int8vec_rmvpe", "C: + 폰용 말 분석"),
+                        ("D_phone", "D: 폰과 똑같은 방식 (인덱스 없이)"),
+                        ("E_phone_index", "E: 폰 + 인덱스 50%")]:
+        if os.path.exists(f"/content/diag/{name}.wav"):
+            print(label)
+            display(Audio(f"/content/diag/{name}.wav"))
 """, title=True),
     md("""
-## 다 됐어요 🎉
-1. 폰에서 **구글 드라이브 앱 → voice-tts/model** 폴더의 **voice.onnx, contentvec.onnx, index.onnx** 를 다운로드하세요.
-2. 앱의 **"모델 파일 불러오기"** 로 세 파일을 고르고 **"모델 열기"** 를 누르면 끝입니다.
+## 앱에 넣기
+1. **voice.onnx** 와 **index.onnx** 를 폰에 내려받습니다. **contentvec.onnx**(약 380MB)는 모든 모델이 같이 쓰는 파일이라, 앱에 이미 모델이 있으면 안 받아도 됩니다.
+2. 앱의 **"모델 파일 불러오기"** 로 받은 파일을 한꺼번에 고르고 **"모델 열기"** 를 누르세요. 예전 모델은 그대로 남고 새 모델로 따로 들어갑니다.
 """),
 ]
 
@@ -318,12 +219,12 @@ nb = {
         "colab": {"provenance": [], "gpuType": "T4"},
         "kernelspec": {"display_name": "Python 3", "name": "python3"},
         "language_info": {"name": "python"},
+        # 캐글에서 열 때 GPU와 인터넷이 켜진 채로 시작
+        "kaggle": {"accelerator": "nvidiaTeslaT4", "dataSources": [], "isGpuEnabled": True, "isInternetEnabled": True,
+                   "language": "python", "sourceType": "notebook"},
     },
     "nbformat": 4,
     "nbformat_minor": 0,
 }
-for c in cells:
-    if c["cell_type"] == "code" and "__CHECK_SRC__" in c["source"]:
-        c["source"] = c["source"].replace("__CHECK_SRC__", repr((HERE / "checkpoint_check.py").read_text("utf-8")))
 (HERE / "train_my_voice.ipynb").write_text(json.dumps(nb, ensure_ascii=False, indent=1) + "\n", "utf-8")
 print("wrote", HERE / "train_my_voice.ipynb")
