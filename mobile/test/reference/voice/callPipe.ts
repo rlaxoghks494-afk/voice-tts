@@ -1,5 +1,7 @@
 import { fromByteArray, toByteArray } from 'base64-js';
-import { InputLevel, resample } from './dsp';
+import { resample } from './dsp';
+// 첫소리 0.6초(12-31 하린님)는 일부러 바꾼 것이라 기준에도 지금 것을 씀. 나머지 처리는 그대로 비교
+import { InputLevel } from '../../../src/voice/dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
 import { JOIN_FRAMES, StreamProcessor } from './stream';
 import { Brightness, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';

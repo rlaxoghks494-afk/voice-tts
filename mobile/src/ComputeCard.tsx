@@ -1,35 +1,42 @@
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { callLog } from './voice/callLog';
-import { CPU_ONLY, DEFAULT_CHOICE, applyDevices, startDevices, type Choice, type Measured, type Stage } from './voice/device';
+import { DEFAULT_CHOICE, NPU_ONLY, applyDevices, startDevices, type Choice, type Device, type Measured, type Stage } from './voice/device';
 import type { VoiceEngine } from './voice/engine';
 import { load16k } from './voice/load';
 import { computeCrash, markCompute, openPart, registrationUri } from './voice/model';
 import { Card, colors, styles } from './ui';
 
 const STAGES: [Stage, string][] = [['vec', '말 분석'], ['voice', '목소리 만들기']];
-/** 고를 수 있는 조합: 기본과 NPU + NPU 두 가지만 (12-31 하린님). CPU는 고르는 조합이 아니라, 준비 중이거나 켜지지 않을 때 쓰는 안전장치 */
-const CHOICES: Choice[] = [DEFAULT_CHOICE, { vec: 'npu', voice: 'npu' }];
+/** 고를 수 있는 조합은 두 가지 (12-31 하린님) */
+const CHOICES: Choice[] = [DEFAULT_CHOICE, NPU_ONLY];
 const label = (c: Choice) => `말 분석 ${c.vec.toUpperCase()} + 목소리 ${c.voice.toUpperCase()}`;
 const key = (c: Choice) => `${c.vec}/${c.voice}`;
 
 /** 계산 방식 고르기. 고르면 바로 그곳에서 계산하고, 시간과 실제로 계산한 곳을 보여 줍니다.
  *  고른 것은 저장하지 않아서 앱을 다시 켜면 늘 기본(NPU + GPU)으로 시작합니다.
+ *  CPU는 준비가 끝나기 전과 NPU도 안 될 때만 씁니다 (src/voice/device.ts).
  *  auto: 모델이 열리면 기본 조합을 뒤에서 켬 */
 export function ComputeCard({ engine, disabled, auto, run }: {
   engine: VoiceEngine | null; disabled: boolean; auto: boolean; run: (fn: () => Promise<void>) => Promise<void>;
 }) {
-  const [choice, setChoice] = useState<Choice>(CPU_ONLY);
+  const [choice, setChoice] = useState<Choice | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const [broken, setBroken] = useState<string | null>(null);
   const [results, setResults] = useState<Measured[]>([]);
-  const onBroken = (c: Choice) => (s: Stage, why: string) => {
-    callLog(`C ${key(c)} ${s} broken ${why}`);
-    setBroken(`${s === 'vec' ? '말 분석' : '목소리 만들기'}이 도중에 멈춰서 CPU로 계산하고 있어요: ${why}`);
+  const [again, setAgain] = useState(0);
+  const onBroken = (stage: Stage, device: Device, why: string, next: 'npu' | 'cpu') => {
+    callLog(`C ${stage} ${device} broken ${why} -> ${next}`);
+    setBroken(`${stage === 'vec' ? '말 분석' : '목소리 만들기'}: ${device.toUpperCase()}가 도중에 멈춰서 ${next.toUpperCase()}로 계산하고 있어요. ${why}`);
+  };
+  const showMissing = (m: { device: Device; why: string } | null, now: Choice) => {
+    if (!m) return;
+    callLog(`C voice ${m.device} missing ${m.why}`);
+    setBroken(m.device === 'gpu' ? `GPU를 켜지 못해서 ${label(now)}로 계산하고 있어요: ${m.why}` : `GPU가 느려질 때 쓸 NPU를 켜지 못했어요: ${m.why}`);
   };
   // 모델을 열면(앱을 켰을 때, 모델을 바꿨을 때) CPU로 바로 쓸 수 있게 두고, 뒤에서 기본 조합을 켜서 바꿔 끼움
   useEffect(() => {
-    setChoice(CPU_ONLY); setResults([]); setBroken(null);
+    setChoice(null); setResults([]); setBroken(null);
     if (!engine || !auto) return;
     const crashed = computeCrash();
     if (crashed) {
@@ -44,21 +51,22 @@ export function ComputeCard({ engine, disabled, auto, run }: {
       try {
         callLog(`C ${key(c)} auto start`);
         markCompute(label(c));
-        if (await startDevices(engine, c, openPart, onBroken(c), () => alive)) {
-          callLog(`C ${key(c)} auto on ms=${Date.now() - t0}`);
-          if (alive) setChoice(c);
+        const r = await startDevices(engine, c, openPart, onBroken, () => alive);
+        if (r) {
+          callLog(`C ${key(r.choice)} auto on ms=${Date.now() - t0}`);
+          if (alive) { setChoice(r.choice); showMissing(r.missing, r.choice); }
         }
       } catch (e: any) {
         const why = e?.message ?? String(e);
         callLog(`C ${key(c)} auto failed ${why}`);
-        if (alive) setBroken(`${label(c)}를 켜지 못해서 CPU로 계산하고 있어요: ${why}`);
+        if (alive) setBroken(`GPU와 NPU를 켜지 못해서 CPU로 계산하고 있어요: ${why}`);
       } finally {
         try { markCompute(null); } catch { /* 다음에 CPU로 시작할 뿐 */ }
         if (alive) setWorking(null);
       }
     })();
     return () => { alive = false; setWorking(null); };
-  }, [engine, auto]);
+  }, [engine, auto, again]);
 
   const add = (m: Measured) => {
     const p = Object.entries(m.parts).map(([s, v]) => ` ${s}:match=${v!.match.toFixed(5)},speech=${v!.speech.toFixed(5)},there=${v!.there},cpu=${v!.cpu}`).join('');
@@ -67,33 +75,33 @@ export function ComputeCard({ engine, disabled, auto, run }: {
   };
   const pick = (next: Choice) => run(async () => {
     if (!engine) return;
-    const measure = (c: Choice) => {
-      setWorking(label(c));
-      callLog(`C ${key(c)} start`); // 도중에 앱이 꺼지면 어느 방식이었는지 기록에 남게
-      markCompute(label(c));
-      return applyDevices(engine, c, openPart, onBroken(c), speech);
-    };
     setBroken(null);
     // 비교는 이 폰에 등록한 내 녹음의 말소리로 (폰 밖으로 나가지 않음). 없거나 못 읽으면 시험음
     const uri = registrationUri();
     const speech = uri ? await load16k(uri).catch(() => null) : null;
     try {
-      add(await measure(next));
-      setChoice(next);
+      setWorking(label(next));
+      callLog(`C ${key(next)} start`); // 도중에 앱이 꺼지면 어느 방식이었는지 기록에 남게
+      markCompute(label(next));
+      const m = await applyDevices(engine, next, openPart, onBroken, speech);
       markCompute(null);
+      add(m);
+      setChoice(m.choice);
+      showMissing(m.missing, m.choice);
     } catch (e: any) {
       const why = e?.message ?? String(e);
       callLog(`C ${key(next)} failed ${why}`);
       markCompute(null);
-      setChoice(CPU_ONLY);
-      Alert.alert('켜지 못해서 CPU로 되돌렸어요', `${label(next)}\n\n${why}`);
+      setChoice(null);
+      Alert.alert('켜지 못했어요', `${label(next)}\n\n${why}`);
+      if (key(next) !== key(DEFAULT_CHOICE)) setAgain((n) => n + 1); // CPU로 두지 않고 기본 조합을 다시 켬
     } finally { setWorking(null); }
   });
 
   return (
-    <Card title="계산 방식" help={'음높이, 닮은 정도, 음색 맞추기는 늘 CPU가 계산해요.\n\nNPU는 16비트로 계산하고, 통화와 실시간 변환에서만 쓰여요. 통화 시작 직후의 첫 조각들은 길이가 달라서 말 분석을 CPU가 해요. 글 읽기는 늘 CPU로 계산해요.\n\n앱을 켜면 처음 몇 초는 CPU로 계산하고, 준비가 되면 기본 조합으로 바뀌어요. 다른 조합을 골라도 앱을 다시 켜면 기본으로 돌아가요.'}>
+    <Card title="계산 방식" help={'음높이, 닮은 정도, 음색 맞추기는 늘 CPU가 계산해요.\n\nNPU + GPU로 쓰다가 GPU가 느려지거나 멈추면 NPU + NPU로 저절로 바뀌고, 다음 통화나 실시간 변환부터 다시 GPU를 써요. CPU는 NPU도 안 될 때만 대신해요.\n\nNPU는 정해진 길이만 계산할 수 있어서 통화를 시작하고 처음 2초쯤은 CPU가 도와요. 글 읽기는 늘 CPU로 계산해요.\n\n앱을 켜면 준비가 끝날 때까지 CPU로 계산해요. NPU + NPU를 골라도 앱을 다시 켜면 기본으로 돌아가요.'}>
       {CHOICES.map((c) => {
-        const on = key(c) === key(choice);
+        const on = !!choice && key(c) === key(choice);
         return (
           <Pressable key={key(c)} disabled={disabled || (on && !broken) || !!working} onPress={() => pick(c)}
             style={{ paddingVertical: 11, paddingHorizontal: 14, borderRadius: 10, backgroundColor: on ? colors.primary : colors.soft, opacity: disabled || working ? 0.4 : 1 }}>
@@ -106,7 +114,7 @@ export function ComputeCard({ engine, disabled, auto, run }: {
       {results.length ? <Text style={styles.small}>통화 한 조각(0.75초)을 만드는 시간. 짧을수록 빨라요.</Text> : null}
       {results.map((m) => (
         <View key={key(m.choice)}>
-          <Text style={[styles.small, { color: colors.text, fontWeight: key(m.choice) === key(choice) ? '700' : '400' }]}>
+          <Text style={[styles.small, { color: colors.text, fontWeight: choice && key(m.choice) === key(choice) ? '700' : '400' }]}>
             {label(m.choice)}: {m.total}ms (말 분석 {m.vec}, 목소리 {m.voice})
           </Text>
           {Object.keys(m.parts).length ? <Text style={styles.small}>{'  '}{m.source === 'mine' ? '등록한 내 녹음의 말소리로 비교 (가장 나쁜 곳)' : '등록한 녹음이 없어서 시험음으로 비교'}</Text> : null}

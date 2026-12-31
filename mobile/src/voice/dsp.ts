@@ -194,11 +194,15 @@ export function concat(parts: Float32Array[]): Float32Array {
 
 /** 실시간 마이크 소리 크기 맞추기. 글 읽기·파일 변환은 소리를 0.95까지 키운 뒤 변환하는데,
  *  실시간은 마이크 소리가 작은 채로 들어가 말 분석이 흐려지고 발음이 뭉개졌습니다.
- *  최근 몇 초의 최대 크기를 따라가며 천천히 키웁니다 (조용할 때 잡음은 키우지 않음). */
+ *  최근 몇 초의 최대 크기를 따라가며 천천히 키웁니다 (조용할 때 잡음은 키우지 않음).
+ *  실시간·통화 모두 0.6초 단위 (12-31 하린님): 소리를 더 기다리지 않고, 온 조각 안에서 바로 시작해 0.6초에 걸쳐 키웁니다.
+ *  짧은 단위로 키우면 쉬었다 말할 때 첫소리(ㄱ)가 뒤 모음보다 작아졌음. 줄일 때는 소리가 찌그러지지 않게 조각 안에서 끝냄 */
+const LEVEL_UNIT = 0.6 * SR_16K;
 export class InputLevel {
   private env = 0;
   private gain = 1;
   private applied = 1;
+  private rise = 0;
   // 최대 5배 (실시간·통화, 이어폰·스피커 모두, 12-30 하린님). 0.1초 평균이 0.004보다 작은 소리(손가락 스치는 소리 같은 아주 작은 소리)는 안 키움.
   // 말 안 할 때 키우기 제한은 1.0.18로 되돌림 (12-30 하린님)
   constructor(private target = 0.9, private maxGain = 5, private noise = 0.01, private quietRms = 0.004) {}
@@ -221,11 +225,15 @@ export class InputLevel {
     const target = quiet ? 1 : want;
     const y = new Float32Array(x.length);
     const g0 = this.applied;
+    // 키우는 중이면 다음 조각에서도 같은 빠르기로 이어서, 시작한 지 0.6초 안에 끝남
+    this.rise = target > g0 ? Math.max(this.rise, (target - g0) / LEVEL_UNIT) : 0;
+    const ramp = target > g0 ? (target - g0) / this.rise : Math.min(LEVEL_UNIT, x.length);
     for (let i = 0; i < x.length; i++) {
-      const g = g0 + ((target - g0) * (i + 1)) / x.length;
+      const g = g0 + (target - g0) * Math.min(1, (i + 1) / ramp);
       y[i] = Math.max(-1, Math.min(1, x[i] * g));
     }
-    this.applied = target;
+    this.applied = g0 + (target - g0) * Math.min(1, x.length / ramp);
+    if (this.applied === target) this.rise = 0;
     this.lastPeak = peak;
     return y;
   }

@@ -2,7 +2,7 @@ import { appState, callLog, perfInfo, reportWork } from './callLog';
 import { fromByteArray, toByteArray } from 'base64-js';
 import { concat, InputLevel, resample, NoiseGate } from './dsp';
 import { PitchTracker, type ConvertOptions, type VoiceEngine } from './engine';
-import { JOIN_FRAMES, StreamProcessor } from './stream';
+import { CONTEXT_FRAMES, JOIN_FRAMES, StreamProcessor } from './stream';
 import { Brightness, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
 
 export type Packet = { key: string; seq: number; rate?: number; pcm: string; phone?: boolean; mic?: string };
@@ -34,9 +34,9 @@ function converter(engine: VoiceEngine, profile: VoiceProfile | null, chunk = 50
     tailFrames, pitchTracker, pitchCap: profile?.pitchHz, indexRate: params.indexRate, noMine: true, semitones: params.semitones,
     target: profile ?? undefined, expression: params.tone.expression, steady: params.tone.steady, whileVoice: ahead,
   });
-  const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, options(tailFrames, params)), engine.outHop, { blockFrames: chunk, contextFrames: chunk === 50 ? 50 : 150, stableJoin: true });
+  const proc = new StreamProcessor((samples, tailFrames) => engine.convert(samples, options(tailFrames, params)), engine.outHop, { blockFrames: chunk, contextFrames: chunk === 50 ? 50 : CONTEXT_FRAMES, stableJoin: true });
   const grouped = chunk !== 50;
-  // 통화(0.75초 조각)는 앞 문맥 1.5초. 0.3초일 때는 이어 말하면 '바보'·'기능'이 뭉개져 늘렸습니다 (12-30 하린님).
+  // 통화(0.75초 조각)는 앞 문맥 2초 (stream.ts CONTEXT_FRAMES, 실시간과 같게). 0.3초일 때는 이어 말하면 '바보'·'기능'이 뭉개져 늘렸습니다 (12-30, 12-31 하린님).
   // 문맥은 말 분석에만 더 쓰이고, 목소리는 내보낼 길이만 만듭니다. 말이 나가는 때는 그대로입니다.
   // 기본 전화(0.5초)는 1.0.5 그대로 0.5초
   // 긴 조각: 통화 쪽은 계속 0.5초씩 주고받고, 변환은 chunk만큼 모일 때마다 한 번에 합니다.
@@ -149,6 +149,11 @@ export function quiet(pcm: string) {
 /** 앱 기록용: par=말 분석과 음높이가 겹친 ms, ahead=앞 조각의 목소리를 만드는 동안 미리 한 말 분석이 겹친 ms */
 export const overlapLog = (tm: VoiceEngine['lastTiming']) => `${tm.par === undefined ? '' : ` par=${tm.par}`}${tm.ahead === undefined ? '' : ` ahead=${tm.ahead}`}`;
 
+/** GPU가 느려져 NPU로 바꿨으면 기록에 남김 (src/voice/device.ts) */
+export function watchSpeed(engine: VoiceEngine, ms: number, blockMs: number) {
+  if (engine.watch?.(ms, blockMs)) callLog(`C npu/gpu slow ms=${ms} block=${blockMs} -> npu/npu`);
+}
+
 export class CallPipe {
   private key = '';
   private convert?: ReturnType<typeof converter>;
@@ -178,7 +183,7 @@ export class CallPipe {
     const { key, seq, pcm, rate = 48000, phone = false, mic = '' } = packet;
     // 쓰는 마이크가 바뀌면 통화 기록에 남김 (블루투스 마이크 옵션·이어폰 연결, 폰에서만 확인 가능)
     if (mic && mic !== this.lastMic) { callLog(`${phone ? 'P' : 'A'} mic=${mic}${this.lastMic ? ` (was ${this.lastMic})` : ''}`); this.lastMic = mic; }
-    // 기본 전화도 앱 통화처럼 0.75초씩 묶어 계산 (앞 문맥 1.5초). 1초당 계산이 줄어 0.5초 안에 끝나게 (12-29 사용자 선택)
+    // 기본 전화도 앱 통화처럼 0.75초씩 묶어 계산 (앞 문맥 2초). 1초당 계산이 줄어 0.5초 안에 끝나게 (12-29 사용자 선택)
     const want = settings.chunk ?? 50;
     this.waiting++;
     if (key === this.key) this.line.push({ packet, settings });
@@ -211,6 +216,7 @@ export class CallPipe {
         const hint = tm.vec ? reportWork(this.chunk * 10, ms) : ''; // 모으기만 한 조각은 빼고 실제로 변환한 조각만
         // 단계별 시간(말 분석/인덱스/내 조각/음높이/목소리)과 앱이 앞에 있는지(active)·뒤에 있는지(background)
         callLog(`${phone ? 'P' : 'A'} #${seq} wait=${this.waiting} ms=${ms}${quiet(pcm) ? ' q' : ''} | vec=${tm.vec} idx=${tm.index} mine=${tm.mine} f0=${tm.pitch} voice=${tm.voice}${tm.on ? ` on=${tm.on}` : ''}${overlapLog(tm)} app=${appState()} ${perfInfo()}${hint}`);
+        if (tm.vec) watchSpeed(settings.engine, ms, this.chunk * 10);
         if ('lastTiming' in settings.engine) settings.engine.lastTiming = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
         if (key === this.key) this.deliver(key, seq, result);
       } catch (e) {
