@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { callLog } from './voice/callLog';
+import { callLog, perfInfo } from './voice/callLog';
 import { startDevices } from './voice/device';
 import type { VoiceEngine } from './voice/engine';
 import { beginCompute, endCompute, openPart } from './voice/model';
@@ -18,7 +18,7 @@ export function useCompute(engine: VoiceEngine | null, enabled: boolean) {
         callLog('C npu/gpu start'); // 도중에 앱이 꺼지면 여기까지 기록에 남게
         const r = await startDevices(engine, openPart, (stage, device, why, next) => callLog(`C ${stage} ${device} broken ${why} -> ${next}`), () => alive);
         if (r?.missing) callLog(`C voice ${r.missing.device} missing ${r.missing.why}`);
-        if (r) callLog(`C npu/${r.voice} on ms=${Date.now() - t0}`);
+        if (r) callLog(`C npu/${r.voice} on ms=${Date.now() - t0} ${perfInfo()}`);
       } catch (e: any) {
         callLog(`C failed, stay cpu: ${e?.message ?? e}`);
       }

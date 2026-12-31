@@ -78,12 +78,13 @@ internal class SavedModel(private val root: File, private val device: String) {
     }
   }
 
-  /** 모델 파일과, 숫자를 따로 둔 파일(voice.weights) */
-  private fun files(src: File) = listOf(src, File(src.parentFile, "${src.nameWithoutExtension}.weights")).filter { it.exists() }
-
   /** 원본·계산 라이브러리·폰이 그대로인지. 하나라도 바뀌면 다시 만듦 */
   private fun stamp(env: OrtEnvironment, src: File) =
     (listOf(src.path) + files(src).map { "${it.name} ${it.length()} ${it.lastModified()}" } + env.version + device).joinToString("\n")
 
-  private companion object { const val MODEL = "model.onnx" }
+  companion object {
+    private const val MODEL = "model.onnx"
+    /** 모델 파일과, 숫자를 따로 둔 파일(voice.weights) */
+    fun files(src: File) = listOf(src, File(src.parentFile, "${src.nameWithoutExtension}.weights")).filter { it.exists() }
+  }
 }

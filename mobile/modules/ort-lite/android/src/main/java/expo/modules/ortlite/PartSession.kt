@@ -13,7 +13,7 @@ import java.io.File
  */
 internal class PartSession(
   private val env: OrtEnvironment, path: String, stage: String, private val device: String, private val threads: Int,
-  private val profileDir: File, private val addDevice: (OrtSession.SessionOptions) -> Unit,
+  private val profileDir: File, private val cache: NpuCache?, private val addDevice: (OrtSession.SessionOptions) -> Unit,
 ) : AutoCloseable {
   private val parts = SplitModel.split(File(path), stage, device)
   private val head: OrtSession
@@ -38,22 +38,29 @@ internal class PartSession(
     if (!written) { parts.writeTail(parts.cuts.map { c -> cuts.getValue(c).info.let { SplitModel.Cut(onnxNumber(it.type), it.shape.size) } }); written = true }
     val fixed = device == "npu"
     val key = if (fixed) cuts.values.joinToString { it.info.shape.joinToString("x") } else ""
-    return tails.getOrPut(key) {
-      options().use { o ->
-        addDevice(o)
-        if (fixed) {
-          parts.cuts.forEachIndexed { i, c -> cuts.getValue(c).info.shape.forEachIndexed { a, n -> o.setSymbolicDimensionValue(SplitModel.dim(i, a), n) } }
-          // 하나라도 NPU에서 안 되면 CPU로 넘기지 말고 오류를 내게 함
-          o.addConfigEntry("session.disable_cpu_ep_fallback", "1")
-        }
-        if (profiling) o.enableProfiling(File(profileDir, "part-$device").path)
-        env.createSession(parts.tail.path, o)
+    /** save: 준비한 것을 저장할 파일, saved: 저장해 둔 것을 열 때 그 파일 */
+    fun open(save: File? = null, saved: File? = null) = options().use { o ->
+      if (save != null) {
+        o.addConfigEntry("ep.context_enable", "1")
+        o.addConfigEntry("ep.context_file_path", save.path)
+        o.addConfigEntry("ep.context_embed_mode", "0")
       }
+      addDevice(o)
+      if (fixed && saved == null) {
+        parts.cuts.forEachIndexed { i, c -> cuts.getValue(c).info.shape.forEachIndexed { a, n -> o.setSymbolicDimensionValue(SplitModel.dim(i, a), n) } }
+      }
+      // 하나라도 NPU에서 안 되면 CPU로 넘기지 말고 오류를 내게 함
+      if (fixed) o.addConfigEntry("session.disable_cpu_ep_fallback", "1")
+      if (profiling && save == null) o.enableProfiling(File(profileDir, "part-$device").path)
+      env.createSession((saved ?: parts.tail).path, o)
+    }
+    return tails.getOrPut(key) {
+      cache?.open(key.replace(", ", "_"), { open(save = it) }, { open(saved = it) }) ?: open()
     }
   }
 
   @Synchronized fun run(feeds: Map<String, OnnxTensorLike>): OrtSession.Result =
-    head.run(feeds).use { h -> cutsOf(h).let { tail(it).run(it) } }
+    head.run(feeds).use { h -> cutsOf(h).let { tail(it).run(it) } }.also { cache?.worked() }
 
   /** 뒷부분을 실제로 어디서 계산했는지 센 뒤 재기를 끝냅니다: [GPU·NPU에서 한 계산 묶음, CPU로 넘어간 계산] */
   @Synchronized fun placement(): List<Int> {
