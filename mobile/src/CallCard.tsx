@@ -112,11 +112,9 @@ export function CallCard({ settings, blocked, onActive, btMic = false, monitor =
     tries.current = 0;
     setWaiting(true);
     try {
-      const permissions: (typeof PermissionsAndroid.PERMISSIONS)[keyof typeof PermissionsAndroid.PERMISSIONS][] = [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
-      if (Number(Platform.Version) >= 33) permissions.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
-      const granted = await PermissionsAndroid.requestMultiple(permissions);
-      if (permissions.some(p => granted[p] !== PermissionsAndroid.RESULTS.GRANTED)) {
-        Alert.alert('통화 팝업', '마이크와 알림 권한이 필요합니다.');
+      // 알림 권한은 묻지 않음: 없어도 통화 감시와 변환은 그대로 돌고, 알림창에만 안 보임 (01-01 유인나님)
+      if (await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO) !== PermissionsAndroid.RESULTS.GRANTED) {
+        Alert.alert('통화 팝업', '마이크 권한이 필요합니다.');
         return;
       }
       if (!await api.overlay()) {
