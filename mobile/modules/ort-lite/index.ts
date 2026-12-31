@@ -11,7 +11,6 @@ type Native = {
   partPlacement(id: number): Promise<number[]>;
   partCompare(id: number, lane: number): Promise<void>;
   partOutput(id: number, which: number): Uint8Array;
-  partKeepOnly(id: number, index: number, lane: number): Promise<void>;
   lastSaved(): string;
   cleanSaved(): Promise<void>;
   lastFast(): boolean;
@@ -123,13 +122,6 @@ export class Session {
       await n.partCompare(this.id, this.lane);
       return { there: toFloat32(n.partOutput(this.id, 0), 'float32'), cpu: toFloat32(n.partOutput(this.id, 1), 'float32') };
     });
-    this.queue = job.catch(() => {});
-    return job;
-  }
-
-  /** createPart로 연 NPU 모델: 처음 계산한 순서로 i번째 길이만 열어 두고 나머지는 닫음 (메모리). 다른 길이를 쓰면 그때 다시 엶 */
-  keepOnly(i: number): Promise<void> {
-    const job = this.queue.then(() => getNative().partKeepOnly(this.id, i, this.lane));
     this.queue = job.catch(() => {});
     return job;
   }

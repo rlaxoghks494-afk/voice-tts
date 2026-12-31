@@ -149,14 +149,6 @@ class OrtLiteModule : Module() {
       out
     }
 
-    // NPU 모델에서 index번째 길이만 열어 둠 (PartSession.keepOnly). 계산과 같은 줄에서 해서 다른 일을 막지 않음
-    AsyncFunction("partKeepOnly") { id: Int, index: Int, lane: Int, promise: Promise ->
-      lanes[lane].execute {
-        try { part(id).keepOnly(index); promise.resolve(null) }
-        catch (e: Throwable) { promise.reject("ERR_KEEP", e.message ?: e.javaClass.simpleName, e) }
-      }
-    }
-
     Function("lastFast") { lastFast }
 
     // 마지막 모델을 저장본으로 열었는지 (앱 기록용), 원본이 지워진 저장본 치우기

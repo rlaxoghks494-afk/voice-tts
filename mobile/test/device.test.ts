@@ -179,19 +179,3 @@ test('시작한 뒤 앞 문맥이 차기 전에도 둘째 조각부터 NPU가 �
   await call(e, { window: 75, tail: 75 }); // 준비하지 않은 길이(맨 첫 조각)는 CPU
   assert.equal(e.lastTiming.on, 'cpu/cpu!');
 });
-
-test('준비가 끝나면 쓸 길이의 NPU 모델만 열어 둠: 평소와 통화는 통화 길이, 실시간은 실시간 길이', async () => {
-  const { e, part } = await setup();
-  const kept: string[] = [];
-  let ready = 0;
-  const open = async (stage: 'vec' | 'voice', device: Device) => ({ ...await part()(stage, device), keepOnly: async (i: number) => { kept.push(`${stage} ${device} ${i}`); if (stage === 'vec') throw new Error('못 엶'); } });
-  await startDevices(e, open, undefined, undefined, () => { ready = kept.length; e.hold(true, 'realtime'); e.hold(false); });
-  assert.equal(ready, 0);
-  assert.deepEqual(kept.splice(0), ['vec npu 1', 'voice npu 1']); // 준비하는 동안에는 바꾸지 않고, 다 된 뒤 한 번
-  e.hold(true); e.hold(false);
-  assert.deepEqual(kept.splice(0), ['vec npu 0', 'voice npu 0']);
-  await call(e, SHAPES[1]); // 다시 못 열어도 변환은 이어짐
-  assert.equal(e.lastTiming.on, 'npu/gpu');
-  e.sleep(); e.hold(true, 'realtime');
-  assert.deepEqual(kept, []);
-});
