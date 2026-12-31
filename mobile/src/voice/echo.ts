@@ -14,13 +14,16 @@ const level = (wav: Float32Array, a: number, b: number) => {
 type Played = { hz: number; lo: number; hi: number; until: number };
 
 export class EchoGuard {
+  /** blockMs: 한 번에 변환하는 길이 */
+  constructor(private blockMs: number) {}
+
   private out: Played[] = [];
   /** 내 말소리의 평소 높이(log2 Hz)와 크기 */
   private own = 0;
   private speech = 0;
 
-  /** 메아리는 재생이 끝난 뒤에도 그것이 담긴 조각(0.7초)이 다 모이고 계산될 때까지 들어올 수 있음 */
-  private recent(now: number) { return (this.out = this.out.filter((o) => now < o.until + 1100)); }
+  /** 메아리는 재생이 끝난 뒤에도 그것이 담긴 조각이 다 모이고 계산될 때까지 들어올 수 있음 */
+  private recent(now: number) { return (this.out = this.out.filter((o) => now < o.until + this.blockMs + 400)); }
   private suspicious(hz: number, now: number) {
     const own = 2 ** this.own;
     return !!this.own && hz > 0 && st(hz, own) > 5 && this.recent(now).some((o) => st(hz, o.hz) < 3 && st(o.hz, own) > 5);
