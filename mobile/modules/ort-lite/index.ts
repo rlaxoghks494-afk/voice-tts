@@ -9,6 +9,7 @@ type Native = {
   open(path: string, threads: number, fast: boolean, keep: boolean): Promise<number>;
   openPart(path: string, threads: number, stage: string, device: string): Promise<number>;
   partPlacement(id: number): Promise<number[]>;
+  partKeepOnly(id: number, index: number, lane: number): Promise<void>;
   lastSaved(): string;
   cleanSaved(): Promise<void>;
   lastFast(): boolean;
@@ -110,6 +111,13 @@ export class Session {
       out[name] = { data: toFloat32(n.outputData(this.id, name), n.outputType(this.id, name)), dims: n.outputDims(this.id, name) };
     }
     return out;
+  }
+
+  /** createPart로 연 NPU 모델: 처음 계산한 순서로 i번째 길이만 열어 두고 나머지는 닫음 (메모리). 다른 길이를 쓰면 그때 다시 엶 */
+  keepOnly(i: number): Promise<void> {
+    const job = this.queue.then(() => getNative().partKeepOnly(this.id, i, this.lane));
+    this.queue = job.catch(() => {});
+    return job;
   }
 
   /** 계산 중인 것이 끝난 뒤에 닫습니다 (계산 도중 닫으면 앱이 꺼질 수 있어요) */

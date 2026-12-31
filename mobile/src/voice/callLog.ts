@@ -2,8 +2,10 @@
  *  화면에는 안 보이고, 앱 위쪽 버전 글씨를 길게 누르면 공유할 수 있어요. 끊긴 통화 하나로 진짜 원인을 보려고. */
 const MAX = 3000;
 const lines: string[] = [];
-let saveHook: ((text: string) => void) | null = null;
+let saveHook: ((text: string, add: boolean) => void) | null = null;
 let dirty = 0;
+/** 파일에 들어 있는 줄 수. 처음에는 모르므로 통째로 한 번 씀 */
+let stored = Infinity;
 
 let stateHook: () => string = () => '?';
 /** 앱이 앞(active)에 있는지 뒤(background)에 있는지 (App에서 연결) */
@@ -24,14 +26,25 @@ export function reportWork(blockMs: number, actualMs: number): string {
   try { return ` hint=${hintHook(blockMs, actualMs)}`; } catch { return ' hint=err'; }
 }
 
-export function setCallLogSaver(fn: (text: string) => void) { saveHook = fn; }
+/** add: 파일 끝에 덧붙임, 아니면 통째로 새로 씀 */
+export function setCallLogSaver(fn: (text: string, add: boolean) => void) { saveHook = fn; stored = Infinity; }
+
+/** 새로 쌓인 줄만 덧붙입니다 (12-31 유인나님). 파일이 두 배로 길어졌거나 덧붙이지 못했을 때만 통째로 다시 씀 */
+function save() {
+  const n = dirty, add = stored + n <= MAX * 2;
+  dirty = 0;
+  try {
+    saveHook!(add ? '\n' + lines.slice(-n).join('\n') : lines.join('\n'), add);
+    stored = add ? stored + n : lines.length;
+  } catch { stored = Infinity; /* 기록 실패는 무시 */ }
+}
 
 export function callLog(line: string) {
   const d = new Date();
   const t = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}.${String(d.getMilliseconds()).padStart(3, '0')}`;
   lines.push(`${t} ${line}`);
   if (lines.length > MAX) lines.splice(0, lines.length - MAX);
-  if (++dirty >= 20 && saveHook) { dirty = 0; try { saveHook(lines.join('\n')); } catch { /* 기록 실패는 무시 */ } }
+  if (++dirty >= 20 && saveHook) save();
 }
 
 export function callLogText(): string { return lines.join('\n'); }

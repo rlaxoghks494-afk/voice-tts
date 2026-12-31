@@ -259,7 +259,7 @@ export function useRealtime() {
       return { rec, res: await rec.start() };
     };
     refs.current = { ctx, queue, session, engine, sum };
-    engine.hold(true); // GPU·NPU를 골랐으면 CPU용 모델도 열어 둬서, 오류가 나도 끊기지 않게
+    engine.hold(true, 'realtime'); // GPU·NPU를 골랐으면 CPU용 모델도 열어 둬서, 오류가 나도 끊기지 않게
     const { res } = await openRecorder(speakerMode);
     if (session.stopped) return;
     if (res.status === 'error') {

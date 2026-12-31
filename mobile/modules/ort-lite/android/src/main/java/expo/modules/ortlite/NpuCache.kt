@@ -23,8 +23,14 @@ internal class NpuCache(private val dir: File, private val stamp: String, privat
   }
 
   /** 실제로 계산까지 됐음: 저장본을 다음에도 믿음 */
-  fun worked() { if (unproven) { unproven = false; opening.delete() } }
-  private var unproven = false
+  fun worked() { unproven?.let { proven += it; unproven = null; opening.delete() } }
+  private var unproven: String? = null
+  private val proven = HashSet<String>()
+
+  /** 앱을 켠 뒤 저장본으로 열어 실제로 계산까지 해 본 길이인지: 닫았다가 저장본으로 빨리 다시 열 수 있음 */
+  fun has(name: String) = name in proven && File(dir, "$name.ok").exists()
+  /** has인 것을 다시 엶. 이미 돼 본 것이라 opening을 남기지 않음 (쉬는 동안 앱이 꺼져도 저장본을 버리지 않게) */
+  fun again(name: String, load: (File) -> OrtSession): OrtSession = load(File(dir, "$name.onnx"))
 
   /** name: 길이마다 다른 이름, make: 저장하면서 여는 함수(null이면 저장하지 않음), load: 저장본을 여는 함수 */
   fun open(name: String, make: (File?) -> OrtSession, load: (File) -> OrtSession): OrtSession {
@@ -38,12 +44,12 @@ internal class NpuCache(private val dir: File, private val stamp: String, privat
         done.writeText("")
       }
       opening.writeText(name)
-      unproven = true
+      unproven = name
       return load(model)
     } catch (_: Throwable) {
       done.delete()
       dir.listFiles().orEmpty().filter { it.name.startsWith(name) }.forEach { it.delete() }
-      opening.delete()
+      opening.delete(); unproven = null
       return make(null)
     }
   }

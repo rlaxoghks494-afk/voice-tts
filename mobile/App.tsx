@@ -52,7 +52,7 @@ const callLogFile = () => new LogFile(LogPaths.document, 'call-log.txt');
 try { const f = callLogFile(); if (f.exists) loadCallLog(f.textSync()); } catch { /* 없으면 새로 */ }
 setAppStateGetter(() => String(AppState.currentState));
 setPerfGetter(() => requireOptionalNativeModule<{ perfInfo(): string }>('CallVoice')?.perfInfo() ?? '');
-setCallLogSaver((text) => { const f = callLogFile(); f.create({ overwrite: true }); f.write(text); });
+setCallLogSaver((text, add) => { const f = callLogFile(); if (!add) f.create({ overwrite: true }); f.write(text, { append: add }); });
 
 export default function App() {
   const [engine, setEngine] = useState<VoiceEngine | null>(null);

@@ -163,3 +163,35 @@ test('앱을 켤 때: 그사이 모델을 바꾸면 연 것을 모두 닫고 버
   assert.deepEqual([n.closed, n.opened > 0], [n.opened, true]);
   await assert.rejects(startDevices(e, async () => { throw new Error('NPU 없음'); }), /NPU 없음/);
 });
+
+test('시작한 뒤 앞 문맥이 차기 전에도 둘째 조각부터 NPU가 목소리를 만들 수 있고, 소리는 CPU와 같음', async () => {
+  const { e, n, part, reset, used } = await setup();
+  const starts = [[150, 85], [225, 85], [200, 110]].map(([window, tail]) => ({ window, tail }));
+  const before = []; for (const s of starts) before.push(await call(e, s));
+  await startDevices(e, part());
+  e.hold(true);
+  n.fail.add('gpu'); reset();
+  for (let i = 0; i < starts.length; i++) {
+    assert.deepEqual(await call(e, starts[i]), before[i]);
+    assert.equal(e.lastTiming.on, 'cpu/npu!');
+  }
+  assert.deepEqual(used(), [3, 0, 0, 3]); // CPU는 말 분석만
+  await call(e, { window: 75, tail: 75 }); // 준비하지 않은 길이(맨 첫 조각)는 CPU
+  assert.equal(e.lastTiming.on, 'cpu/cpu!');
+});
+
+test('준비가 끝나면 쓸 길이의 NPU 모델만 열어 둠: 평소와 통화는 통화 길이, 실시간은 실시간 길이', async () => {
+  const { e, part } = await setup();
+  const kept: string[] = [];
+  let ready = 0;
+  const open = async (stage: 'vec' | 'voice', device: Device) => ({ ...await part()(stage, device), keepOnly: async (i: number) => { kept.push(`${stage} ${device} ${i}`); if (stage === 'vec') throw new Error('못 엶'); } });
+  await startDevices(e, open, undefined, undefined, () => { ready = kept.length; e.hold(true, 'realtime'); e.hold(false); });
+  assert.equal(ready, 0);
+  assert.deepEqual(kept.splice(0), ['vec npu 1', 'voice npu 1']); // 준비하는 동안에는 바꾸지 않고, 다 된 뒤 한 번
+  e.hold(true); e.hold(false);
+  assert.deepEqual(kept.splice(0), ['vec npu 0', 'voice npu 0']);
+  await call(e, SHAPES[1]); // 다시 못 열어도 변환은 이어짐
+  assert.equal(e.lastTiming.on, 'npu/gpu');
+  e.sleep(); e.hold(true, 'realtime');
+  assert.deepEqual(kept, []);
+});

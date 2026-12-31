@@ -14,6 +14,8 @@ export interface PartLike extends SessionLike {
   placement(): Promise<number[]>;
   /** ms 뒤에 끝남. JS 타이머는 앱이 뒤에 있으면(통화 중) 멈춰서 네이티브로 잼 */
   after(ms: number): Promise<void>;
+  /** NPU: 준비한 길이 가운데 i번째(SHAPES 순서)만 열어 두고 나머지는 닫음 */
+  keepOnly?(i: number): Promise<void>;
 }
 
 /** NPU는 소리 길이가 정해져야 해서, 통화(0.75초 조각)와 실시간 변환(1초 조각)의 길이(10ms 단위)만 미리 준비합니다.
@@ -24,8 +26,11 @@ export const SHAPES = [CALL_BLOCK, REALTIME_BLOCK].map((block) => ({ window: CON
 const LONGEST = 300;
 const isLong = (feeds: Record<string, any>) => (feeds.phone?.dims[1] ?? (feeds.audio?.dims[1] ?? 0) / 160) > LONGEST;
 
-const sizeOf = (feeds: Record<string, any>) =>
-  Object.keys(feeds).sort().map((k) => `${k}:${feeds[k].dims.join('x')}`).join(' ') + (feeds.rate ? ` r${feeds.rate.data[0].toFixed(4)}` : '');
+/** 만들 소리의 길이 (10ms 단위): voice.onnx는 뒤쪽 rate 비율만 만듦 */
+const tailOf = (feeds: Record<string, any>) => { const t = feeds.phone.dims[1]; return t - Math.floor(t * (1 - feeds.rate.data[0])); };
+/** NPU가 받는 크기. 목소리는 앞 문맥이 길든 짧든 NPU가 맡는 뒷부분의 크기가 만들 길이로만 정해져서 그것만 봄:
+ *  통화·실시간을 시작하고 앞 문맥 2초가 차기 전(둘째 조각)부터 NPU를 쓸 수 있음 (12-31 유인나님) */
+const sizeOf = (feeds: Record<string, any>) => (feeds.phone ? `voice ${tailOf(feeds)}` : `vec ${feeds.audio?.dims[1]}`);
 
 // 느려졌다고 보는 기준 (조각 길이에 대한 비율). 폴드8 1.0.26 기록의 NPU + GPU는 첫 조각을 빼면 뜨거울 때도 0.75초 조각 전체가 최대 0.57초(76%),
 // 3조각 평균은 최대 66%, 목소리 만들기만은 최대 0.30초(40%)라 평소에는 바뀌지 않음
@@ -141,6 +146,12 @@ export class DeviceSession implements SessionLike {
   /** GPU가 멈춰도 NPU가 이어받을 수 있어 CPU용 모델을 열어 둘 필요가 없음 */
   get covered(): boolean { return this.device === 'gpu' && !this.broken && !!this.spare; }
 
+  /** 통화(0)나 실시간(1)에 쓸 길이의 NPU 모델만 열어 둠. 둘은 함께 쓰지 않으므로 메모리를 아낌 (12-31 유인나님).
+   *  실패해도 다음 계산 때 필요한 길이를 다시 엶 */
+  keepOnly(i: number) {
+    if (this.device === 'npu' && !this.broken && !this.closed) void this.part.keepOnly?.(i).catch(() => {});
+    if (this.backup instanceof DeviceSession) this.backup.keepOnly(i);
+  }
   finish() { this.preparing = false; if (this.backup instanceof DeviceSession) this.backup.finish(); }
   /** 어디서 계산했는지 셈 (처음 한 번) */
   async settle() { return (this.counts ??= await this.part.placement()); }
@@ -254,5 +265,6 @@ export async function startDevices(
   if (!npu) use(r.on.vec, r.on.voice);
   else if (r.on.voice !== npu) { r.on.voice.finish(); engine.setVoice(r.on.voice); }
   if (judge) restCpu(); // 음질을 비교하느라 다시 연 것
+  engine.keepOnly(); // 준비가 다 끝난 뒤에: 준비하는 동안은 두 길이를 번갈아 씀
   return { voice: r.voice, missing: r.missing };
 }
