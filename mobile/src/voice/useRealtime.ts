@@ -4,7 +4,7 @@ import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 're
 
 import { resample, SR_16K, InputLevel, FRAME_HOP } from './dsp';
 import { RealtimeInput } from './realtimeInput';
-import { overlapLog } from './callPipe';
+import { overlapLog, watchSpeed } from './callPipe';
 import { PitchTracker, type ConvertOptions, type VoiceEngine } from './engine';
 import { Brightness, DEFAULT_TONE, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
 import { SpeakerPlayback } from './speaker';
@@ -15,7 +15,7 @@ import { Platform } from 'react-native';
 function aecAvailable(): boolean {
   try { return Platform.OS !== 'android' || (requireOptionalNativeModule<{ aecAvailable(): boolean }>('CallVoice')?.aecAvailable() ?? true); } catch { return true; }
 }
-import { StreamProcessor } from './stream';
+import { CONTEXT_FRAMES, StreamProcessor } from './stream';
 import { appState, callLog, perfInfo, reportWork } from './callLog';
 
 /** 이어폰(유선·블루투스·USB)이 연결돼 있는지. 없으면 폰 스피커로 나감 */
@@ -118,10 +118,10 @@ export function useRealtime() {
     const options = (t: number): ConvertOptions => ({ semitones: params.current.semitones, indexRate: params.current.indexRate, target: params.current.profile ?? undefined, tailFrames: t, pitchTracker: pitchState, pitchCap: params.current.profile?.pitchHz, isEcho, expression: params.current.tone.expression, steady: params.current.tone.steady, whileVoice: ahead });
     const processor = (speaker: boolean) => new StreamProcessor((w, t) => engine.convert(w, options(t)), engine.outHop, {
       blockFrames: BLOCK_FRAMES, stableJoin: true,
-      // 앞쪽 문맥 1초 (블록 0.7초 + 문맥 1초). 0.4초일 때는 이어 말하면 "기능"이 "지능"처럼 뭉개져 늘렸습니다 (12-30 하린님).
+      // 앞쪽 문맥 2초 (블록 0.7초 + 문맥 2초, 통화와 같게). 0.4초일 때는 이어 말하면 "기능"이 "지능"처럼 뭉개져 늘렸습니다 (12-30, 12-31 하린님).
       // 문맥은 말 분석에만 더 쓰이고, 목소리는 내보낼 길이만 만듭니다. 말이 더 늦어지지는 않습니다.
       // 음높이 흔들림은 PitchTracker가 따로 잡아 줍니다.
-      contextFrames: 100,
+      contextFrames: CONTEXT_FRAMES,
       silenceRms: 0.005,
     });
     const playback = new SpeakerPlayback();
@@ -232,6 +232,7 @@ export function useRealtime() {
             }
             const bp = blockPeak;
             callLog(`R #${++logSeq} ms=${Date.now() - t0}${conv ? (p.echo ? ' echo' : p.skipped ? ' skip' : '') : ' quiet'} bp=${bp.toFixed(3)} in=${conv ? p.inHz : 0} out=${conv ? p.outHz : 0} v=${conv ? p.voiced : 0} gain=${block.gain.toFixed(1)} peak=${block.lastPeak.toFixed(3)} mic=${usingBt ? 'bt' : 'phone'} ${speakerMode ? 'speaker' : 'earphone'} gate=${params.current.ambientGate ? 1 : 0} st=${params.current.semitones} idx=${params.current.indexRate ?? '-'} | vec=${conv ? tm.vec : 0} f0=${conv ? tm.pitch : 0} voice=${conv ? tm.voice : 0}${conv && tm.on ? ` on=${tm.on}` : ''}${conv ? overlapLog(tm) : ''} app=${appState()} ${perfInfo()}${conv ? reportWork(BLOCK_FRAMES * 10, Date.now() - t0) : ''}`);
+            if (conv && !p.skipped) watchSpeed(engine, Date.now() - t0, BLOCK_FRAMES * 10);
           }
           pending.push(...out);
           if (pending.some(b => b.length)) play(pending, false);

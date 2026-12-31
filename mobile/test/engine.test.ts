@@ -160,6 +160,20 @@ test('실시간 소리 크기 맞추기: 작은 말소리는 키우고, 잡음�
   assert.ok(peak(n) < 0.01, `잡음 peak ${peak(n)}`);
 });
 
+test('소리 크기 맞추기: 쉬었다 말하면 0.6초에 걸쳐 키우고, 조각 길이(통화 0.5초, 실시간 0.7초)가 달라도 같은 빠르기', async () => {
+  const { InputLevel } = await import('../src/voice/dsp');
+  const gains = (n: number) => {
+    const lv = new InputLevel(), g: number[] = [];
+    for (let k = 0; k * n < 48000; k++) { const y = lv.process(new Float32Array(n).fill(0.09)); for (const v of y) g.push(v / 0.09); }
+    return g;
+  };
+  const a = gains(8000), b = gains(11200);
+  for (const at of [100, 4800, 7999, 9599, 9700, 20000]) {
+    assert.ok(Math.abs(a[at] - b[at]) < 1e-3, `${at}`);
+    assert.ok(Math.abs(a[at] - Math.min(5, 1 + (4 * (at + 1)) / 9600)) < 1e-3, `${at} ${a[at]}`);
+  }
+});
+
 test('치찰음 줄이기: 낮은 소리는 그대로, 갑자기 튀는 높은 소리는 줄임', async () => {
   const { DeEsser } = await import('../src/voice/timbre');
   const sr = 40000;

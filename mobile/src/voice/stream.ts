@@ -14,6 +14,9 @@ export type StreamOptions = {
   silenceRms?: number;    // 이보다 조용하면 변환하지 않고 무음
 };
 
+/** 실시간과 통화가 같이 쓰는 앞 문맥 2초 (12-31 하린님). 바꾸면 GPU·NPU를 준비하는 길이(device.ts SHAPES)도 따라 바뀜 */
+export const CONTEXT_FRAMES = 200;
+
 export class StreamProcessor {
   private pending: Float32Array = new Float32Array(0);
   private history: Float32Array = new Float32Array(0);

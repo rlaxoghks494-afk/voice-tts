@@ -31,9 +31,10 @@ internal object SplitModel {
     else -> false
   }
 
-  fun split(src: File, stage: String): Parts {
-    val head = File(src.parentFile, "${src.nameWithoutExtension}.head.onnx")
-    val tail = File(src.parentFile, "${src.nameWithoutExtension}.tail.onnx")
+  /** tag: 같은 모델을 GPU용과 NPU용으로 함께 열어도 나눈 파일이 겹치지 않게 */
+  fun split(src: File, stage: String, tag: String): Parts {
+    val head = File(src.parentFile, "${src.nameWithoutExtension}.$tag.head.onnx")
+    val tail = File(src.parentFile, "${src.nameWithoutExtension}.$tag.tail.onnx")
     RandomAccessFile(src, "r").use { f ->
       val buf = f.channel.map(FileChannel.MapMode.READ_ONLY, 0, f.length()).order(ByteOrder.LITTLE_ENDIAN)
       val model = fields(buf, 0, buf.limit())

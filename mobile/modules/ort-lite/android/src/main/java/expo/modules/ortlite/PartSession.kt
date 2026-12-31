@@ -10,14 +10,14 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * 모델의 무거운 뒷부분을 GPU나 NPU에서 계산하는 세션 (계산 방식 시험용, 기본은 쓰지 않음).
+ * 모델의 무거운 뒷부분을 GPU나 NPU에서 계산하는 세션 (src/voice/device.ts).
  * 앞부분은 CPU 32비트로 계산해 뒷부분에 넘깁니다. GPU·NPU로 열리지 않으면 CPU로 몰래 바꾸지 않고 오류를 냅니다.
  */
 internal class PartSession(
   private val env: OrtEnvironment, path: String, stage: String, private val device: String, private val threads: Int,
   private val profileDir: File, private val addDevice: (OrtSession.SessionOptions) -> Unit,
 ) : AutoCloseable {
-  private val parts = SplitModel.split(File(path), stage)
+  private val parts = SplitModel.split(File(path), stage, device)
   private val head: OrtSession
   /** 크기별 뒷부분. GPU는 크기가 바뀌어도 하나로 됨 */
   private val tails = HashMap<String, OrtSession>()
