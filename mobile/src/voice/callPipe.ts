@@ -151,7 +151,8 @@ export const overlapLog = (tm: VoiceEngine['lastTiming']) => `${tm.par === undef
 
 /** GPU가 느려져 NPU로 바꿨으면 기록에 남김 (src/voice/device.ts) */
 export function watchSpeed(engine: VoiceEngine, ms: number, blockMs: number) {
-  if (engine.watch?.(ms, blockMs)) callLog(`C npu/gpu slow ms=${ms} block=${blockMs} -> npu/npu`);
+  const why = engine.watch?.(ms, blockMs);
+  if (why) callLog(`C npu/gpu slow ${why} ms=${ms} block=${blockMs} -> npu/npu`);
 }
 
 export class CallPipe {

@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { InferenceSession, Tensor } from 'onnxruntime-node';
 
 import { CallPipe } from '../src/voice/callPipe';
-import { DeviceSession, likeness, speechWindows, testSound } from '../src/voice/device';
+import { DeviceSession, testSound } from '../src/voice/device';
 import { VoiceEngine } from '../src/voice/engine';
 import { Standby } from '../src/voice/standby';
 import { DEFAULT_TONE } from '../src/voice/timbre';
@@ -102,15 +102,4 @@ test('CPU용 모델: 기본은 늘 열려 있고, 쉬게 하면 닫혔다가 통
   assert.equal(s.open, true);
   s.close();
   await assert.rejects(s.run({}));
-});
-
-test('비교용 말소리: 말이 많은 곳을 고르고, 조용한 녹음이면 고르지 않음', () => {
-  const wav = new Float32Array(225 * 160 * 4);
-  wav.set(testSound(225), 225 * 160 * 2);
-  const w = speechWindows(wav, 225);
-  assert.equal(w.length, 1);
-  assert.deepEqual(w[0], testSound(225));
-  assert.equal(speechWindows(new Float32Array(200000), 225).length, 0);
-  assert.ok(Math.abs(likeness(w[0], w[0]) - 1) < 1e-9);
-  assert.ok(Math.abs(likeness(Float32Array.from([1, 0, 1, 0]), Float32Array.from([1, 0, 0, 1]), 2) - 0.5) < 1e-6);
 });

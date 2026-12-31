@@ -12,6 +12,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -30,17 +31,17 @@ class OrtLiteModule : Module() {
     SavedModel(java.io.File(ctx.noBackupFilesDir, "models-saved"), "${android.os.Build.MODEL} ${android.os.Build.HARDWARE}")
   }
   private val sessions = ConcurrentHashMap<Int, OrtSession>()
-  // 계산 방식 시험: 무거운 뒷부분만 GPU·NPU에서 계산하는 모델 (PartSession). 고르지 않으면 비어 있음
+  // 무거운 뒷부분만 GPU·NPU에서 계산하는 모델 (PartSession)
   private val parts = ConcurrentHashMap<Int, PartSession>()
   private val npu by lazy { NpuDevice(env, appContext.reactContext ?: throw CodedException("ERR_NO_CONTEXT", "앱을 찾지 못했습니다", null)) }
-  private val compared = ConcurrentHashMap<Int, List<ByteBuffer>>()
   private val inputs = ConcurrentHashMap<Int, MutableMap<String, OnnxTensor>>()
   private val outputs = ConcurrentHashMap<Int, OrtSession.Result>()
   private val nextId = AtomicInteger(1)
-  // 동시에 계산하는 줄: 0번은 말 분석과 나머지, 1번은 음높이, 2번은 목소리 만들기.
+  // 동시에 계산하는 줄: 0번은 말 분석과 나머지, 1번은 음높이, 2번은 목소리 만들기, 3번은 GPU가 늦을 때 같은 조각을 NPU로 만드는 줄.
   // Expo의 AsyncFunction은 모두 한 줄에서 차례로 불리므로, 어떤 계산도 그 줄에서 하지 않아야 다음 계산이 바로 시작됩니다.
   // (1.0.26은 말 분석을 그 줄에서 해서, NPU로 말 분석을 하면 음높이가 끝날 때까지 기다렸음)
-  private val lanes = List(3) { Executors.newSingleThreadExecutor() }
+  private val lanes = List(4) { Executors.newSingleThreadExecutor() }
+  private val timer = Executors.newSingleThreadScheduledExecutor()
   // 모델마다 마지막 계산의 [시작, 끝] 시각(ms). 정말 겹쳐서 돌았는지 앱 기록에 남기는 데 씀
   private val spans = ConcurrentHashMap<Int, List<Double>>()
 
@@ -118,17 +119,6 @@ class OrtLiteModule : Module() {
       id
     }
 
-    // setInput으로 넣은 입력을 고른 곳과 CPU에서 함께 계산 (비교용). 결과는 partOutput으로 꺼냄 (0=고른 곳, 1=CPU)
-    AsyncFunction("partCompare") { id: Int ->
-      compared[id] = part(id).compare(inputs[id] ?: emptyMap())
-      clearInputs(id)
-    }
-    Function("partOutput") { id: Int, which: Int ->
-      val out = compared[id]?.get(which)?.array() ?: throw CodedException("ERR_NO_OUTPUT", "비교한 결과가 없습니다", null)
-      if (which == 1) compared.remove(id)
-      out
-    }
-
     // 실제로 [GPU·NPU, CPU]에서 한 계산 수. 부른 뒤에는 세지 않음
     AsyncFunction("partPlacement") { id: Int -> part(id).placement() }
 
@@ -175,7 +165,7 @@ class OrtLiteModule : Module() {
       map[name] = tensor
     }
 
-    // lane(0=말 분석과 나머지, 1=음높이, 2=목소리 만들기)이 다르면 동시에 계산함.
+    // lane(0=말 분석과 나머지, 1=음높이, 2=목소리 만들기, 3=이어받는 NPU)이 다르면 동시에 계산함.
     // 2026-12-24에 전부 동시에 돌리고 CPU 공회전까지 껐을 때는 CPU 모델끼리 코어를 다퉈 느려졌습니다. 그래서 공회전은 그대로 두고,
     // 음높이는 남는 코어 2개만 쓰고, CPU에서 만드는 목소리는 다른 계산과 겹치지 않게 부르는 쪽(engine.ts)이 정합니다.
     AsyncFunction("run") { id: Int, shrink: Boolean, lane: Int, promise: Promise ->
@@ -188,7 +178,13 @@ class OrtLiteModule : Module() {
 
     Function("lastRun") { id: Int -> spans[id] ?: emptyList<Double>() }
 
-    OnDestroy { lanes.forEach { it.shutdown() } }
+    // ms 뒤에 끝남. JS 타이머는 앱이 뒤에 있으면 멈추므로 통화 중에도 시간을 잴 수 있게 여기서 잼
+    AsyncFunction("after") { ms: Long, promise: Promise ->
+      timer.schedule({ promise.resolve(null) }, ms, TimeUnit.MILLISECONDS)
+      Unit
+    }
+
+    OnDestroy { lanes.forEach { it.shutdown() }; timer.shutdownNow() }
 
     Function("outputDims") { id: Int, name: String ->
       val t = outputs[id]?.get(name)?.orElse(null) as? OnnxTensor
@@ -239,7 +235,7 @@ class OrtLiteModule : Module() {
       PerfHint.remove(id)
       clearInputs(id)
       clearOutputs(id)
-      compared.remove(id); spans.remove(id)
+      spans.remove(id)
       sessions.remove(id)?.close()
       parts.remove(id)?.close()
     }

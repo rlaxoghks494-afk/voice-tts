@@ -8,6 +8,8 @@ export type ConvertTail = (window: Float32Array, tailFrames: number) => Promise<
 export const JOIN_FRAMES = 10;
 export type StreamOptions = {
   stableJoin?: boolean;
+  /** 방금 변환한 창에서 다음 조각의 앞 문맥에 남기지 않을 [시작, 끝) 샘플 (스피커 메아리) */
+  forget?: () => [number, number][];
   blockFrames?: number;   // 한 번에 변환할 길이 (10ms 단위). 실시간 40 = 0.4초
   contextFrames?: number; // 앞쪽 문맥 길이. 길수록 자연스럽지만 느림
   fadeFrames?: number;    // 크로스페이드 길이
@@ -27,11 +29,13 @@ export class StreamProcessor {
   private fadeOut: number;
   private silence: number;
   private stable: boolean;
+  private forget?: () => [number, number][];
 
   constructor(private convert: ConvertTail, private outHop: number, opts: StreamOptions = {}) {
     this.block = (opts.blockFrames ?? 40) * FRAME_HOP;
     this.context = (opts.contextFrames ?? 100) * FRAME_HOP;
     this.stable = !!opts.stableJoin;
+    this.forget = opts.forget;
     const frames = this.stable ? JOIN_FRAMES : opts.fadeFrames ?? 4;
     this.fadeIn = frames * FRAME_HOP;
     this.fadeOut = frames * outHop;
@@ -109,6 +113,8 @@ export class StreamProcessor {
       const haveFade = window.length - block.length >= this.fadeIn;
       const tailFrames = this.tailOf(window, block);
       converted = await this.convert(window, tailFrames);
+      const cut = window.length - this.history.length;
+      for (const [a, b] of this.forget?.() ?? []) this.history.fill(0, Math.max(0, a - cut), Math.max(0, b - cut));
       converted = fit(converted, tailFrames * this.outHop);
       if (!haveFade) converted = concat([new Float32Array(this.fadeOut), converted]);
     }

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import * as path from 'node:path';
 import { InferenceSession, Tensor } from 'onnxruntime-node';
 
-import { applyDevices, DEFAULT_CHOICE, NPU_ONLY, SHAPES, startDevices, testSound, type Device, type PartLike } from '../src/voice/device';
+import { SHAPES, startDevices, testSound, type Device, type PartLike } from '../src/voice/device';
 import { VoiceEngine } from '../src/voice/engine';
 
 const dir = path.join(__dirname, 'fixtures');
@@ -13,15 +13,15 @@ const open = (f: string) => InferenceSession.create(path.join(dir, f));
 type Where = 'cpu' | 'vec' | 'gpu' | 'npu';
 async function setup() {
   /** 곳마다 계산한 횟수, 연 것과 닫은 것, 오류를 낼 곳 */
-  const n = { cpu: 0, vec: 0, gpu: 0, npu: 0, opened: 0, closed: 0, fail: new Set<Where>() };
-  const count = (s: InferenceSession, k: Where) => ({ run: async (f: any) => { if (n.fail.has(k)) throw new Error('멈춤'); n[k]++; return s.run(f); } });
+  const n = { cpu: 0, vec: 0, gpu: 0, npu: 0, opened: 0, closed: 0, fail: new Set<Where>(), slow: new Set<Where>(), limits: [] as number[] };
+  const count = (s: InferenceSession, k: Where) => ({ run: async (f: any) => { if (n.fail.has(k)) throw new Error('멈춤'); n[k]++; if (n.slow.has(k)) await new Promise((r) => setTimeout(r, 300)); return s.run(f); } });
   const e = new VoiceEngine(Tensor as any, count(await open('contentvec.onnx'), 'cpu') as any, await open('swift.onnx') as any, count(await open('voice.onnx'), 'cpu') as any, { name: 't', sr: 40000 });
   const part = (cpuOnly?: Where) => async (stage: 'vec' | 'voice', device: Device): Promise<PartLike> => {
     n.opened++;
     const k = stage === 'vec' ? 'vec' : device;
     return {
       ...count(await open(stage === 'vec' ? 'contentvec.onnx' : 'voice.onnx'), k) as any,
-      compare: async () => ({ there: new Float32Array(16).fill(0.5), cpu: new Float32Array(16).fill(0.5) }), placement: async () => [k === cpuOnly ? 0 : 5, 3], close: () => { n.closed++; },
+      after: (ms: number) => { n.limits.push(ms); return n.slow.has('gpu') ? Promise.resolve() : new Promise(() => {}); }, placement: async () => [k === cpuOnly ? 0 : 5, 3], close: () => { n.closed++; },
     };
   };
   const reset = () => { n.cpu = n.vec = n.gpu = n.npu = 0; };
@@ -34,35 +34,62 @@ test('준비하는 길이는 앞 문맥 2초 + 통화 0.75초·실시간 0.7초'
   assert.deepEqual(SHAPES, [{ window: 275, tail: 85 }, { window: 270, tail: 80 }]);
 });
 
-test('NPU + GPU: 통화·실시간 길이는 고른 곳에서만 계산하고, 결과와 기록이 맞음', async () => {
-  const { e, part, reset, used } = await setup();
+test('NPU + GPU: 통화·실시간 길이는 GPU와 NPU에서만 계산하고, 결과와 기록이 맞음', async () => {
+  const { e, n, part, reset, used } = await setup();
   const before = await call(e);
   assert.equal(e.lastTiming.on, undefined);
-  const m = await applyDevices(e, DEFAULT_CHOICE, part());
-  assert.deepEqual([m.choice, m.missing, m.parts.vec!.there, m.parts.voice!.cpu, m.source], [DEFAULT_CHOICE, null, 5, 3, 'test']);
-  assert.ok(m.parts.voice!.match > 0.9999);
+  assert.deepEqual(await startDevices(e, part()), { voice: 'gpu', missing: null });
   reset();
   for (const s of SHAPES) { await call(e, s); assert.equal(e.lastTiming.on, 'npu/gpu'); }
   assert.deepEqual(used(), [0, 2, 2, 0]);
+  assert.deepEqual(n.limits, [375, 350]); // 조각 0.75초·0.7초의 절반
   assert.deepEqual(await call(e), before);
 });
 
-test('NPU + NPU: GPU는 열지 않고, 준비하지 않은 길이만 CPU', async () => {
-  const { e, n, part, reset, used } = await setup();
-  await applyDevices(e, NPU_ONLY, part());
-  assert.equal(n.opened, 2);
-  reset();
+test('GPU가 제때 못 끝내면 그 조각부터 NPU가 만들고, 통화가 끝날 때까지 NPU. 첫 조각은 원래 느려서 바꾸지 않음', async () => {
+  const { e, n, part } = await setup();
+  const before = await call(e);
+  await startDevices(e, part());
+  e.hold(true);
+  n.slow.add('gpu');
+  const t0 = Date.now();
+  assert.deepEqual(await call(e), before); // 첫 조각: 기다리지 않고 NPU 것을 쓰지만 GPU로 계속함
+  assert.deepEqual([e.lastTiming.on, e.watch(300, 750)], ['npu/npu~', '']);
+  n.slow.clear();
   await call(e);
-  assert.equal(e.lastTiming.on, 'npu/npu');
-  await call(e, { window: 100, tail: 60 });
-  assert.equal(e.lastTiming.on, 'cpu/cpu');
-  assert.deepEqual(used(), [2, 1, 0, 1]);
+  assert.equal(e.lastTiming.on, 'npu/gpu');
+  n.slow.add('gpu');
+  assert.deepEqual(await call(e), before);
+  assert.deepEqual([e.lastTiming.on, e.watch(500, 750), e.watch(200, 750)], ['npu/npu~', 'voice>375', '']);
+  n.slow.clear(); n.gpu = 0;
+  for (let i = 0; i < 3; i++) { await call(e); assert.equal(e.lastTiming.on, 'npu/npu~'); }
+  assert.equal(n.gpu, 0);
+  e.hold(false); e.hold(true);
+  await call(e);
+  assert.equal(e.lastTiming.on, 'npu/gpu');
+  assert.ok(Date.now() - t0 < 5000);
+});
+
+test('이어받은 뒤에 GPU 오류가 늦게 나도 소리는 그대로, 다음부터 NPU', async () => {
+  const { e, n, part } = await setup();
+  const before = await call(e), why: string[] = [];
+  await startDevices(e, async (stage, device) => {
+    const p = await part()(stage, device);
+    if (stage !== 'voice' || device !== 'gpu') return p;
+    let runs = 0;
+    return { ...p, after: async () => {}, run: async (f) => { if (++runs <= SHAPES.length) return p.run(f); await new Promise((r) => setTimeout(r, 200)); throw new Error('늦은 오류'); } };
+  }, (s, d, w, next) => why.push(`${s} ${d} ${w} ${next}`));
+  assert.deepEqual(await call(e), before);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual([why, n.closed], [['voice gpu 늦은 오류 npu'], 1]);
+  assert.deepEqual(await call(e), before);
+  assert.equal(e.lastTiming.on, 'npu/npu!');
 });
 
 test('NPU + GPU에서 GPU가 멈추면 NPU가, NPU도 멈추면 CPU가 같은 소리로 이어 감', async () => {
   const { e, n, part } = await setup();
   const before = await call(e), why: string[] = [];
-  await startDevices(e, DEFAULT_CHOICE, part(), (s, d, w, next) => why.push(`${s} ${d} ${w} ${next}`));
+  await startDevices(e, part(), (s, d, w, next) => why.push(`${s} ${d} ${w} ${next}`));
   n.fail.add('gpu');
   assert.deepEqual(await call(e), before);
   assert.equal(e.lastTiming.on, 'npu/npu!');
@@ -78,42 +105,38 @@ test('NPU + GPU에서 GPU가 멈추면 NPU가, NPU도 멈추면 CPU가 같은 �
   assert.equal(n.closed, 3);
 });
 
-test('GPU가 연달아 느릴 때만 NPU로 바뀌고, 통화가 끝날 때까지 그대로, 다음 통화는 다시 GPU', async () => {
+test('조각 전체가 한 번 크게 늦거나 점점 느려지면 다음 조각부터 NPU. 폰 기록의 평소 값으로는 바뀌지 않음', async () => {
   const { e, n, part } = await setup();
-  await startDevices(e, DEFAULT_CHOICE, part());
-  e.hold(true);
+  await startDevices(e, part());
+  // 폴드8 1.0.26 통화 기록 (첫 조각 735ms, 뜨거울 때 588·572·512ms)
+  for (const times of [[735, 342, 324, 393, 366, 376], [588, 359, 417, 466, 387, 400, 572, 512]]) {
+    e.hold(false); e.hold(true);
+    await call(e);
+    for (const ms of times) assert.equal(e.watch(ms, 750), '');
+  }
+  assert.equal(e.watch(640, 750), 'one');
+  await call(e); assert.equal(e.lastTiming.on, 'npu/npu~');
+  e.hold(false); e.hold(true);
   await call(e);
-  // 폴드8 기록에서 본 값: 첫 조각 735ms, 뜨거울 때 최대 588ms → 바뀌지 않음
-  for (const ms of [735, 342, 588, 572, 700, 500]) assert.equal(e.watch(ms, 750), false);
-  assert.equal(e.watch(700, 750), false);
-  assert.equal(e.watch(650, 750), true);
-  for (let i = 0; i < 3; i++) { await call(e); assert.equal(e.lastTiming.on, 'npu/npu~'); assert.equal(e.watch(200, 750), false); }
-  n.fail.add('npu'); // 바꾼 NPU가 멈추면 CPU가 아니라 다시 GPU
-  await call(e);
-  await call(e);
+  assert.deepEqual([600, 480, 560, 590].map((ms) => e.watch(ms, 750)), ['', '', '', 'avg3=543'].map((x) => x));
+  n.fail.add('npu'); // 바꾼 NPU가 멈추면 다시 GPU
+  await call(e); await call(e);
   assert.equal(e.lastTiming.on, 'npu/gpu');
-  n.fail.clear();
-  const b = await setup();
-  await startDevices(b.e, DEFAULT_CHOICE, b.part());
-  await call(b.e); b.e.watch(700, 750); b.e.watch(700, 750);
-  await call(b.e); assert.equal(b.e.lastTiming.on, 'npu/npu~');
-  b.e.hold(false); b.e.hold(true);
-  await call(b.e); assert.equal(b.e.lastTiming.on, 'npu/gpu');
 });
 
 test('GPU가 켜지지 않으면 NPU + NPU, 이어받을 NPU가 없으면 GPU만, 말 분석이 안 되면 CPU', async () => {
   for (const [bad, on] of [['gpu', 'npu/npu'], ['npu', 'npu/gpu']] as const) {
     const { e, n, part } = await setup();
-    const r = await startDevices(e, DEFAULT_CHOICE, part(bad));
+    const r = await startDevices(e, part(bad));
     assert.equal(r!.missing!.device, bad);
     assert.match(r!.missing!.why, /CPU에서 계산/);
     assert.equal(n.closed, 1);
     await call(e);
     assert.equal(e.lastTiming.on, on);
   }
-  for (const start of [startDevices, applyDevices]) {
+  {
     const { e, n, part } = await setup();
-    await assert.rejects(start(e, DEFAULT_CHOICE, part('vec')), /CPU에서 계산/);
+    await assert.rejects(startDevices(e, part('vec')), /CPU에서 계산/);
     assert.equal(n.closed, n.opened);
     await call(e);
     assert.equal(e.lastTiming.on, undefined);
@@ -123,10 +146,10 @@ test('GPU가 켜지지 않으면 NPU + NPU, 이어받을 NPU가 없으면 GPU만
 test('앱을 켤 때: 준비하는 동안에도 엔진은 CPU로 그대로 쓰이고, 다 되면 바뀜. 글 읽기처럼 긴 소리는 CPU', async () => {
   const { e, part, reset, used } = await setup();
   const before = await call(e);
-  const job = startDevices(e, DEFAULT_CHOICE, part());
+  const job = startDevices(e, part());
   assert.deepEqual(await call(e), before);
   assert.equal(e.lastTiming.on, undefined);
-  assert.deepEqual(await job, { choice: DEFAULT_CHOICE, missing: null });
+  assert.deepEqual(await job, { voice: 'gpu', missing: null });
   assert.deepEqual(await call(e), before);
   assert.equal(e.lastTiming.on, 'npu/gpu');
   reset();
@@ -136,7 +159,7 @@ test('앱을 켤 때: 준비하는 동안에도 엔진은 CPU로 그대로 쓰�
 
 test('앱을 켤 때: 그사이 모델을 바꾸면 연 것을 모두 닫고 버림', async () => {
   const { e, n, part } = await setup();
-  assert.equal(await startDevices(e, DEFAULT_CHOICE, part(), undefined, () => false), null);
+  assert.equal(await startDevices(e, part(), undefined, () => false), null);
   assert.deepEqual([n.closed, n.opened > 0], [n.opened, true]);
-  await assert.rejects(startDevices(e, DEFAULT_CHOICE, async () => { throw new Error('NPU 없음'); }), /NPU 없음/);
+  await assert.rejects(startDevices(e, async () => { throw new Error('NPU 없음'); }), /NPU 없음/);
 });

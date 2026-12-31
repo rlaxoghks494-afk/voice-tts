@@ -128,7 +128,9 @@ export type ConvertOptions = {
    *  폭 안의 높이(물음표·감탄 포함)는 그대로 (12-30 하린님) */
   pitchCap?: number; // 등록 목소리 평소 높이(Hz)
   /** 메아리 막기 (실시간 스피커): 들어온 음높이(Hz 중앙값)·유성음 수를 보고 true면 변환하지 않고 무음 */
-  isEcho?: (inHz: number, voiced: number) => boolean;
+  isEcho?: (inHz: number, voiced: number, f0: Float32Array, from: number, wav: Float32Array) => boolean;
+  /** 내보낼 곳 가운데 일부만 스피커 메아리면 그 [시작, 끝) 프레임. 그곳만 무음으로 내보냄 (src/voice/echo.ts) */
+  echoParts?: (f0: Float32Array, from: number, wav: Float32Array) => [number, number][];
   /** 실시간: 조각 사이 음높이 이어 주기 */
   pitchTracker?: PitchTracker;
   /** 내 목소리의 높이·억양 폭. 누가 말하든 여기에 맞춥니다 */
@@ -252,15 +254,15 @@ export class VoiceEngine extends PitchReader {
 
   /** 모델을 연 그대로의 CPU 계산. 계산 방식이 준비되기 전이나 다른 곳이 안 될 때 씀 */
   readonly cpu: { vec: SessionLike; voice: SessionLike };
-  private devices: { vec?: SessionLike & { on: string }; voice?: SessionLike & { on: string; watch?(ms: number, blockMs: number): boolean; restart?(): void; covered?: boolean } } = {};
+  private devices: { vec?: SessionLike & { on: string }; voice?: SessionLike & { on: string; watch?(ms: number, blockMs: number): string; restart?(): void; covered?: boolean } } = {};
   /** 통화·실시간 동안 true: 오류가 나도 끊기지 않게 CPU용 모델을 열어 둠 (GPU·NPU를 골랐을 때만 뜻이 있음, src/voice/standby.ts) */
   hold(on: boolean) {
     if (on) this.devices.voice?.restart?.();
     (this.cpu.vec as { hold?(on: boolean): void }).hold?.(on);
     (this.cpu.voice as { hold?(on: boolean): void }).hold?.(on && !this.devices.voice?.covered);
   }
-  /** 통화·실시간 조각 하나를 만든 전체 시간. GPU가 느려서 다음 조각부터 NPU로 바꿨으면 true (src/voice/device.ts) */
-  watch(ms: number, blockMs: number) { return !!this.devices.voice?.watch?.(ms, blockMs); }
+  /** 통화·실시간 조각 하나를 만든 전체 시간. GPU가 느려서 NPU로 바꿨으면 그 이유 (src/voice/device.ts) */
+  watch(ms: number, blockMs: number) { return this.devices.voice?.watch?.(ms, blockMs) ?? ''; }
   /** 계산 방식 고르기 (src/voice/device.ts). 빈 값이면 전부 CPU로 돌아가고, 켜 두었던 것은 닫음 */
   setDevices(d: VoiceEngine['devices']) {
     for (const s of [this.devices.vec, this.devices.voice]) { try { s?.close?.(); } catch { /* 이미 닫힘 */ } }
@@ -297,11 +299,8 @@ export class VoiceEngine extends PitchReader {
     return sum / m.k;
   }
 
-  /** 말 분석 특징의 폭 (마지막 변환 기준) */
-  featWidth = 0;
-
-  /** 녹음에서 말소리가 있는 프레임의 말 분석 특징만 모읍니다 (10초씩, 최대 3분). all이면 조용한 프레임도 모두 */
-  async speechFeatures(wav16k: Float32Array, all = false): Promise<{ data: Float32Array; n: number; c: number }> {
+  /** 녹음에서 말소리가 있는 프레임의 말 분석 특징만 모읍니다 (10초씩, 최대 3분).*/
+  async speechFeatures(wav16k: Float32Array): Promise<{ data: Float32Array; n: number; c: number }> {
     const T = this.Tensor;
     const step = 10 * 16000;
     const parts: Float32Array[] = [];
@@ -324,7 +323,7 @@ export class VoiceEngine extends PitchReader {
         let e = 0;
         const a = f * FRAME_HOP * 2;
         for (let k = 0; k < FRAME_HOP * 2 && a + k < x.length; k++) e += x[a + k] * x[a + k];
-        if (!all && Math.sqrt(e / (FRAME_HOP * 2)) < peak * 0.1) continue;
+        if (Math.sqrt(e / (FRAME_HOP * 2)) < peak * 0.1) continue;
         parts.push(d.slice(f * c, f * c + c));
         n++;
       }
@@ -339,7 +338,9 @@ export class VoiceEngine extends PitchReader {
   /** par: 말 분석과 음높이가 실제로 겹친 시간, ahead: 이 조각의 말 분석이 앞 조각의 목소리 만들기와 겹친 시간 */
   lastTiming: { vec: number; index: number; mine: number; pitch: number; voice: number; on?: string; par?: number; ahead?: number } = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
   /** 마지막 변환의 음높이 (실시간 기록용): 들어온 높이·내보낸 높이(Hz, 내보낼 구간 중앙값), 유성음 프레임 수, 숨소리라 건너뜀 */
-  lastPitch = { inHz: 0, outHz: 0, voiced: 0, skipped: false, echo: false };
+  lastPitch = { inHz: 0, outHz: 0, outLo: 0, outHi: 0, voiced: 0, skipped: false, echo: false, echoParts: [] as [number, number][] };
+  /** 마지막으로 변환한 창의 길이 (샘플) */
+  lastWindow = 0;
   /** 변환한 횟수 (무음 조각은 안 셈) */
   converts = 0;
 
@@ -383,7 +384,6 @@ export class VoiceEngine extends PitchReader {
     tm.vec = Date.now() - start;
     let t0 = start;
     const [, t50, c] = vecOut.dims;
-    this.featWidth = c;
     let feats50 = vecOut.data as Float32Array;
     const orig50 = feats50;
     const indexRate = opts.indexRate ?? DEFAULT_INDEX_RATE;
@@ -447,12 +447,15 @@ export class VoiceEngine extends PitchReader {
     }
     const tail = Math.min(t, opts.tailFrames ?? t);
     this.converts++;
-    const med = (from: number) => { const v: number[] = []; for (let i = from; i < t; i++) if (f0[i] > 0) v.push(f0[i]); v.sort((a, b) => a - b); return { hz: v.length ? Math.round(v[v.length >> 1]) : 0, n: v.length }; };
+    this.lastWindow = wav16k.length;
+    const med = (from: number) => { const v: number[] = []; for (let i = from; i < t; i++) if (f0[i] > 0) v.push(f0[i]); v.sort((a, b) => a - b); const at = (q: number) => (v.length ? Math.round(v[Math.floor(q * (v.length - 1))]) : 0); return { hz: v.length ? Math.round(v[v.length >> 1]) : 0, n: v.length, lo: at(0.1), hi: at(0.9) }; };
     const inP = med(t - tail);
-    this.lastPitch = { inHz: inP.hz, outHz: 0, voiced: inP.n, skipped: false, echo: false };
+    this.lastPitch = { inHz: inP.hz, outHz: 0, outLo: 0, outHi: 0, voiced: inP.n, skipped: false, echo: false, echoParts: [] };
     // 숨소리·바람 소리 막기 (실시간·통화): 내보낼 구간과 그 앞 0.3초에 음높이가 하나도 없으면(말소리가 아님) 변환하지 않고 무음.
     // 앞 0.3초를 같이 보는 건 말끝 무성음(ㅅ·ㅎ)을 지키려고. 구간 끝 0.1초는 다음 조각이 다시 만들어서 말 시작 자음도 안 잘림 (12-30 하린님)
-    if (opts.isEcho && inP.hz > 0 && opts.isEcho(inP.hz, inP.n)) { this.lastPitch.skipped = true; this.lastPitch.echo = true; return new Float32Array(tail * this.outHop); }
+    if (opts.isEcho && inP.hz > 0 && opts.isEcho(inP.hz, inP.n, f0, t - tail, wav16k)) { this.lastPitch.skipped = true; this.lastPitch.echo = true; return new Float32Array(tail * this.outHop); }
+    const echoes = opts.echoParts?.(f0, t - tail, wav16k) ?? [];
+    this.lastPitch.echoParts = echoes;
     if (opts.skipUnvoiced) {
       let voiced = 0;
       for (let i = Math.max(0, t - tail - 30); i < t; i++) if (f0[i] > 0) voiced++;
@@ -475,7 +478,8 @@ export class VoiceEngine extends PitchReader {
       for (let i = 0; i < f0.length; i++) f0[i] *= k;
     }
     if (opts.pitchCap) f0.set(capPitch(f0, opts.pitchCap * Math.pow(2, (opts.semitones ?? 0) / 12)));
-    this.lastPitch.outHz = med(t - tail).hz;
+    const outP = med(t - tail);
+    this.lastPitch.outHz = outP.hz; this.lastPitch.outLo = outP.lo; this.lastPitch.outHi = outP.hi;
     // 자음 보호 (Applio/RVC의 protect): 인덱스로 섞은 소리 조각은 ㅅ·ㅊ·ㅎ 같은 무성 자음을
     // 뭉개뜨립니다. 음높이가 없는(무성) 프레임은 원래 말 분석 결과를 더 많이 씁니다.
     const protect = opts.protect ?? DEFAULT_PROTECT;
@@ -506,7 +510,17 @@ export class VoiceEngine extends PitchReader {
     if (this.devices.vec || this.devices.voice) tm.on = `${on}/${this.devices.voice?.on ?? 'cpu'}`;
     const audio = out.audio.data as Float32Array;
     const want = tail * this.outHop;
-    return audio.length > want ? audio.slice(audio.length - want) : Float32Array.from(audio);
+    const y = audio.length > want ? audio.slice(audio.length - want) : Float32Array.from(audio);
+    for (const [a, b] of echoes) mute(y, (a - (t - tail)) * this.outHop, (b - (t - tail)) * this.outHop, this.outHop);
+    return y;
+  }
+}
+
+/** [a, b)를 무음으로. 앞뒤 fade만큼은 서서히 줄이고 키워 딱 소리가 나지 않게 */
+function mute(y: Float32Array, a: number, b: number, fade: number) {
+  for (let i = Math.max(0, a); i < Math.min(y.length, b); i++) {
+    const edge = Math.min(a <= 0 ? 1 : (i - a) / fade, b >= y.length ? 1 : (b - 1 - i) / fade);
+    y[i] *= Math.max(0, 1 - edge);
   }
 }
 
