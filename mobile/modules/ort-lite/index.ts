@@ -16,8 +16,7 @@ type Native = {
   lastFast(): boolean;
   inputNames(id: number): string[];
   setInput(id: number, name: string, type: string, dims: number[], data: Float32Array | BigInt64Array): void;
-  run(id: number, shrink: boolean): Promise<string[]>;
-  runOn(id: number, shrink: boolean, lane: number): Promise<string[]>;
+  run(id: number, shrink: boolean, lane: number): Promise<string[]>;
   lastRun(id: number): number[];
   outputDims(id: number): number[];
   outputDims(id: number, name: string): number[];
@@ -111,7 +110,7 @@ export class Session {
   private async runNow(feeds: Record<string, Tensor>) {
     const n = getNative();
     for (const [name, t] of Object.entries(feeds)) n.setInput(this.id, name, t.type, [...t.dims], t.data);
-    const names = await (this.lane ? n.runOn(this.id, isLong(feeds), this.lane) : n.run(this.id, isLong(feeds)));
+    const names = await n.run(this.id, isLong(feeds), this.lane);
     this.span = n.lastRun(this.id);
     const out: Record<string, { data: Float32Array; dims: number[] }> = {};
     for (const name of names) {
