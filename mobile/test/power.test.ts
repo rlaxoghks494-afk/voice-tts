@@ -104,3 +104,15 @@ test('새 엔진을 열면 남아 있던 예전 엔진은 내림. 통화 중인 
   b.hold(false); await tick(5);
   assert.equal(count(), 4);
 });
+
+test('켜는 도중에 앱을 떠나도 모두 내림: 끝나 가던 계산이 CPU용 모델을 다시 열어 둔 채 남지 않음', async () => {
+  // 폰에서는 앱이 뒤에 있으면 JS 타이머가 멈춰서, 30초 뒤 닫기에 기대면 계속 열려 있음
+  for (let wait = 0; wait < 60; wait += 3) {
+    const { make, power, pass, settled, count } = await setup();
+    power.attach(await make());
+    power.set({ front: false });
+    await tick(wait);
+    await pass(); await settled(1); await tick(20);
+    assert.equal(count(), 0, `켜기 시작하고 ${wait}ms 뒤`);
+  }
+});
