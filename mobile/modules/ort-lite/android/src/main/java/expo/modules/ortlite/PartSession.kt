@@ -59,8 +59,12 @@ internal class PartSession(
     }
   }
 
+  /** 마지막 계산에서 앞부분(CPU)이 끝난 때 (System.nanoTime, 앱 기록용) */
+  @Volatile var headDone = 0L
+    private set
+
   @Synchronized fun run(feeds: Map<String, OnnxTensorLike>): OrtSession.Result =
-    head.run(feeds).use { h -> cutsOf(h).let { tail(it).run(it) } }.also { cache?.worked() }
+    head.run(feeds).use { h -> headDone = System.nanoTime(); cutsOf(h).let { tail(it).run(it) } }.also { cache?.worked() }
 
   /** 뒷부분을 실제로 어디서 계산했는지 센 뒤 재기를 끝냅니다: [GPU·NPU에서 한 계산 묶음, CPU로 넘어간 계산] */
   @Synchronized fun placement(): List<Int> {

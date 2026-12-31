@@ -22,6 +22,18 @@ export const CONTEXT_FRAMES = 200;
 export const CALL_BLOCK = 75;
 export const REALTIME_BLOCK = 100;
 
+/** 이만큼(초)까지는 보통 늦기라 그대로 둠: 계산 0.3~0.6초 + 재생 여유 0.3초 */
+const NORMAL_DELAY = 1;
+/** 실시간이 밀렸을 때 따라잡기 (12-31 유인나님): 말이 없어 변환하지 않은 조각에서, 늦어진 만큼만 뒤쪽의 완전한 무음을 잘라 냅니다.
+ *  값이 정확히 0인 곳만 자르므로 작은 자음·받침·숨소리나 앞말의 끝은 남습니다. late: 이 조각이 나갈 때까지 늦어진 시간(초) */
+export function catchUp(quiet: Float32Array, sr: number, late: number): Float32Array {
+  const extra = Math.round((late - NORMAL_DELAY) * sr);
+  if (extra < 0.2 * sr) return quiet;
+  let end = quiet.length;
+  while (end > 0 && end > quiet.length - extra && quiet[end - 1] === 0) end--;
+  return quiet.subarray(0, end);
+}
+
 export class StreamProcessor {
   private pending: Float32Array = new Float32Array(0);
   private history: Float32Array = new Float32Array(0);

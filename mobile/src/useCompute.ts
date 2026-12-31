@@ -4,8 +4,10 @@ import { AppState, Platform } from 'react-native';
 import { callLog, perfInfo } from './voice/callLog';
 import { startDevices } from './voice/device';
 import type { VoiceEngine } from './voice/engine';
-import { after, beginCompute, endCompute, openPart } from './voice/model';
+import { load16k } from './voice/load';
+import { after, beginCompute, checkedQuality, endCompute, openPart, registrationUri, saveQuality } from './voice/model';
 import { Power } from './voice/power';
+import { QualityCheck } from './voice/quality';
 
 /** CPU로 바로 쓸 수 있게 두고, 뒤에서 NPU, GPU 순서로 켜서 바꿔 끼웁니다 (src/voice/device.ts).
  *  고르는 화면은 없고, 켜졌는지와 안 켜진 이유는 버전을 길게 눌러 보내는 기록에 'C'로 남습니다 (12-31 하린님) */
@@ -15,8 +17,13 @@ async function start(engine: VoiceEngine, alive: () => boolean) {
     const rest = beginCompute();
     if (rest) { callLog(`C stay cpu: ${rest}`); return; }
     callLog('C npu/gpu start'); // 도중에 앱이 꺼지면 여기까지 기록에 남게
+    // 업데이트하거나 목소리 모델을 바꾼 뒤 처음 한 번만 CPU와 음질을 비교. 그 뒤에는 그때 결과를 기록에 다시 적음
+    const before = checkedQuality();
+    if (before) callLog(`C checked ${before}`);
+    const quality = before ? null : new QualityCheck(engine, { log: callLog, speech: async () => { const uri = registrationUri(); return uri ? load16k(uri) : null; } });
     const r = await startDevices(engine, openPart, (stage, device, why, next) => callLog(`C ${stage} ${device} broken ${why} -> ${next}`), alive,
-      () => callLog(`C npu/npu on ms=${Date.now() - t0}`));
+      () => callLog(`C npu/npu on ms=${Date.now() - t0}`), quality?.judge);
+    if (r && !r.missing && quality?.complete) saveQuality(quality.lines.join(', '));
     if (r?.missing) callLog(`C voice ${r.missing.device} missing ${r.missing.why}`);
     if (r) callLog(`C npu/${r.voice} on ms=${Date.now() - t0} ${perfInfo()}`);
   } catch (e: any) {

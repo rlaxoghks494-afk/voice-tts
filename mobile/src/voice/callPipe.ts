@@ -3,6 +3,7 @@ import { fromByteArray, toByteArray } from 'base64-js';
 import { concat, InputLevel, resample, NoiseGate } from './dsp';
 import { PitchTracker, type ConvertOptions, type VoiceEngine } from './engine';
 import { CONTEXT_FRAMES, JOIN_FRAMES, StreamProcessor } from './stream';
+import { RunSummary } from './summary';
 import { Brightness, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
 
 export type Packet = { key: string; seq: number; rate?: number; pcm: string; phone?: boolean; mic?: string };
@@ -146,8 +147,9 @@ export function quiet(pcm: string) {
   return Math.sqrt(s / Math.max(1, x.length)) < 0.008 * 32768; // 1.0.5 값 (약 -42dB). 0.003으로 낮췄더니 잡음 섞인 말 사이를 못 건너뛰어 밀리다 말소리가 버려졌음 (12-28 되돌림)
 }
 
+/** hw=이 조각을 CPU/GPU/NPU가 실제로 계산한 ms (겹친 시간도 각각 셈), both=GPU가 늦어 NPU도 같은 조각을 만듦 */
 /** 앱 기록용: par=말 분석과 음높이가 겹친 ms, ahead=앞 조각의 목소리를 만드는 동안 미리 한 말 분석이 겹친 ms */
-export const overlapLog = (tm: VoiceEngine['lastTiming']) => `${tm.par === undefined ? '' : ` par=${tm.par}`}${tm.ahead === undefined ? '' : ` ahead=${tm.ahead}`}`;
+export const overlapLog = (tm: VoiceEngine['lastTiming']) => `${tm.par === undefined ? '' : ` par=${tm.par}`}${tm.ahead === undefined ? '' : ` ahead=${tm.ahead}`}${tm.hw && tm.hw.cpu + tm.hw.gpu + tm.hw.npu ? ` hw=${Math.round(tm.hw.cpu)}/${Math.round(tm.hw.gpu)}/${Math.round(tm.hw.npu)}` : ''}${tm.both ? ' both' : ''}`;
 
 /** GPU가 느려져 NPU로 바꿨으면 기록에 남김 (src/voice/device.ts) */
 export function watchSpeed(engine: VoiceEngine, ms: number, blockMs: number) {
@@ -168,6 +170,9 @@ export class CallPipe {
 
   reset(key: string) {
     if (this.convert) this.engine?.hold?.(false); // 통화가 끝나면 CPU용 모델은 닫아도 됨 (GPU·NPU를 골랐을 때)
+    const sum = this.sum.text();
+    if (sum) callLog(`A ${sum}`);
+    this.sum = new RunSummary();
     this.lastMic = ''; // 새 연결이면 마이크도 다시 기록
     this.key = key;
     this.line = [];
@@ -180,6 +185,7 @@ export class CallPipe {
   private waiting = 0;
 
   private lastMic = '';
+  private sum = new RunSummary();
   push(packet: Packet, settings: CallSettings) {
     const { key, seq, pcm, rate = 48000, phone = false, mic = '' } = packet;
     // 쓰는 마이크가 바뀌면 통화 기록에 남김 (블루투스 마이크 옵션·이어폰 연결, 폰에서만 확인 가능)
@@ -201,7 +207,9 @@ export class CallPipe {
         // (말소리를 버리면 "여/전히/끈/ㅎ키"처럼 음절이 빠져서)
         if (this.convert && this.chunk !== want) this.convert = undefined; // 조각 길이를 바꾸면 새로
         // 1.0.5 방식: 0.75초 묶음에서도 밀리면 조용한 조각을 건너뜀 (1.0.6에서 모으는 중엔 안 건너뛰게 했더니 못 따라잡고 쌓였음, 12-28 되돌림)
+        this.sum.waited(this.waiting);
         if (this.convert && (this.waiting >= 5 || (this.waiting >= 1 && quiet(pcm)))) {
+          this.sum.skipped(this.waiting >= 5 ? 'speech' : 'quiet');
           callLog(`${phone ? 'P' : 'A'} #${seq} wait=${this.waiting} skip=${this.waiting >= 5 ? 'speech' : 'quiet'}`);
           this.deliver(key, seq, (await this.convert.skip(seq, pcm, rate, this.waiting < 5)) ?? new Uint8Array(rate));
           return;
@@ -215,8 +223,10 @@ export class CallPipe {
         const tm = (settings.engine as { lastTiming?: VoiceEngine['lastTiming'] }).lastTiming ?? { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
         const ms = Date.now() - t0;
         const hint = tm.vec ? reportWork(this.chunk * 10, ms) : ''; // 모으기만 한 조각은 빼고 실제로 변환한 조각만
+        const perf = perfInfo();
+        if (tm.vec) this.sum.add(ms, tm, perf);
         // 단계별 시간(말 분석/인덱스/내 조각/음높이/목소리)과 앱이 앞에 있는지(active)·뒤에 있는지(background)
-        callLog(`${phone ? 'P' : 'A'} #${seq} wait=${this.waiting} ms=${ms}${quiet(pcm) ? ' q' : ''} | vec=${tm.vec} idx=${tm.index} mine=${tm.mine} f0=${tm.pitch} voice=${tm.voice}${tm.on ? ` on=${tm.on}` : ''}${overlapLog(tm)} app=${appState()} ${perfInfo()}${hint}`);
+        callLog(`${phone ? 'P' : 'A'} #${seq} wait=${this.waiting} ms=${ms}${quiet(pcm) ? ' q' : ''} | vec=${tm.vec} idx=${tm.index} mine=${tm.mine} f0=${tm.pitch} voice=${tm.voice}${tm.on ? ` on=${tm.on}` : ''}${overlapLog(tm)} app=${appState()} ${perf}${hint}`);
         if (tm.vec) watchSpeed(settings.engine, ms, this.chunk * 10);
         if ('lastTiming' in settings.engine) settings.engine.lastTiming = { vec: 0, index: 0, mine: 0, pitch: 0, voice: 0 };
         if (key === this.key) this.deliver(key, seq, result);
