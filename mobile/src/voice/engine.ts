@@ -276,9 +276,9 @@ export class VoiceEngine extends PitchReader {
   held = false;
   /** 통화나 실시간이 끝났을 때 (src/voice/power.ts) */
   onRelease?: () => void;
-  private standbys() { return [this.cpu.vec, this.f0, this.cpu.voice, this.index] as ({ rest?(on: boolean): Promise<void> } | null)[]; }
+  private standbys() { return [this.cpu.vec, this.f0, this.cpu.voice, this.index] as ({ rest?(on: boolean, asleep?: boolean): Promise<void> } | null)[]; }
   /** 모델을 모두 메모리에서 내림. 그래도 변환을 부르면 그때 CPU용을 다시 열어 계산함 */
-  sleep() { this.setDevices({}); for (const s of this.standbys()) void s?.rest?.(true); }
+  sleep() { this.setDevices({}); for (const s of this.standbys()) void s?.rest?.(true, true); }
   /** 내린 모델을 다시 올림 (CPU용). GPU·NPU는 startDevices로 따로 켬 */
   async wake() { for (const s of this.standbys()) await s?.rest?.(false); }
   /** 목소리 만드는 곳만 바꿈. 쓰던 것은 voice가 이어받을 곳으로 갖고 있으므로 닫지 않음 */

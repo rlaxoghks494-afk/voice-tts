@@ -6,6 +6,8 @@ import type { SessionLike } from './engine';
 export class Standby implements SessionLike {
   private opening: Promise<SessionLike> | null = null;
   private resting = false;
+  /** 앱을 안 쓰는 중: 하던 계산만 끝내고 바로 닫음 */
+  private asleep = false;
   private held = false;
   private running = 0;
   private closed = false;
@@ -38,9 +40,11 @@ export class Standby implements SessionLike {
     } finally { this.running--; this.settle(); }
   }
 
-  /** true: GPU·NPU가 대신 계산하므로 지금 닫고, 필요할 때만 엶. false: CPU가 계산하므로 열어 둠 (다 열린 뒤 끝남) */
-  async rest(on: boolean) {
+  /** true: GPU·NPU가 대신 계산하므로 지금 닫고, 필요할 때만 엶. false: CPU가 계산하므로 열어 둠 (다 열린 뒤 끝남).
+   *  asleep: 앱을 안 써서 닫는 것. 앱이 뒤에 있으면 JS 타이머가 멈춰 30초 뒤 닫기가 안 되므로, 하던 계산이 끝나는 대로 닫음 (01-01 유인나님) */
+  async rest(on: boolean, asleep = false) {
     this.resting = on;
+    this.asleep = on && asleep;
     if (on) this.release(); else await this.ready();
   }
 
@@ -54,6 +58,7 @@ export class Standby implements SessionLike {
   private settle() {
     clearTimeout(this.timer);
     if (!this.resting || this.held || !this.session) return;
+    if (this.asleep) { if (!this.running) this.release(); return; }
     this.timer = setTimeout(() => this.release(), this.idleMs);
     (this.timer as { unref?(): void }).unref?.();
   }
