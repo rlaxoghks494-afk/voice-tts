@@ -92,6 +92,8 @@ function tryNative<T>(f: (n: EqNative) => T): T | null {
     return null;
   }
 }
+/** 변환 결과(32~48kHz)의 음색을 재는 창 길이. 1024로 재면 칸이 39Hz라 가장 낮은 띠들에 들어갈 칸이 없어 비었음 (01-01 유인나님 "따뜻한 느낌이 좀 부족") */
+export const OUT_NFFT = 2048;
 const EDGES64 = Float64Array.from(BAND_EDGES);
 
 export type VoiceProfile = {
@@ -160,11 +162,11 @@ export class EqMatcher {
     if (this.fixed) return;
     // 완전 무음도 원래 bandPower처럼 프레임 수를 누적해 이후 음색 가중치를 유지한다.
     const { bands, frames } = exactlySilent(y)
-      ? { bands: new Float64Array(NB), frames: Math.max(0, Math.floor((y.length - 1024) / 512) + 1) }
+      ? { bands: new Float64Array(NB), frames: Math.max(0, Math.floor((y.length - OUT_NFFT) / (OUT_NFFT / 2)) + 1) }
       : tryNative((n) => {
       const b = new Float64Array(NB);
-      return { bands: b, frames: n.eqBands(y, this.sr, 1024, EDGES64, b) };
-    }) ?? bandPower(y, this.sr);
+      return { bands: b, frames: n.eqBands(y, this.sr, OUT_NFFT, EDGES64, b) };
+    }) ?? bandPower(y, this.sr, OUT_NFFT);
     if (!frames) return;
     const w = this.outFrames === 0 ? 1 : Math.min(0.3, frames / (this.outFrames + frames));
     for (let b = 0; b < NB; b++) this.out[b] = (1 - w) * this.out[b] + w * bands[b];
@@ -175,18 +177,20 @@ export class EqMatcher {
   /** 띠별 이득(dB)을 정하고, 그걸 짧은 선형 위상 FIR로 만듭니다 */
   private design(): Float32Array | null {
     const db = new Float64Array(NB);
+    const has = new Uint8Array(NB);
     let ok = 0;
     for (let b = 0; b < NB; b++) {
-      if (this.out[b] > 0 && this.target[b] > 0) { db[b] = 10 * Math.log10(this.target[b] / this.out[b]); ok++; }
+      if (this.out[b] > 0 && this.target[b] > 0) { db[b] = 10 * Math.log10(this.target[b] / this.out[b]); has[b] = 1; ok++; }
     }
     if (ok < NB / 2) return null;
-    // 전체 크기는 바꾸지 않도록 평균을 빼고, 이웃 띠끼리 부드럽게, ±6dB로 제한
-    const mean = db.reduce((a, b) => a + b, 0) / NB;
+    // 전체 크기는 바꾸지 않도록 평균을 빼고, 이웃 띠끼리 부드럽게, ±6dB로 제한.
+    // 잴 수 없던 띠는 평균에서도 빼고 이웃 띠를 따름: 0으로 치면 결과 소리가 작을수록 낮은 울림을 깎았음 (01-01 유인나님)
+    const mean = db.reduce((a, b) => a + b, 0) / ok;
     const sm = new Float64Array(NB);
     for (let b = 0; b < NB; b++) {
       let s = 0, n = 0;
-      for (let k = Math.max(0, b - 1); k <= Math.min(NB - 1, b + 1); k++) { s += db[k] - mean; n++; }
-      sm[b] = Math.max(-6, Math.min(6, s / n));
+      for (let k = Math.max(0, b - 1); k <= Math.min(NB - 1, b + 1); k++) if (has[k]) { s += db[k] - mean; n++; }
+      sm[b] = Math.max(-6, Math.min(6, n ? s / n : 0));
     }
     this.lastDb = Array.from(sm, (v) => Math.round(v * 10) / 10);
     // 3.5kHz 위(ㅅ·ㅊ·파열음 소리)는 키우지 않고 줄이기만: 키우면 치찰음이 쏘게 됩니다
