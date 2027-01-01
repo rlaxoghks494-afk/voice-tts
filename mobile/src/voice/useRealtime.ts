@@ -1,5 +1,5 @@
 // 실시간 변환: 마이크(16kHz) → 폰 안에서 내 목소리로 변환 → 이어폰
-import { useCallback, useRef, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import type { AudioBufferQueueSourceNode, AudioContext, AudioRecorder } from 'react-native-audio-api';
 
 import { resample, SR_16K, InputLevel, FRAME_HOP } from './dsp';
@@ -46,17 +46,28 @@ export type RealtimeStatus = 'idle' | 'starting' | 'live' | 'error';
 /** 실시간 블록 길이 (10ms 단위) */
 export const BLOCK_FRAMES = REALTIME_BLOCK;
 
-export function useRealtime() {
-  const [status, setStatus] = useState<RealtimeStatus>('idle');
-  const [error, setError] = useState<string | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [lagMs, setLagMs] = useState<number | null>(null);
+type View = {
+  status: RealtimeStatus; error: string | null; playing: boolean; lagMs: number | null;
   /** 지금 실제로 쓰는 마이크 (실시간 변환 중일 때) */
-  const [mic, setMic] = useState<'phone' | 'earphone' | null>(null);
-  const btRef = useRef(false);
-  const refs = useRef<{ recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean; playback: SpeakerPlayback }; route?: { remove(): void }; restart?: () => Promise<void>; engine?: VoiceEngine; sum?: RunSummary }>({});
+  mic: 'phone' | 'earphone' | null;
+};
+type Running = { recorder?: AudioRecorder; ctx?: AudioContext; queue?: AudioBufferQueueSourceNode; session?: { stopped: boolean; playback: SpeakerPlayback }; route?: { remove(): void }; restart?: () => Promise<void>; engine?: VoiceEngine; sum?: RunSummary };
 
-  const stop = useCallback(async () => {
+// 실시간 변환은 화면과 따로 앱에 하나만 둡니다. 화면 안에 두면 앱을 닫았다 열었을 때 새 화면이 돌고 있는 변환을 몰라서,
+// '꺼짐'으로 보이고 멈출 수도 없었습니다 (01-01 유인나님)
+function createRealtime() {
+  let view: View = { status: 'idle', error: null, playing: false, lagMs: null, mic: null };
+  const watchers = new Set<() => void>();
+  const show = (next: Partial<View>) => { view = { ...view, ...next }; watchers.forEach((f) => f()); };
+  const setStatus = (status: RealtimeStatus) => show({ status });
+  const setError = (error: string | null) => show({ error });
+  const setPlaying = (playing: boolean) => show({ playing });
+  const setLagMs = (lagMs: number | null) => show({ lagMs });
+  const setMic = (mic: View['mic']) => show({ mic });
+  const btRef = { current: false };
+  const refs: { current: Running } = { current: {} };
+
+  const stop = async () => {
     const r = refs.current;
     if (r.session) { r.session.stopped = true; r.session.playback.stop(); }
     refs.current = {};
@@ -72,36 +83,46 @@ export function useRealtime() {
       await AudioManager.setInputDevice('default');
     } catch {}
     setMic(null);
-    setStatus((s) => (s === 'error' ? s : 'idle'));
-  }, []);
+    if (view.status !== 'error') setStatus('idle');
+  };
 
-  const params = useRef({ semitones: 0, indexRate: undefined as number | undefined, profile: null as VoiceProfile | null, tone: DEFAULT_TONE as Tone, ambientGate: false });
+  const params = { current: { semitones: 0, indexRate: undefined as number | undefined, profile: null as VoiceProfile | null, tone: DEFAULT_TONE as Tone, ambientGate: false } };
   /** 실시간 도중에 음높이·닮은 정도를 바꾸면 다음 조각부터 바로 반영됩니다 */
   // 이어폰·스피커 모드는 하나로 합쳤어요 (12-29 하린님). 이어폰이 없으면 스피커로 나가니까 메아리 제거를 켜고,
   // 이어폰이 있으면 소리를 그대로 둡니다. 도중에 이어폰을 끼거나 빼면 맞는 방식으로 다시 시작해요.
-  const setParams = useCallback((semitones: number, indexRate?: number, profile: VoiceProfile | null = null, tone: Tone = DEFAULT_TONE, ambientGate = false) => { params.current = { semitones, indexRate, profile, tone, ambientGate }; }, []);
+  const setParams = (semitones: number, indexRate?: number, profile: VoiceProfile | null = null, tone: Tone = DEFAULT_TONE, ambientGate = false) => { params.current = { semitones, indexRate, profile, tone, ambientGate }; };
 
-  const start = useCallback(async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, tone: Tone = DEFAULT_TONE, btMic = false, ambientGate = false): Promise<void> => {
+  const start = async (engine: VoiceEngine, semitones: number, indexRate?: number, profile: VoiceProfile | null = null, tone: Tone = DEFAULT_TONE, btMic = false, ambientGate = false): Promise<void> => {
+    if (refs.current.session) return; // 이미 시작했으면 하나 더 돌리지 않음
     params.current = { semitones, indexRate, profile, tone, ambientGate };
+    // 시작하는 도중에 앱을 닫거나 멈추면 거기서 그만둠
+    const playback = new SpeakerPlayback();
+    const session = { stopped: false, playback };
+    refs.current = { session, engine };
+    setError(null);
+    setStatus('starting');
     let speakerMode = !(await earphonesConnected());
     const bright = new Brightness(engine.sr);
     const deEss = new DeEsser(engine.sr);
     const eq = profile?.bands?.length ? new EqMatcher(profile.bands, engine.sr) : null;
     const pitchState = new PitchTracker();
-    setError(null);
-    setStatus('starting');
     const { AudioContext, AudioManager, AudioRecorder } = require('react-native-audio-api') as typeof import('react-native-audio-api');
-    if ((await AudioManager.requestRecordingPermissions()) !== 'Granted') {
+    const granted = (await AudioManager.requestRecordingPermissions()) === 'Granted';
+    if (session.stopped) return;
+    if (!granted) {
+      refs.current = {};
       setError('마이크 권한이 필요합니다.');
       setStatus('error');
       return;
     }
     await AudioManager.setAudioSessionActivity(true);
+    if (session.stopped) return;
 
     const ctx = new AudioContext({ sampleRate: engine.sr });
     const queue = ctx.createBufferQueueSource();
     queue.connect(ctx.destination);
     queue.start();
+    refs.current = { ctx, queue, session, engine };
 
     // 메아리 막기 (스피커일 때만, 12-30·12-31 하린님): 조각 전체가 메아리면 변환하지 않고, 내 말과 섞여 있으면 메아리인 곳만 무음으로 (src/voice/echo.ts)
     const guard = new EchoGuard(BLOCK_FRAMES * 10);
@@ -123,7 +144,6 @@ export function useRealtime() {
       contextFrames: CONTEXT_FRAMES,
       silenceRms: 0.005, forget,
     });
-    const playback = new SpeakerPlayback();
     // 스피커 모드인데 폰에 메아리 제거가 없으면: 변환 목소리가 나오는 동안은 마이크를 쓰지 않아요 (계속 맴도는 것 막기).
     // 메아리 제거가 있으면 이어폰과 똑같이 계속 받습니다
     const aec = aecAvailable();
@@ -172,7 +192,6 @@ export function useRealtime() {
     const makeLevel = (_spk: boolean) => new InputLevel(); // 이어폰·스피커 모두 최대 5배 (12-30 하린님)
     let level = makeLevel(speakerMode);
     const input = new RealtimeInput(BLOCK_FRAMES * FRAME_HOP);
-    const session = { stopped: false, playback };
     // 블루투스 이어폰 마이크는 전화 음질(SCO, 8~16kHz + 잡음 제거)이라 발음이 뭉개질 수 있어
     // 기본은 폰 내장 마이크로 받습니다. 옵션을 켜도 블루투스 이어폰(마이크 있는 것)이 연결돼 있을 때만 그 마이크를 쓰고,
     // 없으면 오류 없이 폰 마이크 (12-30 하린님)
@@ -196,6 +215,7 @@ export function useRealtime() {
       setMic(ok ? 'earphone' : 'phone');
     };
     await pickMic(btMic);
+    if (session.stopped) { setMic(null); return; }
     const onAudio = ({ buffer }: { buffer: { getChannelData(c: number): Float32Array; sampleRate: number } }) => {
       if (session.stopped || playback.blocked) return;
       // 스피커인데 폰에 메아리 제거가 없으면 변환 목소리가 나오는 동안 마이크를 안 씀
@@ -256,7 +276,9 @@ export function useRealtime() {
       const rec = new AudioRecorder(spk ? { androidInputPreset: 'voiceCommunication' } : undefined);
       refs.current.recorder = rec;
       rec.onAudioReady({ sampleRate: SR_16K, bufferLength: 1600, channelCount: 1 }, onAudio as any);
-      return { rec, res: await rec.start() };
+      const res = await rec.start();
+      if (session.stopped) { try { rec.clearOnAudioReady(); await rec.stop(); } catch {} } // 마이크를 여는 사이에 멈췄으면 다시 닫음
+      return { rec, res };
     };
     refs.current = { ctx, queue, session, engine, sum };
     engine.hold(true); // GPU·NPU를 골랐으면 CPU용 모델도 열어 둬서, 오류가 나도 끊기지 않게
@@ -301,9 +323,24 @@ export function useRealtime() {
       refs.current.route = AM.addSystemEventListener('routeChange', () => { void restart(); });
       refs.current.restart = restart;
     } catch { /* 못 들으면 처음 방식 그대로 */ }
-  }, [stop]);
+  };
 
   /** 블루투스 마이크 옵션은 변환 중에도 바꿀 수 있음: 변환은 이어지고 마이크만 바뀜 */
-  const setBtMic = useCallback((on: boolean) => { btRef.current = on; void refs.current.restart?.(); }, []);
-  return { status, error, lagMs, playing, mic, start, stop, setParams, setBtMic };
+  const setBtMic = (on: boolean) => { btRef.current = on; void refs.current.restart?.(); };
+  /** 앱을 종료함(최근 앱에서 밀어 닫기 등): 변환도 끔. 홈으로 나가거나 다른 앱을 쓰는 것은 종료가 아니라 계속 돎 */
+  const closed = async () => { await stop(); show({ status: 'idle', error: null, lagMs: null }); };
+  /** 돌고 있는 변환이 쓰는 엔진 (화면이 새로 만들어졌을 때 모델을 또 열지 않고 이어 씀) */
+  const engine = () => refs.current.engine ?? null;
+  return { view: () => view, watch: (f: () => void) => { watchers.add(f); return () => { watchers.delete(f); }; }, closed, engine, start, stop, setParams, setBtMic };
+}
+
+const realtime = createRealtime();
+export const runningEngine = realtime.engine;
+if (Platform.OS === 'android') {
+  requireOptionalNativeModule<{ addListener(name: 'appClosed', f: () => void): unknown }>('CallVoice')?.addListener('appClosed', () => { void realtime.closed(); });
+}
+
+export function useRealtime() {
+  const { start, stop, setParams, setBtMic } = realtime;
+  return { ...useSyncExternalStore(realtime.watch, realtime.view), start, stop, setParams, setBtMic };
 }

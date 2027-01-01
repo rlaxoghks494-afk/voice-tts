@@ -24,7 +24,7 @@ import { DEFAULT_TONE, type Tone } from './src/voice/timbre';
 import { clearCrashMarker, crashedWhileLoading, hasModel, importModelFiles, loadEngine, loadProfile, saveProfile, saveMineFrom, saveRegistration, registrationUri, clearRegistration, clearMine, setPitchModel, withPitchReader, activeModelId, deleteModel, listModels, setActiveModel, setModelName, setModelPhoto } from './src/voice/model';
 import { convertToFile } from './src/voice/pipeline';
 import { profileFromFile } from './src/voice/profile';
-import { BLOCK_FRAMES, useRealtime } from './src/voice/useRealtime';
+import { BLOCK_FRAMES, runningEngine, useRealtime } from './src/voice/useRealtime';
 import { renderReading, type Ending } from './src/voice/reading';
 import { load16k } from './src/voice/load';
 
@@ -55,7 +55,7 @@ setPerfGetter(() => requireOptionalNativeModule<{ perfInfo(): string }>('CallVoi
 setCallLogSaver((text, add) => { const f = callLogFile(); if (!add) f.create({ overwrite: true }); f.write(text, { append: add }); });
 
 export default function App() {
-  const [engine, setEngine] = useState<VoiceEngine | null>(null);
+  const [engine, setEngine] = useState<VoiceEngine | null>(runningEngine); // 변환이 도는 채로 화면만 새로 만들어졌으면 그 엔진을 이어 씀
   const [models, setModels] = useState(() => listModels());
   const [activeId, setActiveId] = useState(() => activeModelId());
   const refreshModels = () => { setModels(listModels()); setActiveId(activeModelId()); };
@@ -84,7 +84,7 @@ export default function App() {
     try { setModelPhoto(id, uri); refreshModels(); }
     catch (e: any) { Alert.alert('사진을 넣지 못했어요', e?.message ?? String(e)); }
   };
-  const [modelState, setModelState] = useState<'none' | 'loaded-not-open' | 'loading' | 'ready' | 'error'>(hasModel() ? 'loaded-not-open' : 'none');
+  const [modelState, setModelState] = useState<'none' | 'loaded-not-open' | 'loading' | 'ready' | 'error'>(engine ? 'ready' : hasModel() ? 'loaded-not-open' : 'none');
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [prefs] = useState(loadPrefs);
@@ -174,7 +174,7 @@ export default function App() {
     if (crashed) {
       Alert.alert('지난번에 모델을 열다가 앱이 꺼졌어요', `"${crashed}" 단계에서 꺼졌어요. 이 화면을 찍어서 보내 주세요.`);
       clearCrashMarker();
-    } else if (hasModel()) {
+    } else if (hasModel() && !runningEngine()) {
       openModel();
     }
   }, [openModel]);

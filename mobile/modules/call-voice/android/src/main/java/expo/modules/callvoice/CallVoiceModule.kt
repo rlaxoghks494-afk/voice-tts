@@ -15,7 +15,7 @@ class CallVoiceModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("CallVoice")
-    Events("callInput","callReset","callStatus")
+    Events("callInput","callReset","callStatus","appClosed")
     OnCreate { CallBus.send = emit }
     OnDestroy {
       if (CallBus.send === emit) {
@@ -23,6 +23,8 @@ class CallVoiceModule : Module() {
         CallBus.current?.stopSelf()
       }
     }
+    // 앱을 종료했을 때(최근 앱에서 밀어 닫기 등)만 알림. 글자 크기를 바꿔 화면을 새로 만드는 것 등은 종료가 아님 (01-01 유인나님)
+    OnActivityDestroys { if (appContext.currentActivity?.isFinishing == true) sendEvent("appClosed",emptyMap<String,Any>()) }
     AsyncFunction("apps") { CallOptions.apps(ctx) }
     Function("selected") { CallOptions.selected(ctx) }
     Function("save") { list: List<String> -> CallOptions.save(ctx,list) }
