@@ -4,7 +4,9 @@ import { resample } from './dsp';
 import { InputLevel } from '../../../src/voice/dsp';
 import { PitchTracker, type VoiceEngine } from './engine';
 import { JOIN_FRAMES, StreamProcessor } from './stream';
-import { Brightness, EqMatcher, type Tone, type VoiceProfile, DeEsser } from './timbre';
+import { Brightness, type Tone, type VoiceProfile, DeEsser } from './timbre';
+// 음색 맞추기의 낮은 울림 고침(01-01 유인나님)은 일부러 바꾼 것이라 기준에도 지금 것을 씀. 나머지 처리는 그대로 비교
+import { EqMatcher } from '../../../src/voice/timbre';
 
 export type Packet = { key: string; seq: number; rate?: number; pcm: string };
 export type CallSettings = {

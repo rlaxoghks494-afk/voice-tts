@@ -102,6 +102,31 @@ test('음색 맞추기: 고음이 약한 소리를 고음이 강한 목표에 �
   assert.ok(tilt(after) > tilt(before) + 0.3, `${tilt(before)} -> ${tilt(after)}`);
 });
 
+test('음색 맞추기: 이미 내 목소리와 같은 소리는 크기가 작아도 낮은 울림을 깎지 않습니다', async () => {
+  const { bandPower, EqMatcher } = await import('../src/voice/timbre');
+  // 높이가 180~240Hz로 움직이는 배음 + 실제 녹음처럼 약한 바탕 잡음. 같은 소리를 등록(16kHz)과 변환 결과(40kHz)로 씀
+  const voice = (sr: number, level: number) => {
+    let phase = 0, seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32) - 0.5;
+    return Float32Array.from({ length: sr * 4 }, (_, i) => {
+      phase += (2 * Math.PI * (210 + 30 * Math.sin((2 * Math.PI * 0.7 * i) / sr))) / sr;
+      let v = 0;
+      for (let h = 1; h <= 30; h++) v += Math.sin(h * phase) / h;
+      return level * (v + 0.05 * Math.sqrt(sr / 16000) * rnd());
+    });
+  };
+  const target = bandPower(voice(16000, 0.4), 16000).bands;
+  const share = (x: Float32Array) => { const b = bandPower(x, 40000, 4096).bands; return 10 * Math.log10((b[4] + b[5] + b[6]) / (b[12] + b[13] + b[14] + b[15])); };
+  const change = [0.4, 0.1, 0.03].map((level) => {
+    const x = voice(40000, level), eq = new EqMatcher(target, 40000);
+    eq.observe(x);
+    return share(eq.process(x)) - share(x);
+  });
+  // 배음 사이가 깨끗한 가짜 소리라 창 길이 차이로 조금 어긋남 (실제 녹음 2개로는 1dB 안). 고치기 전에는 -2.9~-4.8dB
+  assert.ok(change.every((d) => Math.abs(d) < 2), `낮은 울림 변화 ${change.map((d) => d.toFixed(1))}dB`);
+  assert.ok(Math.abs(change[0] - change[2]) < 0.1, '소리 크기에 따라 음색이 달라짐');
+});
+
 test('WAV 직접 읽기: 만든 WAV를 다시 읽으면 같은 소리', async () => {
   const { encodeWav, decodeWav } = await import('../src/voice/wav');
   const x = tone(1600);

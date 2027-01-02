@@ -150,7 +150,13 @@ def export_voice(pth: Path, out: Path) -> dict:
     import torch
     from rvc.lib.tools.onnx_export import onnx_exporter
 
-    onnx_exporter(str(pth), str(out / "voice.onnx"), is_half=False, device="cpu")
+    # 내보내기 도구는 실패해도 오류를 내지 않아서, 새로 만든 파일이 있는지 보고 예전 파일과 바꿉니다
+    made = out / "voice_new.onnx"
+    made.unlink(missing_ok=True)
+    msg = onnx_exporter(str(pth), str(made), is_half=False, device="cpu")
+    if not made.exists():
+        raise SystemExit(f"voice.onnx를 만들지 못했어요: {msg}")
+    os.replace(made, out / "voice.onnx")
     cpt = torch.load(str(pth), map_location="cpu", weights_only=True)
     if not cpt.get("f0", 1):
         raise SystemExit("음높이(f0) 없이 학습된 모델은 지원하지 않습니다.")

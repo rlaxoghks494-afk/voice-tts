@@ -11,7 +11,7 @@
 ## 어떻게 동작하나요
 
 ```
-[한 번만] Colab(무료 GPU)                      [매번] 폰 앱 (onnxruntime-react-native)
+[한 번만] 캐글·콜랩(무료 GPU)                     [매번] 폰 앱 (onnxruntime-react-native)
  내 녹음 5~10분 ─▶ RVC 학습 ─▶ ONNX 4개 ─────▶  16kHz 음성
                                                ├─ contentvec.onnx : 말 내용 특징
                                                ├─ swift.onnx      : 음높이
@@ -22,13 +22,14 @@
 - TTS는 폰에 들어 있는 한국어 TTS(구글/삼성)로 읽은 뒤 내 목소리로 바꿉니다 (`mobile/modules/phone-tts`).
 - 실시간은 0.4초 블록 + 0.8초 앞 문맥으로 변환하고 블록 경계를 크로스페이드로 잇습니다.
 
-## 1. 내 목소리 모델 만들기 (Colab, 한 번만)
+## 1. 내 목소리 모델 만들기 (캐글 또는 콜랩, 무료, 폰 브라우저로 가능)
 
-1. `colab/train_my_voice.ipynb` 를 [Google Colab](https://colab.research.google.com)에서 엽니다 (파일 → 노트북 업로드).
-2. 런타임 → 런타임 유형 변경 → **T4 GPU**.
-3. 구글 드라이브 `voice-tts/dataset` 폴더에 내 목소리 녹음(합쳐서 5~10분)을 넣습니다.
-4. 칸을 위에서부터 차례로 실행합니다. 마지막 칸에서 폰과 같은 방식으로 미리 들어볼 수 있습니다.
-5. 드라이브 `voice-tts/model` 에 `voice.onnx`, `contentvec.onnx`, `swift.onnx`, `voice.json` 이 생깁니다.
+`colab/train_my_voice.ipynb` 하나로 둘 다 됩니다. 녹음은 m4a 그대로 올리면 되고, 합쳐서 10~30분이 좋습니다.
+
+- **캐글 (추천):** 폰을 꺼도 계속 돕니다. 캐글에 노트북 올리기 → Add Input으로 녹음 넣기 → GPU T4 x2, Internet On → Save Version → Save & Run All.
+- **콜랩:** 드라이브 `voice-tts/dataset`에 녹음 넣기 → 런타임 유형 T4 GPU → 모두 실행. 화면을 켜 두어야 합니다.
+
+멈추면 다시 실행해 마지막 저장부터 이어집니다. 학습에 안 쓴 녹음으로 25회마다 남긴 목소리를 비교해 가장 닮은 회차로 `voice.onnx`, `contentvec.onnx`, `index.onnx`를 만듭니다. 순서는 노트북 맨 위에 있습니다.
 
 ## 2. 앱 설치
 
@@ -39,7 +40,7 @@
 
 PC가 있다면 `cd mobile && npm install && npx expo run:android` 로도 됩니다. (Expo Go로는 안 됩니다.)
 
-앱에서 **모델 파일 불러오기** → 드라이브에서 받은 4개 파일을 한꺼번에 고르면 끝입니다.
+앱에서 **모델 파일 불러오기** → 받은 파일을 한꺼번에 고르면 끝입니다.
 
 ## 개발
 
