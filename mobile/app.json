@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "name": "음성 TTS",
+    "slug": "voice-tts",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.voicetts.app"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#BC76D8",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.voicetts.app"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "./plugins/withExtractedLibs",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "내 목소리를 녹음하고 실시간으로 변환하려면 마이크가 필요합니다."
+        }
+      ],
+      [
+        "react-native-audio-api",
+        {
+          "iosMicrophonePermission": "내 목소리를 녹음하고 실시간으로 변환하려면 마이크가 필요합니다.",
+          "iosBackgroundMode": false,
+          "androidForegroundService": false,
+          "androidPermissions": [
+            "android.permission.RECORD_AUDIO"
+          ]
+        }
+      ]
+    ]
+  }
+}

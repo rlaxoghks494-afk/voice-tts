@@ -1,0 +1,14 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+group = "expo.modules.callvoice"
+version = "0.1.0"
+android {
+  namespace "expo.modules.callvoice"
+  defaultConfig { consumerProguardFiles "proguard-rules.pro" }
+}
+dependencies {
+  implementation "dev.rikka.shizuku:api:13.1.5"
+  implementation "dev.rikka.shizuku:provider:13.1.5"
+}

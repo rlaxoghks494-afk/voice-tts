@@ -1,0 +1,3 @@
+# colab/ 기준 구현 테스트용 (pytest)
+numpy
+pytest

@@ -1,0 +1,39 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = "expo.modules.ortlite"
+version = "0.1.0"
+
+android {
+  namespace "expo.modules.ortlite"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+    consumerProguardFiles "proguard-rules.pro"
+  }
+}
+
+// 스냅드래곤 NPU용 퀄컴 라이브러리 (계산 방식 고르기). CPU 계산 라이브러리는 그대로 두고 따로 붙는 플러그인이라,
+// 앱에는 폴드8(Hexagon V81)에 필요한 파일만 넣습니다. 전부 넣으면 앱이 150MB 넘게 더 커짐.
+configurations { npuLibs { transitive = false } }
+def npuLibsDir = layout.buildDirectory.dir("npu-libs")
+def copyNpuLibs = tasks.register("copyNpuLibs", Sync) {
+  from { configurations.npuLibs.collect { zipTree(it) } }
+  include "jni/arm64-v8a/libonnxruntime_providers_qnn.so",
+    "jni/arm64-v8a/libQnnHtp.so", "jni/arm64-v8a/libQnnHtpPrepare.so", "jni/arm64-v8a/libQnnSystem.so",
+    "jni/arm64-v8a/libQnnHtpV81Stub.so", "jni/arm64-v8a/libQnnHtpV81Skel.so"
+  eachFile { it.path = it.path.substring("jni/".length()) }
+  includeEmptyDirs = false
+  into npuLibsDir
+}
+android.sourceSets.main.jniLibs.srcDir npuLibsDir.get().asFile
+tasks.named("preBuild") { dependsOn copyNpuLibs }
+
+dependencies {
+  npuLibs "com.qualcomm.qti:onnxruntime-android-qnn:2.9.0@aar"
+  npuLibs "com.qualcomm.qti:qnn-runtime:2.53.0@aar"
+  // ONNX Runtime 공식 안드로이드 라이브러리 (자바 API)
+  implementation "com.microsoft.onnxruntime:onnxruntime-android:1.32.0"
+}
